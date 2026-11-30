@@ -14,7 +14,8 @@ import { readdir, readFile } from 'node:fs/promises';
 import { join, basename } from 'node:path';
 
 import { readConfig, readLocalState, findTbdRoot } from './config.js';
-import { isDocsStale, syncDocsWithDefaults } from './doc-sync.js';
+import { formatUnbundledDocsWarning, isDocsStale, syncDocsWithDefaults } from './doc-sync.js';
+import { VERSION } from '../cli/lib/version.js';
 import { estimateTokens } from '../lib/format-utils.js';
 import { hasMarkdownFrontmatter, parseMarkdownMatter } from '../utils/gray-matter.js';
 
@@ -186,9 +187,10 @@ export class DocCache {
         return;
       }
 
-      // Use syncDocsWithDefaults to merge bundled defaults with user config
-      // This ensures new bundled docs from tbd upgrades are picked up by auto-sync
-      await syncDocsWithDefaults(tbdRoot, { quiet });
+      const { unbundled } = await syncDocsWithDefaults(tbdRoot);
+      if (!quiet && unbundled.length > 0) {
+        console.error(`Warning: ${formatUnbundledDocsWarning(unbundled, VERSION)}`);
+      }
     } catch {
       // Auto-sync errors are silent - don't interrupt the user
     }

@@ -6,19 +6,19 @@
  */
 
 import type { OutputManager } from './output.js';
-import type { SyncDocsResult } from '../../file/doc-sync.js';
+import { formatUnbundledDocsWarning, type SyncDocsResult } from '../../file/doc-sync.js';
 import { FORK_DIR } from '../../lib/paths.js';
 import { readForkManifest } from '../../file/fork-manifest.js';
 import { computeForkDriftSummary } from '../../file/doc-fork.js';
 import { stripControlCharacters } from '../../lib/format-utils.js';
+import { VERSION } from './version.js';
 
 /** The counts a docs-cache sync reports, and carries in `--json` output. */
 export interface DocSyncCounts {
   added: number;
   updated: number;
   removed: number;
-  pruned: number;
-  configChanged: boolean;
+  unbundled: number;
 }
 
 /** What a docs-cache sync would change, for a dry run. */
@@ -35,8 +35,7 @@ export function docSyncCounts(result: SyncDocsResult): DocSyncCounts {
     added: result.added.length,
     updated: result.updated.length,
     removed: result.removed.length,
-    pruned: result.pruned.length,
-    configChanged: result.configChanged,
+    unbundled: result.unbundled.length,
   };
 }
 
@@ -65,7 +64,14 @@ function displayDocSyncText(text: string): string {
   return stripControlCharacters(text.replace(/[\r\n\t]+/gu, ' '));
 }
 
-function printDocSyncErrors(output: OutputManager, result: SyncDocsResult): void {
+function printUnbundledDocsWarning(output: OutputManager, result: SyncDocsResult): void {
+  if (result.unbundled.length > 0) {
+    output.warn(formatUnbundledDocsWarning(result.unbundled, VERSION));
+  }
+}
+
+export function printDocSyncWarnings(output: OutputManager, result: SyncDocsResult): void {
+  printUnbundledDocsWarning(output, result);
   for (const err of result.errors) {
     output.warn(
       `Doc sync error: ${displayDocSyncText(err.path)}: ${displayDocSyncText(err.error)}`,
@@ -75,31 +81,18 @@ function printDocSyncErrors(output: OutputManager, result: SyncDocsResult): void
 
 /** Print the result of a docs-cache sync (writes applied). */
 export function printDocSyncResult(output: OutputManager, result: SyncDocsResult): void {
-  const hasChanges =
-    result.added.length > 0 ||
-    result.updated.length > 0 ||
-    result.removed.length > 0 ||
-    result.pruned.length > 0;
-
-  if (!hasChanges) {
-    output.success('Docs up to date');
-    return;
-  }
-
   const summary = docChangeSummary(result);
   if (summary) {
     output.success(`Synced docs: ${summary} doc(s)`);
+  } else if (result.errors.length === 0 && result.unbundled.length === 0) {
+    output.success('Docs up to date');
   }
-
-  if (result.pruned.length > 0) {
-    output.info(`Removed ${result.pruned.length} stale config entry/entries`);
-  }
-
-  printDocSyncErrors(output, result);
+  printDocSyncWarnings(output, result);
 }
 
 /** Print what a docs-cache sync would change (dry-run / status view). */
 export function printDocSyncStatus(output: OutputManager, result: SyncDocsResult): void {
+  printUnbundledDocsWarning(output, result);
   // This renderer writes a raw multi-line block to stdout, which under --json would
   // corrupt the machine-readable stream with a human banner whenever the docs cache
   // is stale (tbd-q5c7). The JSON document carries the sync state; the banner is
@@ -109,13 +102,12 @@ export function printDocSyncStatus(output: OutputManager, result: SyncDocsResult
   }
   const colors = output.getColors();
   const hasChanges =
-    result.added.length > 0 ||
-    result.updated.length > 0 ||
-    result.removed.length > 0 ||
-    result.pruned.length > 0;
+    result.added.length > 0 || result.updated.length > 0 || result.removed.length > 0;
 
   if (!hasChanges) {
-    output.success('Docs up to date');
+    if (result.unbundled.length === 0) {
+      output.success('Docs up to date');
+    }
     return;
   }
 
@@ -129,27 +121,14 @@ export function printDocSyncStatus(output: OutputManager, result: SyncDocsResult
   if (result.removed.length > 0) {
     console.log(`  ${colors.error(`-${result.removed.length}`)} doc(s) to remove`);
   }
-  if (result.pruned.length > 0) {
-    console.log(`  ${colors.dim(`${result.pruned.length}`)} stale config entry/entries`);
-  }
 }
 
 /** What a docs-cache sync would write, as `printDocSyncResult` would then report it. */
 export function previewDocSync(result: SyncDocsResult): DocSyncPreview {
-  const changes: string[] = [];
   const summary = docChangeSummary(result);
-  if (summary) {
-    changes.push(`${summary} doc(s)`);
-  }
-  if (result.pruned.length > 0) {
-    changes.push(`remove ${result.pruned.length} stale config entry/entries`);
-  }
-  if (result.configChanged) {
-    changes.push('update docs_cache in .tbd/config.yml');
-  }
   return {
-    action: changes.length > 0 ? `Would sync docs: ${changes.join('; ')}` : 'Docs up to date',
-    pending: changes.length > 0,
+    action: summary ? `Would sync docs: ${summary} doc(s)` : 'Docs up to date',
+    pending: Boolean(summary),
     counts: docSyncCounts(result),
   };
 }
@@ -168,7 +147,7 @@ export function printDocSyncDryRun(output: OutputManager, result: SyncDocsResult
       output.success(preview.action);
     }
   }
-  printDocSyncErrors(output, result);
+  printDocSyncWarnings(output, result);
   return preview;
 }
 

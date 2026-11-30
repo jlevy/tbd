@@ -2,6 +2,11 @@
 
 **Status:** Done
 
+The config write and auto-prune behavior in this historical plan was superseded by
+[the doc sync contract](../../../../packages/tbd/docs/tbd-design.md#who-writes-what-synchronization-flows).
+Doc sync writes the local cache and timestamp, and preserves configured internal entries
+that the running tbd cannot resolve.
+
 ## Purpose
 
 Unify `tbd sync` to sync both issues (to git remote) and docs (locally from bundled

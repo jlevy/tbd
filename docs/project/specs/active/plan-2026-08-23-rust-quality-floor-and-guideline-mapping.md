@@ -107,8 +107,6 @@ These block the migration and are fixed before it:
   generated directory between `BEGIN SHORTCUT DIRECTORY` markers.
   A guideline added without regenerating them is invisible to agents; `tbd-o732`
   recorded exactly this failure on an earlier guideline addition.
-- **New names need `docs_cache.files` entries** in `.tbd/config.yml`, or `tbd docs sync`
-  does not serve them.
 
 ## Design
 

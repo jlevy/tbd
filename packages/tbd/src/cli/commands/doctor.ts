@@ -17,7 +17,7 @@ import { requireInit } from '../lib/errors.js';
 import { EXIT_OPERATIONAL_ERROR } from '../lib/exit-codes.js';
 import { listIssues, type InvalidIssueFile } from '../../file/storage.js';
 import { droppedConfigKeys, IncompatibleFormatError, readConfig } from '../../file/config.js';
-import { generateDefaultDocCacheConfig, mergeDocCacheConfig } from '../../file/doc-sync.js';
+import { resolveEffectiveDocs } from '../../file/doc-sync.js';
 import { prepareDataSyncContext, withDataSyncContext } from '../lib/data-context.js';
 import { applyDependencyWrites } from '../lib/bulk.js';
 import type { Config, Issue, IssueStatusType } from '../../lib/types.js';
@@ -2316,10 +2316,7 @@ class DoctorHandler extends BaseCommand {
     if (!this.config) {
       return false;
     }
-    const files = mergeDocCacheConfig(
-      this.config.docs_cache?.files,
-      await generateDefaultDocCacheConfig(),
-    );
+    const { files } = await resolveEffectiveDocs(this.config.docs_cache?.files);
     const lookupPaths = [...CACHE_SHORTCUT_PATHS, ...CACHE_GUIDELINES_PATHS];
     for (const destination of Object.keys(files)) {
       const path = join(TBD_DOCS_DIR, destination);

@@ -150,7 +150,6 @@ class DocsOverviewHandler extends BaseCommand {
         return;
       }
       const manifest = await readForkManifest(tbdRoot);
-      const drift = await computeForkDriftSummary(tbdRoot, FORK_DIR, manifest);
 
       const { files, localDirs } = await loadServeContext(tbdRoot);
       let total = 0;
@@ -158,7 +157,7 @@ class DocsOverviewHandler extends BaseCommand {
       const seenLocal = new Set<string>();
       for (const kind of RESOLVABLE_KINDS) {
         const cache = new DocCache(effectiveServePaths(kind, localDirs), tbdRoot);
-        await cache.load({ quiet: true });
+        await cache.load({ quiet: this.ctx.quiet });
         for (const doc of cache.list()) {
           // local_dirs serve every kind; inventory counts each local doc once.
           if (localDirs.includes(doc.sourceDir)) {
@@ -181,6 +180,7 @@ class DocsOverviewHandler extends BaseCommand {
         return;
       }
 
+      const drift = await computeForkDriftSummary(tbdRoot, FORK_DIR, manifest);
       const colors = this.output.getColors();
       console.log(`${colors.bold('tbd docs')}: managed documentation`);
       console.log('');
@@ -304,7 +304,7 @@ class DocsShowHandler extends BaseCommand {
       const caches = new Map<ForkKind, DocCache>();
       for (const kind of kinds) {
         const cache = new DocCache(effectiveServePaths(kind, serveCtx.localDirs), tbdRoot);
-        await cache.load({ quiet: true });
+        await cache.load({ quiet: this.ctx.quiet });
         caches.set(kind, cache);
       }
 
@@ -451,7 +451,7 @@ class DocsShowHandler extends BaseCommand {
         const matches: { kind: ForkKind; content: string; sourceDir: string; path: string }[] = [];
         for (const kind of kinds) {
           const cache = new DocCache(effectiveServePaths(kind, localDirs), tbdRoot);
-          await cache.load({ quiet: true });
+          await cache.load({ quiet: this.ctx.quiet });
           const hit = cache.get(name);
           if (hit) {
             matches.push({

@@ -15,7 +15,8 @@ import { TBD_DOCS_DIR } from '../lib/paths.js';
 import { fetchWithGhFallback, gitDocRefToRawUrl } from './github-fetch.js';
 import { tryParseDocRef } from '../docref/index.js';
 import { gitSafeEnv } from '../lib/git-env.js';
-import { readConfig, writeConfig, updateLocalState } from './config.js';
+import { stripControlCharacters } from '../lib/format-utils.js';
+import { readConfig, updateLocalState } from './config.js';
 
 // =============================================================================
 // Types
@@ -134,6 +135,8 @@ export interface DocSyncOptions {
   dryRun?: boolean;
   /** If true, suppress normal output (only report errors) */
   silent?: boolean;
+  /** Keep existing cache entries at these paths without refreshing them. */
+  retain?: readonly string[];
 }
 
 // =============================================================================
@@ -309,7 +312,7 @@ export class DocSync {
 
     // Get current state
     const currentPaths = await this.getCurrentState();
-    const configPaths = new Set(Object.keys(this.config));
+    const retainedPaths = new Set([...Object.keys(this.config), ...(options.retain ?? [])]);
 
     // Group entries by source root (one group per git repo+ref; internal,
     // local, and ad-hoc URLs each form their own group). Grouping gives
@@ -387,9 +390,9 @@ export class DocSync {
       }
     }
 
-    // Remove docs not in config
+    // Remove docs that are no longer requested.
     for (const existingPath of currentPaths) {
-      if (!configPaths.has(existingPath)) {
+      if (!retainedPaths.has(existingPath)) {
         try {
           if (!options.dryRun) {
             await rm(join(this.docsDir, existingPath));
@@ -550,9 +553,7 @@ export function isDocsStale(lastSyncAt: string | undefined, autoSyncHours: numbe
  * Options for syncDocsWithDefaults.
  */
 export interface SyncDocsOptions {
-  /** If true, suppress output (for auto-sync) */
-  quiet?: boolean;
-  /** If true, don't write files or config (dry run for --status) */
+  /** If true, don't write the cache or local state. */
   dryRun?: boolean;
 }
 
@@ -566,10 +567,8 @@ export interface SyncDocsResult {
   updated: string[];
   /** Paths of removed docs (no longer in config) */
   removed: string[];
-  /** Entries removed due to missing internal sources */
-  pruned: string[];
-  /** Whether the config was modified (new defaults merged or stale pruned) */
-  configChanged: boolean;
+  /** Entries skipped because their internal sources are unavailable in this build. */
+  unbundled: string[];
   /** Errors encountered during sync */
   errors: { path: string; error: string }[];
   /** Whether the sync was successful overall */
@@ -599,116 +598,65 @@ export async function internalDocExists(location: string): Promise<boolean> {
 }
 
 /**
- * Prune entries from config that point to non-existent internal sources.
- *
- * This handles the case where a bundled doc is removed in a tbd update -
- * the stale config entry is automatically cleaned up.
- *
- * @param config - The doc_cache config to prune
- * @returns Object with pruned config and list of removed entries
+ * Set aside unavailable internal sources. The same config can be shared by
+ * clients with different bundles, so these entries and cached copies are kept.
  */
-export async function pruneStaleInternals(
+export async function partitionUnbundledInternals(
   config: Record<string, string>,
-): Promise<{ config: Record<string, string>; pruned: string[] }> {
-  const result: Record<string, string> = {};
-  const pruned: string[] = [];
+): Promise<{ files: Record<string, string>; unbundled: string[] }> {
+  const files: [string, string][] = [];
+  const unbundled: string[] = [];
 
   for (const [dest, source] of Object.entries(config)) {
     if (source.startsWith(INTERNAL_SOURCE_PREFIX)) {
       const location = source.slice(INTERNAL_SOURCE_PREFIX.length);
       const exists = await internalDocExists(location);
       if (!exists) {
-        pruned.push(dest);
-        continue; // Don't include in result
+        unbundled.push(dest);
+        continue;
       }
     }
-    result[dest] = source;
+    files.push([dest, source]);
   }
 
-  return { config: result, pruned };
+  return { files: Object.fromEntries(files), unbundled };
 }
 
 /**
- * Deep equality check for config objects.
+ * Resolve the docs this client can sync. Configured sources override the bundle.
  */
-function configsEqual(a: Record<string, string>, b: Record<string, string>): boolean {
-  const keysA = Object.keys(a).sort();
-  const keysB = Object.keys(b).sort();
-
-  if (keysA.length !== keysB.length) {
-    return false;
-  }
-
-  for (const key of keysA) {
-    if (!Object.hasOwn(b, key) || a[key] !== b[key]) {
-      return false;
-    }
-  }
-
-  return true;
+export async function resolveEffectiveDocs(
+  configuredFiles: Record<string, string> | undefined,
+): Promise<{ files: Record<string, string>; unbundled: string[] }> {
+  const defaults = await generateDefaultDocCacheConfig();
+  return partitionUnbundledInternals(mergeDocCacheConfig(configuredFiles, defaults));
 }
 
-/**
- * Sync docs with merged defaults and auto-pruning.
- *
- * This is the single entry point for all doc sync operations that need
- * to pick up new bundled docs from tbd upgrades.
- *
- * Steps:
- * 1. Read current config
- * 2. Generate defaults from bundled docs
- * 3. Merge: defaults as base, user config overlays
- * 4. Prune entries with missing internal sources
- * 5. Sync files to .tbd/docs/
- * 6. Write config if changed
- * 7. Update last_doc_sync_at in state
- *
- * @param tbdRoot - The tbd project root directory
- * @param options - Sync options (quiet, dryRun)
- * @returns Sync result with added/updated/removed/pruned counts
- */
+/** Format a one-line warning for explicit sync and background cache refreshes. */
+export function formatUnbundledDocsWarning(paths: readonly string[], version: string): string {
+  const limit = 5;
+  const listed = paths
+    .slice(0, limit)
+    .map((path) => stripControlCharacters(path.replace(/[\r\n\t\u2028\u2029]+/gu, ' ')))
+    .join(', ');
+  const more = paths.length > limit ? ` (+${paths.length - limit} more)` : '';
+  const count = paths.length === 1 ? '1 configured doc is' : `${paths.length} configured docs are`;
+  return (
+    `${count} unavailable in this tbd (v${version}) and skipped: ${listed}${more}. ` +
+    'A newer tbd may bundle them. Upgrade tbd or remove entries for retired docs from .tbd/config.yml.'
+  );
+}
+
+/** Sync the effective doc set. Only the gitignored cache and local state are written. */
 export async function syncDocsWithDefaults(
   tbdRoot: string,
   options: SyncDocsOptions = {},
 ): Promise<SyncDocsResult> {
-  // 1. Read current config
   const config = await readConfig(tbdRoot);
-  const originalFiles = config.docs_cache?.files ?? {};
+  const { files, unbundled } = await resolveEffectiveDocs(config.docs_cache?.files);
+  const docSync = new DocSync(tbdRoot, files);
+  const syncResult = await docSync.sync({ dryRun: options.dryRun, retain: unbundled });
 
-  // 2. Generate defaults from bundled docs
-  const defaults = await generateDefaultDocCacheConfig();
-
-  // 3. Merge: defaults as base, user config overlays
-  const merged = mergeDocCacheConfig(originalFiles, defaults);
-
-  // 4. Prune entries with missing internal sources
-  const { config: prunedConfig, pruned } = await pruneStaleInternals(merged);
-
-  // 5. Sync files to .tbd/docs/
-  const docSync = new DocSync(tbdRoot, prunedConfig);
-  const syncResult = await docSync.sync({ dryRun: options.dryRun });
-
-  // 6. Check if config changed
-  const configChanged = !configsEqual(prunedConfig, originalFiles);
-
-  // 7. Write config if changed (and not dry run)
-  if (configChanged && !options.dryRun) {
-    // Preserve existing lookup_path or use default
-    const lookupPath = config.docs_cache?.lookup_path ?? [
-      '.tbd/docs/shortcuts/system',
-      '.tbd/docs/shortcuts/standard',
-    ];
-    config.docs_cache = {
-      // Preserve sibling keys (local_dirs etc.); the cache refresh owns only
-      // files and lookup_path, never the rest of the docs_cache section.
-      ...config.docs_cache,
-      lookup_path: lookupPath,
-      files: prunedConfig,
-    };
-    await writeConfig(tbdRoot, config);
-  }
-
-  // 8. Update state (and not dry run)
   if (!options.dryRun) {
     await updateLocalState(tbdRoot, {
       last_doc_sync_at: new Date().toISOString(),
@@ -719,8 +667,7 @@ export async function syncDocsWithDefaults(
     added: syncResult.added,
     updated: syncResult.updated,
     removed: syncResult.removed,
-    pruned,
-    configChanged,
+    unbundled,
     errors: syncResult.errors,
     success: syncResult.success,
   };

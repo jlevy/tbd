@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
 
 import { AGENT_INTEGRATION_FORMAT } from '../src/lib/integration-paths.js';
+import { readConfig, writeConfig } from '../src/file/config.js';
+import { DocsCacheSchema } from '../src/lib/schemas.js';
 import { subprocessTestTimeout } from './test-helpers.js';
 
 const packageDir = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -96,6 +98,14 @@ it(
       }
       await rm(cachedDoc, { recursive: true });
       await writeFile(cachedDoc, savedDoc);
+      const withUnbundled = await readConfig(root);
+      const unbundled = 'shortcuts/standard/available-in-a-newer-tbd.md';
+      withUnbundled.docs_cache ??= DocsCacheSchema.parse({});
+      withUnbundled.docs_cache.files = {
+        ...withUnbundled.docs_cache.files,
+        [unbundled]: `internal:${unbundled}`,
+      };
+      await writeConfig(root, withUnbundled);
       for (const finding of findings()) {
         expect(finding).toMatchObject({ status: 'ok', message: 'current' });
       }

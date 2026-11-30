@@ -1478,9 +1478,9 @@ Four update surfaces stay deliberately separate:
 | Command | Scope | Touches | Modifies tracked files? |
 | --- | --- | --- | --- |
 | `tbd sync` | project data (issues/beads) | sync worktree and `tbd-sync` branch; also refreshes the doc cache and *reports* fork drift | never |
-| `tbd setup --auto` | installation and integrations | skills, hooks, settings, `AGENTS.md`; invokes a docs-cache sync | only generated integration files |
-| `tbd docs sync` | doc cache | gitignored `.tbd/docs/` only | never |
-| `tbd docs update` | your forked docs | fork dir, bases, and manifest (offline, against the cache) | **yes, the only doc command that does** |
+| `tbd setup --auto` | installation and integrations | setup metadata, skills, hooks, settings, `AGENTS.md`; invokes a docs-cache sync | yes, for setup |
+| `tbd docs sync` | doc cache | gitignored `.tbd/docs/` and `.tbd/state.yml` | never |
+| `tbd docs update` | your forked docs | fork dir, bases, and manifest (offline, against the cache) | yes, for forked docs |
 
 Disambiguation worth stating once: `tbd update <id>` is an issue operation,
 `tbd docs update` a doc operation; the noun scope always disambiguates.
@@ -1892,9 +1892,8 @@ sync:
   remote: origin             # Remote name
   auto_sync: false           # Reserved; issue writes stage locally — run `tbd sync` to publish
 
-docs_cache:
-  files:                     # Docs synced into the cache: destination -> docref
-    guidelines/python-rules.md: internal:guidelines/python-rules.md
+docs_cache:                  # Optional. Bundled docs are included automatically.
+  files:                     # Additions and overrides: destination -> docref
     guidelines/my-team-rules.md: github:my-org/docs@main//rules.md
   lookup_path:               # Search paths for doc lookup (earlier wins)
     - .tbd/docs/shortcuts/system
@@ -1906,6 +1905,12 @@ docs_cache:
 anchored local paths, URLs, `github:owner/repo@ref//path`). For the full grammar see
 `tbd docs show docref-format`; for the docmap structure that doc listings and their
 `--json` output follow, see `tbd docs show docmap-format`.
+
+Each refresh uses the running tbd’s bundle and overlays the configured files.
+It writes only the local cache and sync timestamp, preserving `.tbd/config.yml`. An
+`internal:` source that this version lacks is skipped with a warning.
+The entry stays in config and any cached copy remains available.
+`tbd docs add` explicitly records a source in `docs_cache.files`.
 
 Two further `docs_cache` keys:
 

@@ -245,14 +245,15 @@ export async function writeConfig(baseDir: string, config: Config): Promise<void
   if (config.docs_cache && Object.keys(config.docs_cache).length > 0) {
     const docsCacheComment = `# Documentation cache: the docs tbd serves (guidelines, shortcuts, templates), synced
 # into the gitignored .tbd/docs/ cache. Managed with \`tbd docs\` (run \`tbd docs --help\`).
-# files: destination path (under .tbd/docs/) -> source docref. Common source forms:
+# files: additions and overrides for bundled docs, as destination -> source docref.
+# Destinations are relative to .tbd/docs/. Common source forms:
 #   - internal:<path>                          bundled with tbd (e.g. internal:guidelines/typescript-rules.md)
 #   - github:owner/repo@ref//path/to/file.md   a file in a git repo (gitlab: too; @ref optional)
 #   - https://host/path/file.md                a plain URL, kept verbatim
 #   Full docref grammar: \`tbd docs show docref-format\`.
 # lookup_path: doc lookup search order, like shell $PATH (earlier paths win).
-# Refresh the cache with \`tbd docs sync\`; it also auto-syncs when stale
-# (settings.doc_auto_sync_hours, default 24; 0 disables).
+# \`tbd docs sync\` and auto-sync (settings.doc_auto_sync_hours, default 24; 0 disables)
+# refresh the local cache without rewriting this config.
 `;
     content = content.replace('docs_cache:', docsCacheComment + 'docs_cache:');
   }

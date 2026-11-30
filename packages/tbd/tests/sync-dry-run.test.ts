@@ -300,7 +300,7 @@ describe('tbd sync --dry-run --json prints one result document', () => {
       // The same shape as the `docs` part of `tbd sync --dry-run --json`.
       expect(JSON.parse(docs.stdout)).toMatchObject({
         dryRun: true,
-        docs: { added: expect.any(Number) as number, configChanged: true },
+        docs: { added: expect.any(Number) as number, updated: 0, removed: 0, unbundled: 0 },
       });
       expect(await state(fixture)).toEqual(before);
     },

@@ -1,0 +1,132 @@
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { DocCache } from '../src/file/doc-cache.js';
+import { readConfig, readLocalState } from '../src/file/config.js';
+import { syncDocsWithDefaults } from '../src/file/doc-sync.js';
+import { DEFAULT_SHORTCUT_PATHS } from '../src/lib/paths.js';
+import { CURRENT_FORMAT } from '../src/lib/tbd-format.js';
+import { subprocessTestTimeout } from './test-helpers.js';
+
+const packageDir = dirname(dirname(fileURLToPath(import.meta.url)));
+const bundled = 'shortcuts/standard/address-pr-review.md';
+const unbundled = 'shortcuts/standard/available-in-a-newer-tbd.md';
+const customDocs = `
+# Keep this comment and the unknown key byte for byte.
+docs_cache:
+  future_option: true
+  files:
+    ${unbundled}: internal:${unbundled}
+`;
+
+describe('doc sync preserves tracked configuration', () => {
+  let root: string;
+  let configPath: string;
+
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), 'tbd-doc-sync-config-'));
+    configPath = join(root, '.tbd/config.yml');
+  });
+
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  async function writeConfigFixture(): Promise<string> {
+    const config = `tbd_format: ${CURRENT_FORMAT}\ntbd_version: 0.11.0\ndisplay:\n  id_prefix: test\n${customDocs}`;
+    await mkdir(dirname(configPath));
+    await writeFile(configPath, config);
+    return config;
+  }
+
+  it('installs bundled defaults and preserves a cached copy of an unbundled entry', async () => {
+    const config = await writeConfigFixture();
+    const cachedCopy = join(root, '.tbd/docs', unbundled);
+    await mkdir(dirname(cachedCopy), { recursive: true });
+    await writeFile(cachedCopy, '# Copy from another tbd version\n');
+
+    const result = await syncDocsWithDefaults(root);
+
+    expect(await readFile(configPath, 'utf8')).toBe(config);
+    expect(result).toMatchObject({ success: true, unbundled: [unbundled], errors: [] });
+    expect(result.added).toContain(bundled);
+    expect(await readFile(cachedCopy, 'utf8')).toBe('# Copy from another tbd version\n');
+    expect((await readLocalState(root)).last_doc_sync_at).toBeDefined();
+  });
+
+  it.each([false, true])(
+    'keeps config byte-identical during auto-sync (quiet=%s)',
+    async (quiet) => {
+      const config = await writeConfigFixture();
+      const warn = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      try {
+        const cache = new DocCache(DEFAULT_SHORTCUT_PATHS, root);
+        await cache.load({ quiet });
+        await new DocCache(DEFAULT_SHORTCUT_PATHS, root).load({ quiet });
+
+        expect(await readFile(configPath, 'utf8')).toBe(config);
+        expect(cache.get('address-pr-review')).not.toBeNull();
+        expect(warn).toHaveBeenCalledTimes(quiet ? 0 : 1);
+        if (!quiet) {
+          expect(warn).toHaveBeenCalledWith(expect.stringContaining(unbundled));
+        }
+      } finally {
+        warn.mockRestore();
+      }
+    },
+  );
+
+  it(
+    'keeps the same config through explicit doc sync and repeated setup',
+    async () => {
+      const git = (args: string[]) =>
+        execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: 'pipe' });
+      git(['init', '--initial-branch=main']);
+      git(['config', 'user.name', 'Test']);
+      git(['config', 'user.email', 'test@example.com']);
+      const remote = join(root, '.git', 'fixture-remote.git');
+      git(['init', '--bare', '--initial-branch=main', remote]);
+      git(['remote', 'add', 'origin', remote]);
+      const home = join(root, '.home');
+      await mkdir(home);
+      const tbd = (args: string[]) => {
+        const result = spawnSync('node', [join(packageDir, 'dist/bin.mjs'), ...args], {
+          cwd: root,
+          encoding: 'utf8',
+          env: { ...process.env, HOME: home, USERPROFILE: home, NO_COLOR: '1' },
+        });
+        expect(result.status, result.stderr || result.stdout).toBe(0);
+        return result;
+      };
+
+      tbd(['setup', '--auto', '--prefix=test']);
+      expect((await readConfig(root)).docs_cache).toBeUndefined();
+
+      const config = (await readFile(configPath, 'utf8')) + customDocs;
+      await writeFile(configPath, config);
+      git(['add', '--all']);
+      git(['commit', '-m', 'test: track config fixture']);
+      git(['push', '-u', 'origin', 'main']);
+      for (const args of [['sync', '--docs'], ['docs', 'sync'], ['sync'], ['sync']]) {
+        expect(tbd(args).stderr).toContain(unbundled);
+        expect(await readFile(configPath, 'utf8')).toBe(config);
+        expect(git(['status', '--porcelain']), args.join(' ')).toBe('');
+      }
+
+      expect(tbd(['setup', '--auto']).stderr).toContain(unbundled);
+      expect(await readFile(configPath, 'utf8')).toBe(config);
+
+      for (const quiet of [false, true]) {
+        await rm(join(root, '.tbd/state.yml'));
+        const listed = tbd(['docs', 'list', '--kind', 'shortcut', ...(quiet ? ['--quiet'] : [])]);
+        expect(listed.stderr.split(unbundled)).toHaveLength(quiet ? 1 : 2);
+        expect(await readFile(configPath, 'utf8')).toBe(config);
+      }
+    },
+    subprocessTestTimeout(),
+  );
+});

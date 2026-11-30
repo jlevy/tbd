@@ -649,7 +649,7 @@ class DocsListHandler extends BaseCommand {
 
       for (const kind of kinds) {
         const cache = new DocCache(effectiveServePaths(kind, localDirs), tbdRoot);
-        await cache.load({ quiet: true });
+        await cache.load({ quiet: this.ctx.quiet });
         const rows: Row[] = [];
         for (const doc of cache.list()) {
           if (localDirs.includes(doc.sourceDir)) {
