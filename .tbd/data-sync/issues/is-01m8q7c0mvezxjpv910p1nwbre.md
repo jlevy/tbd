@@ -5,15 +5,37 @@ title: "Address PR #347 reviews A–D and first-principles decision-bead design"
 kind: task
 status: in_progress
 priority: 1
-version: 2
+version: 23
 delegate: codex@spud10
 labels: []
 dependencies: []
 parent_id: is-01m8q6vm3hwy8jswzg363yrmgs
+child_order_hints:
+  - is-01m8q7ms2k1fhz861493g2b4h8
+  - is-01m8q7mt7zs7q6aq2ewm41svf8
+  - is-01m8q7mv0eez2ek4pgqr8c5rw9
+  - is-01m8q7mvsrf911jmbyz1ndcdxh
+  - is-01m8q7mwykby9547a4bhh5jwr4
+  - is-01m8q7myfy5h93rqrq20ec9874
+  - is-01m8q7mznjmffge8w0sp0k5t7s
+  - is-01m8q7n1dtac9ygqta5e7c6cd8
+  - is-01m8q7n3smnsxc8txzmmcvv804
+  - is-01m8q7n5sm3ew1ked7dtgw05kb
+  - is-01m8q7n7ypxg6yj42n37xwgbz4
+  - is-01m8q7n9txqywdz4jyqmaw89ht
+  - is-01m8q7nbsczyrh7ewkm0zdmmd1
+  - is-01m8q7nej3ad9j11cj8qm928hy
+  - is-01m8q7ngpqkcn1g8m504dbewat
+  - is-01m8q7njbe9nygpfqw89ec4x7r
+  - is-01m8q7tfdh4q0fbntr2xkv73ya
+  - is-01m8q7thmxg40vesw7b0pn4kaq
+  - is-01m8q7tjpqqg8gryk048jthttn
+  - is-01m8q7tkkj3shj00jwzstjk34v
+  - is-01m8q7tmmq1f0rfsrky8aq5x1f
 hold: null
 hold_until: null
 created_at: 2026-11-30T21:56:55.577Z
-updated_at: 2026-11-30T21:57:37.280Z
+updated_at: 2026-11-30T22:04:54.793Z
 started_at: 2026-11-30T21:57:37.279Z
 ---
 Address the senior, correctness, defensive security, and performance reviews. Ground the proposed decision kind in existing use cases, validate design invariants, and update shipped Phase 1 guidance and Phase 2 documentation plan.
