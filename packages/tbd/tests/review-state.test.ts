@@ -12,6 +12,7 @@ import { describe, it, expect } from 'vitest';
 import { IssueSchema } from '../src/lib/schemas.js';
 import { mergeIssues } from '../src/file/git.js';
 import { serializeIssue, parseIssue } from '../src/file/parser.js';
+import { blockerReleases, readyIssueIds } from '../src/lib/issue-selection.js';
 import type { Issue } from '../src/lib/types.js';
 
 const ULID_A = 'is-01aaaaaaaaaaaaaaaaaaaaaaaa';
@@ -90,5 +91,49 @@ describe('review field', () => {
     const { merged } = mergeIssues(base, local, remote);
     expect(merged.review).toBe('pending');
     expect(merged.title).toBe('Retitled');
+  });
+});
+
+describe('readiness with a blocker in review', () => {
+  const NOW = Date.parse('2026-11-30T12:00:00.000Z');
+  const BLOCKER = 'is-01bbbbbbbbbbbbbbbbbbbbbbbb';
+  const DEPENDENT = 'is-01cccccccccccccccccccccccc';
+
+  function pair(blocker: Record<string, unknown>): Issue[] {
+    return [
+      asIssue(
+        bead({
+          id: BLOCKER,
+          status: 'open',
+          dependencies: [{ type: 'blocks', target: DEPENDENT }],
+          ...blocker,
+        }),
+      ),
+      asIssue(bead({ id: DEPENDENT, title: 'Build on the answer', status: 'open' })),
+    ];
+  }
+
+  it('keeps the dependent blocked while the blocker has no outcome', () => {
+    expect(readyIssueIds(pair({}), NOW).has(DEPENDENT)).toBe(false);
+  });
+
+  it('releases the dependent once the blocker is pending review', () => {
+    const ready = readyIssueIds(pair({ status: 'in_progress', review: 'pending' }), NOW);
+    expect(ready.has(DEPENDENT)).toBe(true);
+    // The blocker itself is in progress, so it is not offered as new work.
+    expect(ready.has(BLOCKER)).toBe(false);
+  });
+
+  it('still releases the dependent when the blocker closes', () => {
+    const closed = pair({ status: 'closed', closed_at: '2026-11-30T01:00:00.000Z' });
+    expect(readyIssueIds(closed, NOW).has(DEPENDENT)).toBe(true);
+  });
+
+  it('defines release in one predicate the blocked views share', () => {
+    expect(blockerReleases(asIssue(bead({ status: 'open' })))).toBe(false);
+    expect(blockerReleases(asIssue(bead({ review: 'pending' })))).toBe(true);
+    expect(
+      blockerReleases(asIssue(bead({ status: 'closed', closed_at: '2026-11-30T01:00:00.000Z' }))),
+    ).toBe(true);
   });
 });

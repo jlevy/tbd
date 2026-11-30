@@ -22,6 +22,7 @@ import { listIssues } from '../../file/storage.js';
 import { DEFAULT_SHORTCUT_PATHS, DEFAULT_GUIDELINES_PATHS } from '../../lib/paths.js';
 import { getClaudePaths } from '../../lib/integration-paths.js';
 import type { Issue } from '../../lib/types.js';
+import { blockerReleases } from '../../lib/issue-selection.js';
 import { DocCache, generateShortcutDirectory } from '../../file/doc-cache.js';
 import { loadDataContext } from '../lib/data-context.js';
 import {
@@ -559,12 +560,11 @@ class PrimeHandler extends BaseCommand {
 
       // Find blocked issues
       // "blocks" dependency: issue A with {type: 'blocks', target: B} means A blocks B
-      // B is blocked only if A (the blocker) is not closed
+      // B is blocked only while A (the blocker) has not released it
       for (const issue of issues) {
         for (const dep of issue.dependencies) {
           if (dep.type === 'blocks') {
-            // Only count target as blocked if the blocker (this issue) is not closed
-            if (issue.status !== 'closed') {
+            if (!blockerReleases(issue)) {
               blockedIds.add(dep.target);
             }
           }
