@@ -30,6 +30,7 @@ import type {
   IssueReviewType,
 } from '../../lib/types.js';
 import { now } from '../../utils/time-utils.js';
+import { recordReviewTransition, reviewOutcome } from '../../lib/issue-review.js';
 import { formatZodError } from '../../utils/zod-error-utils.js';
 import { resolveToInternalId, type IdMapping } from '../../file/id-mapping.js';
 import { resolveSpecArg, getPathErrorMessage } from '../../lib/project-paths.js';
@@ -165,11 +166,19 @@ class UpdateHandler extends BaseCommand {
             return;
           }
 
-          if (snapshot === undefined && updates.status === 'closed' && issue.review === 'pending') {
+          const changesReviewedOutcome =
+            updates.status !== undefined &&
+            (issue.review === 'pending' || issue.review_changed_at != null) &&
+            reviewOutcome(issue) !==
+              reviewOutcome({
+                status: updates.status,
+                review: updates.status === 'closed' ? null : issue.review,
+              });
+          if (snapshot === undefined && changesReviewedOutcome) {
             snapshot = await readIssueSnapshot(dataSyncDir, internalId, REVIEW_MAX_ISSUE_BYTES);
             issue = snapshot.issue;
           }
-          const previousReview = issue.review ?? null;
+          const previous = { ...issue };
           validateReviewUpdate(issue, updates);
           if (snapshot !== undefined) {
             displayId = this.ctx.debug
@@ -293,9 +302,7 @@ class UpdateHandler extends BaseCommand {
           // Update metadata
           issue.version += 1;
           issue.updated_at = now();
-          if ((issue.review ?? null) !== previousReview) {
-            issue.review_changed_at = issue.updated_at;
-          }
+          recordReviewTransition(previous, issue, issue.updated_at);
 
           await writeIssue(dataSyncDir, issue, snapshot);
 
@@ -475,7 +482,6 @@ class UpdateHandler extends BaseCommand {
 
           const prepareIssue = (source: Issue): Issue => {
             const issue = { ...source };
-            const previousReview = issue.review ?? null;
             if (updates.kind !== undefined) {
               issue.kind = updates.kind;
             }
@@ -517,9 +523,7 @@ class UpdateHandler extends BaseCommand {
 
             issue.version += 1;
             issue.updated_at = now();
-            if ((issue.review ?? null) !== previousReview) {
-              issue.review_changed_at = issue.updated_at;
-            }
+            recordReviewTransition(source, issue, issue.updated_at);
 
             if (updates.review !== undefined) {
               const result = IssueSchema.safeParse(issue);

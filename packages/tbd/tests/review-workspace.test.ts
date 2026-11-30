@@ -88,6 +88,118 @@ describe('review workspace reconciliation', () => {
       },
     );
 
+    it(`keeps a fresh stamped terminal outcome through ${direction} and the return trip`, async () => {
+      await writeIssue(live, issue({ updated_at: T0 }));
+      const accepted = issue({
+        status: 'closed',
+        review: null,
+        review_changed_at: T2,
+        closed_at: T2,
+        close_reason: 'Approved before offline sync',
+        notes: 'The accepted outcome',
+        updated_at: T2,
+        version: 3,
+      });
+      await writeIssue(workspace, accepted);
+      const first = await merge(direction);
+      expect(first.stored.status).toBe('closed');
+      expect(first.stored.review_changed_at).toBe(T2);
+      expect(first.stored.closed_at).toBe(T2);
+      expect(first.stored.close_reason).toBe(accepted.close_reason);
+      expect(first.stored.notes).toBe(accepted.notes);
+      const second = await merge(direction === 'save' ? 'import' : 'save');
+      expect(second.stored.status).toBe('closed');
+      expect(second.stored.review_changed_at).toBe(T2);
+      expect(second.stored.close_reason).toBe(accepted.close_reason);
+    });
+
+    it(`keeps a later close after a stamped rejection through ${direction} and the return trip`, async () => {
+      const rejected = issue({
+        review: null,
+        review_changed_at: T1,
+        updated_at: T1,
+        notes: 'Review rejected: Corrections required',
+        version: 3,
+      });
+      const closed = issue({
+        ...rejected,
+        status: 'closed',
+        review_changed_at: T2,
+        closed_at: T2,
+        close_reason: 'Corrections completed',
+        updated_at: T2,
+        version: 4,
+      });
+      await writeIssue(live, rejected);
+      await writeIssue(workspace, closed);
+      const first = await merge(direction);
+      expect(first.stored.status).toBe('closed');
+      expect(first.stored.review_changed_at).toBe(T2);
+      expect(first.stored.close_reason).toBe(closed.close_reason);
+      expect(first.stored.notes).toBe(rejected.notes);
+      const second = await merge(direction === 'save' ? 'import' : 'save');
+      expect(second.stored.status).toBe('closed');
+      expect(second.stored.review_changed_at).toBe(T2);
+      expect(second.stored.notes).toBe(rejected.notes);
+    });
+
+    it(`keeps an ambiguous reblock after a later unstamped legacy replay on ${direction}`, async () => {
+      const accepted = issue({
+        status: 'closed',
+        closed_at: T1,
+        updated_at: T3,
+        notes: 'Legacy approval notes',
+        version: 3,
+      });
+      const pending = issue({
+        review: 'pending',
+        updated_at: T2,
+        notes: 'Tentative outcome notes',
+        version: 2,
+      });
+      await writeIssue(live, accepted);
+      await writeIssue(workspace, pending);
+      const first = await merge(direction);
+      expect(first.stored.status).toBe('open');
+      expect(first.stored.review).toBeNull();
+      const staleDir = direction === 'save' ? live : workspace;
+      const replayedAt = new Date(Date.parse(first.stored.updated_at) + 60_000).toISOString();
+      await writeIssue(
+        staleDir,
+        issue({
+          ...accepted,
+          updated_at: replayedAt,
+          title: 'Later legacy retitle',
+          labels: ['later-label'],
+          version: 4,
+        }),
+      );
+      const replayed = await merge(direction);
+      expect(replayed.stored.status).toBe('open');
+      expect(replayed.stored.review).toBeNull();
+      expect(replayed.stored.review_changed_at).toBe(T3);
+      expect(replayed.stored.closed_at ?? null).toBeNull();
+      expect(replayed.stored.notes).toBe(first.stored.notes);
+      expect(replayed.stored.title).toBe('Later legacy retitle');
+      expect(replayed.stored.labels).toContain('later-label');
+      const entries = [];
+      for (const file of (await readdir(replayed.attic)).filter((name) => name.endsWith('.yml'))) {
+        entries.push(
+          AtticEntrySchema.parse(parse(await readFile(join(replayed.attic, file), 'utf8'))),
+        );
+      }
+      const repeated = entries.filter(
+        (entry) =>
+          entry.field === 'review_lifecycle' && entry.context.local_updated_at === replayedAt,
+      );
+      expect(repeated).toHaveLength(1);
+      expect(repeated[0]?.loser_source).toBe('local');
+      expect(JSON.parse(repeated[0]!.lost_value)).toMatchObject({
+        status: 'closed',
+        notes: accepted.notes,
+      });
+    });
+
     it(`keeps a fresh stamped request through ordinary ${direction} and the return trip`, async () => {
       await writeIssue(live, issue({ updated_at: T0 }));
       await writeIssue(

@@ -13,6 +13,7 @@ import { execFile } from 'node:child_process';
 
 import { gitSafeEnv } from '../lib/git-env.js';
 import { stripControlCharacters } from '../lib/format-utils.js';
+import { reviewOutcome } from '../lib/issue-review.js';
 import { mkdir, mkdtemp } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { basename, dirname, join, normalize } from 'node:path';
@@ -23,6 +24,7 @@ import type { IssueFieldName } from '../lib/schemas.js';
 import type { Issue } from '../lib/types.js';
 import { now, nowFilenameTimestamp } from '../utils/time-utils.js';
 import { parseIssue, serializeIssue } from './parser.js';
+import { AMBIGUOUS_REVIEW_REBLOCK } from './attic-entry.js';
 import { listIssues, writeIssue } from './storage.js';
 
 const execFileAsync = promisify(execFile);
@@ -1037,14 +1039,6 @@ export interface MergeOptions {
   baseIsApproximate?: boolean;
 }
 
-function reviewOutcome(issue: Issue): 'pending' | 'closed' | 'reblocked' {
-  return issue.review === 'pending'
-    ? 'pending'
-    : issue.status === 'closed'
-      ? 'closed'
-      : 'reblocked';
-}
-
 function canonicalReviewWinner(local: Issue, remote: Issue): 'local' | 'remote' {
   return JSON.stringify(reviewLifecycle(local)) >= JSON.stringify(reviewLifecycle(remote))
     ? 'local'
@@ -1054,11 +1048,11 @@ function canonicalReviewWinner(local: Issue, remote: Issue): 'local' | 'remote' 
 function reviewClock(issue: Issue, base: Issue, approximateBase: boolean): number | null {
   const clock = issue.review_changed_at == null ? null : Date.parse(issue.review_changed_at);
   const baseClock = base.review_changed_at == null ? null : Date.parse(base.review_changed_at);
-  // Older lifecycle writers preserve unknown metadata. An inherited pending clock
-  // cannot prove that the same writer subsequently accepted or rejected that outcome.
+  // Older lifecycle writers preserve unknown metadata. An inherited clock cannot
+  // prove that the same writer subsequently changed that review outcome.
   if (
     !approximateBase &&
-    (issue.review ?? null) !== (base.review ?? null) &&
+    reviewOutcome(issue) !== reviewOutcome(base) &&
     (clock === null || (baseClock !== null && clock <= baseClock))
   ) {
     return null;
@@ -1118,10 +1112,10 @@ function reviewLifecycleWinner(
     return canonicalReviewWinner(local, remote);
   }
   // Review-aware writers have always stamped explicit transitions. An unstamped
-  // nonterminal baseline can therefore receive a legitimate fresh pending request.
+  // nonterminal baseline can therefore receive a fresh pending or terminal outcome.
   if (approximateBase) {
     if (
-      localOutcome === 'pending' &&
+      localOutcome !== 'reblocked' &&
       localClock !== null &&
       remoteClock === null &&
       remoteOutcome === 'reblocked'
@@ -1129,7 +1123,7 @@ function reviewLifecycleWinner(
       return 'local';
     }
     if (
-      remoteOutcome === 'pending' &&
+      remoteOutcome !== 'reblocked' &&
       remoteClock !== null &&
       localClock === null &&
       localOutcome === 'reblocked'
@@ -1142,6 +1136,18 @@ function reviewLifecycleWinner(
     return localOutcome === 'reblocked' ? 'local' : 'remote';
   }
   return null;
+}
+
+/** Retain a deterministic reconciliation cutoff without using the merge wall clock. */
+function reviewReblockBarrier(local: Issue, remote: Issue): string {
+  const clocks = [local.review_changed_at, remote.review_changed_at].filter(
+    (clock): clock is string => clock != null,
+  );
+  // Legacy inputs have no review clock. Their observed issue times establish only
+  // a conservative reconciliation barrier, not evidence of a reviewer's decision.
+  return (clocks.length > 0 ? clocks : [local.updated_at, remote.updated_at])
+    .sort((a, b) => Date.parse(a) - Date.parse(b) || a.localeCompare(b))
+    .at(-1)!;
 }
 
 /**
@@ -1302,13 +1308,7 @@ export function mergeIssues(
           ...winnerInput,
           status: 'open',
           review: null,
-          // Keep the newest existing clock as a conservative barrier. A merge never
-          // invents a fresh approval/rejection event from its own wall clock.
-          review_changed_at:
-            [local.review_changed_at, remote.review_changed_at]
-              .filter((clock): clock is string => clock != null)
-              .sort((a, b) => Date.parse(a) - Date.parse(b) || a.localeCompare(b))
-              .at(-1) ?? null,
+          review_changed_at: reviewReblockBarrier(local, remote),
           closed_at: null,
           close_reason: null,
           resolution: null,
@@ -1349,7 +1349,7 @@ export function mergeIssues(
             {
               ...reviewLifecycle(loser),
               notes: loser.notes ?? null,
-              ...(decision === null ? { review_conflict: 'ambiguous_conservative_reblock' } : {}),
+              ...(decision === null ? { review_conflict: AMBIGUOUS_REVIEW_REBLOCK } : {}),
             },
             { ...reviewLifecycle(lifecycleWinner), notes: lifecycleWinner.notes ?? null },
             local.version,
@@ -3281,10 +3281,14 @@ export async function resolveBridgeConflicts(
 }
 
 /** Preserve a losing issue version explicitly under attic/conflicts/. */
-async function preserveLosingVersion(dataSyncPath: string, loser: Issue): Promise<void> {
+async function preserveLosingVersion(
+  dataSyncPath: string,
+  loser: Issue,
+  source: 'local' | 'remote',
+): Promise<void> {
   const conflictsDir = join(dataSyncPath, 'attic', 'conflicts');
   await mkdir(conflictsDir, { recursive: true });
-  const filename = `${loser.id}__${nowFilenameTimestamp()}.md`;
+  const filename = `${loser.id}__${nowFilenameTimestamp()}__${source}.md`;
   await writeFile(join(conflictsDir, filename), serializeIssue(loser));
 }
 
@@ -3384,9 +3388,12 @@ export async function rescueUnrelatedHistory(
     // conflict.
     const { merged } = mergeIssues(null, local, remoteIssue);
     await writeIssue(dataSyncPath, merged);
-    for (const side of [local, remoteIssue]) {
+    for (const [source, side] of [
+      ['local', local],
+      ['remote', remoteIssue],
+    ] as const) {
       if (!issuesSubstantivelyEqual(side, merged)) {
-        await preserveLosingVersion(dataSyncPath, side);
+        await preserveLosingVersion(dataSyncPath, side, source);
         conflicts++;
       }
     }

@@ -1655,7 +1655,9 @@ than dropping them.
   Review-aware readers clear a stale `pending` flag in memory on closed records written
   by older f08 clients.
   New writes must satisfy the terminal-state invariant.
-  `review_changed_at` records when review was set or cleared and survives disposition.
+  `review_changed_at` records changes between provisional release, final closure, and a
+  blocked outcome for a bead that enters review.
+  Later closes and reopens on that bead advance the clock.
   Unrelated edits leave it untouched.
 
 - `spec_path`: Optional path to related specification/documentation file (relative to
@@ -2896,7 +2898,13 @@ dependent work blocked.
 Workspace import and save can lack a genuine common ancestor.
 They reconcile review using transition evidence instead of treating the older issue
 snapshot as a known baseline.
+A stamped close or review request can replace an unstamped open baseline.
+When two legacy releases are ambiguous, reconciliation keeps the bead open and carries
+forward the latest observed timestamp as a limit against stale copies.
+That timestamp records the reblock and carries no approval.
+
 Archive discarded review outcomes and any hold that cannot survive a terminal result.
+The attic displays a conservative reblock as a synthesized outcome.
 Other lifecycle merges retain the field rules above.
 
 **Extensions Namespace Merge:**

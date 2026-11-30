@@ -457,6 +457,8 @@ Two phases, split at the format boundary.
 - **Merge:** Concurrent review and close in Phase 1. In Phase 2, verify that provisional
   and final approvals stay bound to their answers across replicas and that unresolved
   competing answers keep dependents blocked.
+  In Phase 1, verify that an offline close survives workspace import and that replaying
+  an old approval does not undo a conservative reblock.
 - **CLI:** `review`, `decide`, `ready` footer, `blocked`, `show`, `stats`, and `prime`
   output through the built binary; `policy show` with the new grant.
 - **Compatibility:** Exercise an older f08 client’s ordinary edits and sync on a pending

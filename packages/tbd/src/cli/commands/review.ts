@@ -26,6 +26,7 @@ import {
 } from '../../file/storage.js';
 import { formatDisplayId, formatDebugId } from '../../lib/ids.js';
 import { now } from '../../utils/time-utils.js';
+import { recordReviewTransition } from '../../lib/issue-review.js';
 import { stripControlCharacters } from '../../lib/format-utils.js';
 import { IssueSchema } from '../../lib/schemas.js';
 import { serializeIssue } from '../../file/parser.js';
@@ -208,7 +209,7 @@ class ReviewHandler extends BaseCommand {
             spec.apply(issue, options.reason);
             issue.version += 1;
             issue.updated_at = now();
-            issue.review_changed_at = issue.updated_at;
+            recordReviewTransition(item.issue, issue, issue.updated_at);
             const result = IssueSchema.safeParse(issue);
             if (!result.success) {
               throw new ValidationError(formatZodError(result.error));

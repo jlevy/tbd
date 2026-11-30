@@ -23,6 +23,7 @@
  * intents.ts) plus the caller committing after the run.
  */
 
+import { recordReviewTransition } from '../../lib/issue-review.js';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -335,13 +336,11 @@ function applyBeadPatch(
   if (patch.status === 'closed') {
     // Completion in the tracker signs off pending work just like a local close. These
     // local-only modifiers must go together before the caller reaches strict storage.
-    if (issue.review === 'pending') {
-      issue.review_changed_at = changedAt;
-    }
     issue.review = null;
     issue.hold = null;
     issue.hold_until = null;
   }
+  recordReviewTransition(stored, issue, changedAt);
   return { issue, changed: !isDeepStrictEqual(pulledFieldsOf(stored), pulledFieldsOf(issue)) };
 }
 

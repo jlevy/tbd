@@ -555,11 +555,13 @@ outcome in the description.
 GitHub PR review uses `tbd shortcut pr-review-workflows`.
 
 Older f08 clients preserve the field on ordinary edits without understanding review.
-Use a review-aware client to close or reopen a pending bead.
+Use a review-aware client to close or reopen a bead with review history.
 A review-aware client reads a record closed by an older client as closed with no review.
 If an older client does both operations, the pending flag can survive the reopen.
 Sync orders competing review transitions by their own timestamps.
 Later unrelated edits leave the original sign-off order intact.
+When an offline workspace contains conflicting review outcomes without enough evidence
+to order them, sync keeps dependent work blocked and lists the conflict in the attic.
 
 ### Bulk operations and the output contract
 

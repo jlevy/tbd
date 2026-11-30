@@ -871,6 +871,60 @@ describe('the sync engine', () => {
     },
   );
 
+  it('advances a previously rejected bead through tracker close and reopen without metadata edits moving its clock', async () => {
+    const policy = PolicyDefinitionSchema.parse({
+      outbound: { kinds: ['epic'], statuses: ['open', 'in_progress'], specs: 'none', linked: true },
+      field_sync: { fields: { status: 'remote' } },
+    });
+    const epic = bead('is-01hx5zzkbkactav9wevgemmvrz', {
+      status: 'in_progress',
+      review: null,
+      review_changed_at: '2026-11-30T00:00:00.000Z',
+    });
+    await mkdir(join(dir, 'issues'), { recursive: true });
+    await writeIssue(dir, epic);
+    store.set(epic.id, epic);
+    callbacks.readBead = (id) => readIssue(dir, id);
+    callbacks.writeBead = async (issue) => {
+      await writeIssue(dir, issue);
+      store.set(issue.id, issue);
+    };
+    let clock = new Date(Date.now() + 120_000).toISOString();
+    const sync = () =>
+      runSync({
+        provider: 'linear',
+        adapter,
+        policy,
+        dataSyncDir: dir,
+        allIssues: [...store.values()],
+        displayId: (id) => id.slice(-4),
+        mirrorLabels: 'none',
+        callbacks,
+        dryRun: false,
+        now: () => clock,
+      });
+    expect((await sync()).failures).toEqual([]);
+    const remote = server.issues.get(readLink(store.get(epic.id)!, 'linear')!.id)!;
+    for (const state of ['completed', 'unstarted'] as const) {
+      clock = new Date(Date.parse(clock) + 60_000).toISOString();
+      remote.state = server.states.find((candidate) => candidate.type === state)!;
+      remote.updatedAt = clock;
+      const result = await sync();
+      expect(result.failures).toEqual([]);
+      const stored = await readIssue(dir, epic.id);
+      expect(stored.status).toBe(state === 'completed' ? 'closed' : 'open');
+      expect(stored.review_changed_at).toBe(clock);
+      expect(stored.updated_at).toBe(clock);
+    }
+    const transition = clock;
+    clock = new Date(Date.parse(clock) + 60_000).toISOString();
+    remote.title = 'Only tracker metadata changed';
+    remote.updatedAt = clock;
+    expect((await sync()).failures).toEqual([]);
+    expect((await readIssue(dir, epic.id)).review_changed_at).toBe(transition);
+    expect((await sync()).pulled).toEqual([]);
+  });
+
   it('fails a linked pair closed before any write when managed markers are malformed', async () => {
     const malformed = `${MANAGED_BLOCK_MARKERS.begin}\nfirst\n${MANAGED_BLOCK_MARKERS.begin}\nsecond\n${MANAGED_BLOCK_MARKERS.end}`;
     server.addIssue({

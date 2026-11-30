@@ -9,6 +9,10 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { updateCommand } from '../src/cli/commands/update.js';
+import { reviewCommand } from '../src/cli/commands/review.js';
+import { closeCommand } from '../src/cli/commands/close.js';
+import { reopenCommand } from '../src/cli/commands/reopen.js';
+import * as time from '../src/utils/time-utils.js';
 import * as errors from '../src/cli/lib/errors.js';
 import * as storage from '../src/file/storage.js';
 import {
@@ -22,7 +26,13 @@ import type { Issue } from '../src/lib/types.js';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 });
 const BIN = fileURLToPath(new URL('../dist/bin.mjs', import.meta.url));
-const program = new Command().option('--json').option('--dry-run').addCommand(updateCommand);
+const program = new Command()
+  .option('--json')
+  .option('--dry-run')
+  .addCommand(updateCommand)
+  .addCommand(reviewCommand)
+  .addCommand(closeCommand)
+  .addCommand(reopenCommand);
 let repo: string;
 let dataDir: string;
 const realRead = storage.readIssueSnapshot;
@@ -51,18 +61,20 @@ async function create(title: string, overrides: Partial<Issue> = {}): Promise<Is
   return issue;
 }
 
-async function update(args: string[]): Promise<void> {
+async function run(command: string, args: string[]): Promise<void> {
   const init = vi.spyOn(errors, 'requireInit').mockResolvedValue(repo);
   const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
   const stderr = vi.spyOn(console, 'error').mockImplementation(() => undefined);
   try {
-    await program.parseAsync(['update', ...args, '--json'], { from: 'user' });
+    await program.parseAsync([command, ...args, '--json'], { from: 'user' });
   } finally {
     init.mockRestore();
     output.mockRestore();
     stderr.mockRestore();
   }
 }
+
+const update = (args: string[]) => run('update', args);
 
 beforeAll(async () => {
   repo = await mkdtemp(join(tmpdir(), 'tbd-update-review-'));
@@ -261,5 +273,75 @@ describe('selected snapshots for review updates', () => {
     const issue = await create('Already clear');
     await update([issue.id, '--review', 'none']);
     expect((await storage.readIssue(dataDir, issue.id)).review_changed_at).toBeUndefined();
+  });
+});
+
+describe('review outcome clocks across lifecycle writers', () => {
+  it('advances a reviewed bead through rejection, later close/reopen, and explicit status transitions', async () => {
+    const issue = await create('Review history');
+    let timestamp = '2026-11-30T01:00:00.000Z';
+    vi.spyOn(time, 'now').mockImplementation(() => timestamp);
+    const expectClock = async (expected: string) => {
+      const stored = await storage.readIssue(dataDir, issue.id);
+      expect(stored.review_changed_at).toBe(expected);
+      expect(stored.updated_at).toBe(timestamp);
+    };
+    await run('review', ['request', issue.id]);
+    await expectClock(timestamp);
+    timestamp = '2026-11-30T02:00:00.000Z';
+    await run('review', ['reject', issue.id, '--reason', 'Rework']);
+    await expectClock(timestamp);
+    timestamp = '2026-11-30T03:00:00.000Z';
+    await run('close', [issue.id]);
+    await expectClock(timestamp);
+    timestamp = '2026-11-30T04:00:00.000Z';
+    await run('reopen', [issue.id]);
+    await expectClock(timestamp);
+    timestamp = '2026-11-30T05:00:00.000Z';
+    await update([issue.id, '--status', 'closed']);
+    await expectClock(timestamp);
+    timestamp = '2026-11-30T06:00:00.000Z';
+    await update([issue.id, '--status', 'open']);
+    await expectClock(timestamp);
+    timestamp = '2026-11-30T07:00:00.000Z';
+    await update([
+      issue.id,
+      '--title',
+      'Still reblocked',
+      '--notes',
+      'Context',
+      '--add-label',
+      'context',
+      '--status',
+      'in_progress',
+    ]);
+    await expectClock('2026-11-30T06:00:00.000Z');
+    timestamp = '2026-11-30T08:00:00.000Z';
+    await update([issue.id, '--review', 'pending']);
+    await expectClock(timestamp);
+    timestamp = '2026-11-30T09:00:00.000Z';
+    await update([
+      issue.id,
+      '--status',
+      'open',
+      '--title',
+      'Still pending',
+      '--add-label',
+      'pending',
+    ]);
+    await expectClock('2026-11-30T08:00:00.000Z');
+  });
+
+  it('leaves never-reviewed close, reopen, and status edits without a review clock', async () => {
+    const issue = await create('Never reviewed');
+    for (const [command, args] of [
+      ['close', [issue.id]],
+      ['reopen', [issue.id]],
+      ['update', [issue.id, '--status', 'closed']],
+      ['update', [issue.id, '--status', 'open']],
+    ] as const) {
+      await run(command, [...args]);
+      expect((await storage.readIssue(dataDir, issue.id)).review_changed_at).toBeUndefined();
+    }
   });
 });
