@@ -1,14 +1,13 @@
 /**
  * The bead kinds tbd knows, in display order.
  *
- * This is the one place the kind list is spelled out. The schema enum, stats, the CLI
- * help, the web board's query validation, and the browser's type chooser all derive from
- * it, so adding a kind is one edit here rather than a hunt through every surface that
- * once kept its own copy (and, in `tbd list --help`, had already drifted).
+ * The only place the kind list is spelled out. The schema enum, stats, CLI help, the web
+ * board's query validation, and the browser's type chooser all derive from it, so adding
+ * a kind is one edit here and no surface can drift from the others.
  *
  * Kind is a classifier, not a behavior switch. Behavior keys on fields and structure:
  * status, hold, resolution, `blocks` edges, parents, and `spec_path` work the same for
- * every kind. Where a kind does need to change behavior, the plan is a trait table read
+ * every kind. Where a kind does need to change behavior, the design is a trait table read
  * by trait name, added beside this list together with its first consumer, never
  * `kind === '…'` checks scattered through the code. See
  * docs/project/specs/active/plan-2026-11-30-decision-beads-and-review-state.md.

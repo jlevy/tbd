@@ -310,11 +310,12 @@ concluding gh is unavailable.
 
 | Command | Purpose |
 | --- | --- |
-| `tbd ready` | Beads ready to work (open; no delegate, hold, future deferral, or non-closed blocker) |
+| `tbd ready` | Beads ready to work (open; no delegate, hold, future deferral, or blocker that is neither closed nor pending review) |
 | `tbd list --status open` | All open beads |
 | `tbd list --status in_progress` | All in-progress work |
 | `tbd list --spec <path>` | Beads tracking a spec (filename or suffix is enough) |
 | `tbd list --sort updated --limit 10` | Recent activity; `--count` for totals |
+| `tbd list --review pending` | Outcomes awaiting sign-off |
 | `tbd show <id1> [<id2> …]` | Bead details with dependencies (bulk: delimited per issue; `--max-lines <n>` caps each) |
 
 ### Creating & Updating
@@ -326,6 +327,7 @@ concluding gh is unavailable.
 | `tbd start <id>` | Claim work |
 | `tbd close <id> [--reason "..."]` | Mark complete |
 | `tbd close <id1> <id2> <id3> --reason "..."` | Close several at once (always preferred over one-at-a-time) |
+| `tbd review request <id>` | Outcome awaits someone’s sign-off; work it blocks may proceed. Settle with `tbd review accept <id>` or `tbd review reject <id> --reason "..."` |
 | `tbd update <id1> <id2> <id3> --priority 1` | Bulk-update shared fields on several beads |
 
 `tbd update --notes` replaces the entire notes body; it does not append.
@@ -347,14 +349,15 @@ When several collaborators may claim beads in parallel, follow
 `tbd shortcut coordinate-collaborators`.
 
 **IMPORTANT: if you are about to shell-loop or pipe around tbd, stop; the bulk or filter
-form exists.** `show`, `close`, `reopen`, and `update` take multiple IDs;
-`guidelines`/`shortcut`/`template`/`docs show` take multiple names; `dep add` takes
-multiple blockers; list/search/show have `--limit`/`--count`/`--max-lines`. NEVER
-`for id in …; do tbd close $id; done` (one call gives one lock, one summary, `--json`,
-and `--ignore-missing`), NEVER `tbd show X | head` (use `--max-lines`), NEVER
-`tbd list | grep <id>` (use `tbd search <partial-id>`). A bulk call shares one reason
-(and, for `update`, one set of field changes), so group the beads that share the same
-mutation and make one call per group.
+form exists.** `show`, `close`, `reopen`, `update`, `pause`, `resume`, and `review` take
+multiple IDs; `guidelines`/`shortcut`/`template`/`docs show` take multiple names;
+`dep add` takes multiple blockers; list/search/show have
+`--limit`/`--count`/`--max-lines`. NEVER `for id in …; do tbd close $id; done` (one call
+gives one lock, one summary, `--json`, and `--ignore-missing`), NEVER
+`tbd show X | head` (use `--max-lines`), NEVER `tbd list | grep <id>` (use
+`tbd search <partial-id>`). A bulk call shares one reason (and, for `update`, one set of
+field changes), so group the beads that share the same mutation and make one call per
+group.
 
 ### Dependencies & Sync
 

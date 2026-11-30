@@ -52,7 +52,7 @@ function deferralPending(issue: Issue, now: number): boolean {
 /**
  * Whether a blocker has stopped holding back the work it blocks.
  *
- * Closed releases, as it always has. So does `review: pending`: the blocker has an
+ * A closed blocker releases. So does one with `review: pending`: it has an
  * outcome that awaits sign-off, and proceeding on a reviewable outcome (a tentative
  * decision, a change in review) is what the review axis exists for. A rejection reopens
  * the blocker, which blocks again.
@@ -123,8 +123,8 @@ export function readyIssueIds(issues: Iterable<Issue>, now: number): ReadonlySet
         const blockerIds = blockerIdsByTarget.get(issue.id) ?? [];
         return blockerIds.every((blockerId) => {
           const blocker = issueById.get(blockerId);
-          // Blocker ids come from this same snapshot, so the lookup cannot miss; a miss
-          // would block, as it did before.
+          // Blocker ids come from this same snapshot, so the lookup cannot miss; if it
+          // ever did, the edge would block.
           return blocker !== undefined && blockerReleases(blocker);
         });
       })

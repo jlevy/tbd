@@ -118,6 +118,7 @@ tbd start proj-1847                          # Claim under the resolved agent id
 ```bash
 tbd close proj-1847 --reason="Fixed in auth.ts, added retry logic"
 tbd close proj-1847 proj-1848 --reason="Both fixed"   # Several at once — never loop
+tbd review request proj-1847                 # Done pending sign-off; dependents may proceed
 tbd sync                                   # Push to remote
 ```
 
@@ -156,9 +157,16 @@ tbd sync                    # End of session
 
 ```
 open → in_progress → closed
-  ↓
-blocked/deferred
+            ↓          ↑ accept
+       review: pending
+            ↓ reject
+          open
+
+open or in_progress work can also be held (blocked, paused) or deferred.
 ```
+
+`review: pending` keeps the bead open while releasing the work it blocks; see
+[review](#review).
 
 ## Commands
 
@@ -302,6 +310,7 @@ tbd list --label=urgent                     # With 'urgent' label
 tbd list --label=backend --label=api        # Multiple labels (AND)
 tbd list --parent=proj-x1y2                   # Children of an epic
 tbd list --spec=plan-2026-01-26-feature.md  # Linked to spec (gradual matching)
+tbd list --review=pending                   # Outcomes awaiting sign-off
 tbd list --sort=created                     # Sort by creation date
 tbd list --sort=updated                     # Sort by last update
 tbd list --limit=10                         # Limit results
@@ -325,6 +334,8 @@ Options:
 - `--spec <path>` - Filter by spec path (supports gradual matching: filename, partial
   path, or full path)
 - `--deferred` - Show only deferred issues
+- `--review <state>` - Filter by review state: `pending`. A misspelled value is an error
+  rather than an empty list
 - `--defer-before <date>` - Deferred strictly before this date.
   Beads with no `deferred_until` are excluded, since they are not deferred before
   anything
@@ -420,6 +431,8 @@ Options:
 - `--delegate <name>` - Set who is acting; this administrative write bypasses the
   `start` collision check
 - `--hold <state>` - Set `blocked`, `paused`, or `none`
+- `--review <state>` - Set `pending` or `none`. Sets only the field;
+  `tbd review request` also moves the work to `in_progress`
 - `--description <text>` - Set description
 - `--notes <text>` - Set working notes
 - `--notes-file <path>` - Set notes from file
@@ -468,6 +481,8 @@ Options:
 - `--duplicate-of <id>` - Required with `--as duplicate`
 - `--ignore-missing` - Skip unknown IDs instead of failing the batch
 
+Closing clears `review`: closing is the sign-off.
+
 ### reopen
 
 Reopen one or more closed issues — see **Bulk operations and the output contract**
@@ -502,10 +517,40 @@ Both commands accept multiple IDs and `--ignore-missing`; closed beads are repor
 skipped. Passing `hold_until` does not automatically clear a pause, so resume remains
 explicit.
 
+### review
+
+Record that work has an outcome awaiting sign-off, then accept or reject it:
+
+```bash
+tbd review request proj-a7k2                         # Dependents may proceed
+tbd review accept proj-a7k2                          # Sign off: close as completed
+tbd review reject proj-a7k2 --reason="Use option B"  # Reopen and list work at risk
+tbd list --review=pending                            # The review queue
+```
+
+- **request:** Sets `review: pending` and `status: in_progress`, and records
+  `started_at` if it is unset.
+  A blocker in review releases the beads it blocks, so `tbd ready` offers them while the
+  outcome waits. The bead itself stays open, so `closed` still means final.
+- **accept:** Clears `review` and closes the bead as completed.
+  `--reason` sets `close_reason`.
+- **reject:** Requires `--reason`. Clears `review`, reopens the bead with the reason
+  appended to `notes`, and so blocks its dependents again.
+  It also lists every dependent reachable through `blocks` edges that is already
+  `in_progress` or `closed`, since that work may have built on the rejected outcome
+  (`at_risk` in `--json` output).
+
+All three accept multiple IDs and `--ignore-missing`. A bead in the wrong state for the
+verb (closed, already pending, or not pending) is reported and skipped.
+
+Review state is separate from PR review (`tbd shortcut pr-review-workflows`). A bead
+whose PR awaits review can be put in review so the work that depends on it can proceed.
+
 ### Bulk operations and the output contract
 
-`close`, `reopen`, and `update` accept multiple IDs and process them together under a
-single lock. The output is designed so agents never need `2>&1 | tail -1`:
+`close`, `reopen`, `update`, `pause`, `resume`, and `review` accept multiple IDs and
+process them together under a single lock.
+The output is designed so agents never need `2>&1 | tail -1`:
 
 - **One summary line** on success, e.g. `✓ Closed 3, skipped 1 (already closed): …`,
   followed by a visible `• Unsynced changes — run tbd sync to publish.` hint.
@@ -518,8 +563,8 @@ single lock. The output is designed so agents never need `2>&1 | tail -1`:
   the IDs were given. `--dry-run` previews after resolution, reads, and state checks, so
   it shows exactly what a real run would write.
 
-- **Single-ID behavior is unchanged**: one ID behaves exactly as before (idempotent
-  close; reopening an already-open issue still errors).
+- **Single ID**: `close` and `reopen` given one ID keep a one-line result (closing a
+  closed issue succeeds; reopening an open issue is an error).
   The “already-done is a skip” rule applies only to multi-ID batches.
 
 - **`--quiet`** is silent on success and also suppresses incidental notices (worktree
@@ -549,13 +594,13 @@ shell.
 
 **Sync is stage-then-publish.** Every write lands in the local `tbd-sync` worktree
 immediately; nothing reaches the remote until you run `tbd sync`. There is no
-per-command auto-sync, and the legacy no-op `--no-sync` flag has been removed.
+per-command auto-sync.
 
 ### ready
 
 List issues ready to work on: `status` is open, no `delegate` or `hold` is set, any
-`deferred_until` has elapsed, and no non-closed blocker targets the bead.
-`assignee` records accountability and does not affect readiness.
+`deferred_until` has elapsed, and every blocker targeting the bead is closed or has
+`review: pending`. `assignee` records accountability and does not affect readiness.
 
 ```bash
 tbd ready                                   # All ready issues
@@ -571,7 +616,8 @@ Options:
 
 ### blocked
 
-List issues that are blocked by dependencies.
+List open work that has the explicit `blocked` status or a blocker that is neither
+closed nor pending review.
 
 ```bash
 tbd blocked                                 # All blocked issues
@@ -821,8 +867,8 @@ Serve a live, read-only view of the bead graph in a local browser.
 The page uses the same local bead state, filter semantics, readiness rules, hierarchy,
 and statistics as the CLI, and displays the equivalent `tbd list` or `tbd ready` command
 for the current view.
-The Ready checkbox is the exact `tbd ready` predicate—open, without a delegate or hold,
-with no non-closed blocker, and not deferred into the future.
+The Ready checkbox is the exact `tbd ready` predicate: open, without a delegate or hold,
+every blocker closed or pending review, and not deferred into the future.
 `assignee` records accountability and does not affect readiness.
 A quiet unboxed row marker exposes that derived state while scanning; it is
 intentionally distinct from user labels.
@@ -1018,8 +1064,8 @@ An unknown `--bead` ID is an error rather than a silent wait.
 Label, spec, and status selections report a bead that matched *before or after*, so both
 entering and leaving the set count.
 `--ready` is edge-triggered: it reports only beads that were not ready before and are
-now, using the same definition as `tbd ready` (open, without a delegate or hold, no
-non-closed blockers, and not deferred into the future).
+now, using the same definition as `tbd ready` (open, without a delegate or hold, every
+blocker closed or pending review, and not deferred into the future).
 `assignee` does not affect readiness.
 A deferral that merely elapses does not wake the watcher: readiness is evaluated at one
 instant per comparison, so a bead becomes ready here only when an edit changes it.
@@ -1062,7 +1108,9 @@ tbd stats                                   # Show statistics
 tbd stats --json                            # JSON output
 ```
 
-Displays: issue counts by status, type, priority, and label.
+Displays issue counts by status, type, and priority, and the number of beads pending
+review when there are any (`pendingReview` in `--json` output).
+The `prime` summary line reports the same count.
 
 ### doctor
 
@@ -1603,6 +1651,8 @@ tbd ready --json                            # Find available work
 tbd start proj-xxxx                          # Guarded local advisory claim
 # ... do the work ...
 tbd close proj-xxxx --reason="Fixed in commit abc123"
+# Outcome needs someone's sign-off, and other work depends on it? Request review instead:
+tbd review request proj-xxxx
 # Finished several beads? Close them in ONE call — never a shell loop:
 tbd close proj-a1 proj-b2 proj-c3 --reason="Sprint work"
 tbd sync                                    # Push changes
@@ -1653,10 +1703,10 @@ It can also install the GitHub CLI helper unless `--no-gh-cli` is given.
 The `claude-agents` surface adds the tier agent definitions in `.claude/agents/` (see
 “Tier agent definitions” under setup surfaces).
 
-### Bulk Close, Update, and Reopen
+### Bulk Lifecycle Commands
 
-`close`, `reopen`, and `update` all take multiple IDs — one call, one lock, one summary
-line:
+`close`, `reopen`, `update`, `pause`, `resume`, and `review` all take multiple IDs: one
+call, one lock, one summary line.
 
 ```bash
 tbd close proj-a1 proj-b2 proj-c3 --reason="Sprint complete"

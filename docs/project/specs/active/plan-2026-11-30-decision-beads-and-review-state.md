@@ -1,6 +1,6 @@
 ---
 title: Decision Beads and Review State
-description: Add a decision bead kind, a review state that works for every kind, and scoped decision autonomy for agents, keeping kind-specific behavior to a single trait table
+description: Add a review state that works for every bead kind, a decision kind built on it, and scoped decision autonomy for agents, keeping kind-specific behavior to one registry and trait table
 author: Drafted with Claude Code for review
 category: general
 ---
@@ -10,7 +10,8 @@ category: general
 
 **Author:** Drafted with Claude Code for review
 
-**Status:** Draft
+**Status:** Phase 1 implemented except the web filter; Phase 2 blocked on the open
+questions
 
 ## Overview
 
@@ -60,15 +61,15 @@ moment that rule gets tested.
 
 This repository has nine open decision beads modeled as tasks: Q15 through Q20 under the
 docs-config redesign epic (`tbd-up8l`), plus `tbd-9cf9`, `tbd-u25v`, and `tbd-b7cy`.
-They show what the current model lacks:
+They show what a task cannot express:
 
 - Options and the leaning choice (“Lean: B”) are buried in description prose, so no
   query can find decisions that have a recommendation awaiting sign-off.
-- Q20 (`tbd-j89q`) became an `epic` only to hold sub-decisions Q20a through Q20f.
-- There is no way to say “answered for now, pending review,” so the beads they block
-  stay blocked even when the user would accept an agent’s best judgment.
+- Q20 (`tbd-j89q`) is an `epic` only to hold sub-decisions Q20a through Q20f.
+- A task cannot say “answered for now, pending review,” so the beads it blocks stay
+  blocked even when the user would accept an agent’s best judgment.
 
-### Kind barely affects behavior today
+### Kind barely affects behavior
 
 Core logic is almost entirely kind-agnostic:
 
@@ -81,9 +82,10 @@ Core logic is almost entirely kind-agnostic:
   policy grant.
 - “Epics link to specs” is a docs convention in `plan-implementation-with-beads`.
 
-The weak spot is repetition: the kind list is spelled out in `IssueKind` (`schemas.ts`),
-`KIND_ORDER` (`issue-stats.ts`), `KIND_VALUES` (`cli/web/board.ts`), `IssueKindView`
-(`web/core.ts`), twice in `web/client.ts`, and in `import.ts`.
+The kind list itself was spelled out in seven places (the schema enum, stats, the web
+board, the browser client twice, CLI help, and import), and `tbd list --help` had
+drifted from the others.
+Phase 1 replaces them with one registry.
 
 ### Format constraints
 
@@ -97,11 +99,11 @@ The weak spot is repetition: the kind list is spelled out in `IssueKind` (`schem
 - The candidate f09 is reserved for native comments, behind an explicit activation
   sequence that is not complete (`docs/tbd-format-versioning.md`).
 
-### tbd has an “in review” concept it cannot compute
+### The tracker slot model has “in review”
 
 The tracker slot model has `in_review`, which decomposes to `status: in_progress` plus a
-refinement record because “tbd has no way to *compute*” it
-(`integrations/core/slots.ts`). A native `review` field gives tbd that fact.
+refinement record because a bead had no field for it (`integrations/core/slots.ts`). The
+`review` field is that field; how it maps to the tracker is Open Question 1.
 
 ## Design
 
@@ -109,10 +111,10 @@ refinement record because “tbd has no way to *compute*” it
 
 Kind may influence behavior only in these ways:
 
-1. **Docs and templates.** Conventions such as “epics reference a spec” or the decision
+1. **Docs and templates:** Conventions such as “epics reference a spec” or the decision
    description template.
-2. **Defaults in config.** Such as the Linear selection’s `kinds`.
-3. **Traits in one table.** A small, fixed set of booleans that code reads by trait
+2. **Defaults in config:** Such as the Linear selection’s `kinds`.
+3. **Traits in one table:** A small, fixed set of booleans that code reads by trait
    name, never by kind name.
    Unknown kinds get the default row.
 
@@ -120,46 +122,46 @@ No `kind === '…'` conditionals elsewhere.
 Universal mechanisms (status, hold, resolution, review, `blocks` edges, parents,
 `spec_path`, `docs`, `refs`) work the same for every kind.
 
-The trait table starts with two traits:
+`KNOWN_KINDS` (`lib/kinds.ts`) is the one kind list.
+The trait table lives beside it and arrives with its first consumer, the `decision` kind
+in Phase 2, with two traits:
 
 | Trait | Meaning | `decision` | Others |
 | --- | --- | --- | --- |
 | `ready` | Open, unblocked beads of this kind appear in `tbd ready` | false | true |
 | `answerable` | Has an `answer`; a completed resolution requires one | true | false |
 
-Epics keep `ready: true` here to avoid an unrelated behavior change; see Settled for
-Phase 1.
+Epics keep `ready: true` to avoid an unrelated behavior change; see Settled for Phase 1.
 
 ### The `review` field (all kinds)
 
 `review: pending` means an outcome exists and awaits sign-off.
+It is distinct from PR review: a bead whose PR awaits review can be put in review so
+that work depending on it proceeds, but the field records sign-off on any outcome, a
+tentative decision included.
 
-- **Validity:** only on a bead that is not closed (schema refinement, like `hold`). The
-  CLI sets `status: in_progress` when a bead enters review, matching the `in_review`
-  slot decomposition.
-
-- **Readiness:** a blocker releases the beads it blocks when it is `closed` **or**
-  `review: pending`. This is the only readiness change.
-
-- **Accept:** clears `review` and closes the bead with `resolution: completed`.
-
-- **Reject:** clears `review`, returns the bead to `open`, appends the rejected outcome
-  and reason to `notes`, and lists dependents that may have built on it.
-
-- **Impact listing:** dependents reachable through `blocks` edges (transitively) whose
-  status is `in_progress` or `closed`. It is computed from existing edges; v1 stores no
-  per-dependent record of which answer each one assumed.
-
-- **Close:** `tbd close` on a bead in review clears `review`, since closing is the
-  sign-off.
-
+- **Validity:** Only on a bead that is not closed (a schema refinement, like `hold`).
+- **Request:** `tbd review request` sets `review: pending`, `status: in_progress`
+  (matching the `in_review` slot decomposition), and `started_at` if unset.
+  `tbd update --review` sets only the field.
+- **Readiness:** A blocker releases the beads it blocks when it is `closed` **or**
+  `review: pending` (`blockerReleases`, shared by `tbd ready`, `tbd blocked`, and the
+  prime summary). This is the only readiness change.
+- **Accept:** Clears `review` and closes the bead as completed.
+  Signing off ends the work, so it also clears any hold.
+- **Reject:** Clears `review`, returns the bead to `open`, appends the reason to
+  `notes`, and lists dependents that may have built on the rejected outcome.
+- **Impact listing:** Dependents reachable through `blocks` edges (transitively) whose
+  status is `in_progress` or `closed` (`dependentsAtRisk` in
+  `lib/issue-dependency-graph.ts`). It is computed from existing edges; v1 stores no
+  per-dependent record of which outcome each one assumed.
+- **Close:** `tbd close` clears `review`, since closing is the sign-off.
 - **Holds:** `review` and `hold` may coexist.
   A hold describes the bead’s own activity; `review` describes whether dependents may
   proceed. A schema rule forbidding the pair would catch no named failure and would force
   every hold-setting path, including tracker pulls, to clear `review`.
 
-The enum has one value now so later values (for example `changes_requested`) stay
-additive.
+The enum has one value so later values (for example `changes_requested`) stay additive.
 
 ### The `decision` kind
 
@@ -179,8 +181,8 @@ dependencies:
     target: is-...        # an epic or task that needs this answer
 ```
 
-Context, options, and rationale live in the description, from a template with Context /
-Options / Recommendation / Rationale sections.
+Context, options, and rationale live in the description, from a template with Context,
+Options, Recommendation, and Rationale sections.
 
 Decision states are derived from existing fields and are never stored:
 
@@ -192,12 +194,12 @@ Decision states are derived from existing fields and are never stored:
 | Decided | closed, `resolution: completed`, `answer` | released |
 | Moot | closed, `resolution: canceled` | released |
 
-- **Sub-decisions** are child decisions under a parent decision, so Q20 does not need to
-  be an epic.
-- **Epics depending on decisions** use ordinary `blocks` edges.
-- **Revisiting** a decided decision uses `tbd reopen` and then decide again; the impact
-  listing is the same as for a rejection.
-- **The decider** is `assignee`, which already means “accountable.”
+- **Sub-decisions:** Child decisions under a parent decision, so Q20 does not need to be
+  an epic.
+- **Epics depending on decisions:** Ordinary `blocks` edges.
+- **Revisiting:** `tbd reopen` a decided decision, then decide again; the impact listing
+  is the same as for a rejection.
+- **The decider:** `assignee`, which already means “accountable.”
   `delegate` records the agent that proposed the current answer.
   No new identity fields.
 
@@ -212,10 +214,10 @@ It may be set on any bead:
 | `tentative` | answer tentatively (`review: pending`) | proceed on the tentative answer |
 | `final` | answer finally | proceed |
 
-The deciders (the `assignee` of the decision, or any human if there is none) may always
-answer finally.
+The decider (the decision’s `assignee`, or any human when none is set) may always answer
+finally.
 
-**Resolution, nearest wins:** the decision’s own field, then each ancestor up the
+**Resolution, nearest wins:** The decision’s own field, then each ancestor up the
 `parent_id` chain, then the repository’s `decisions` policy grant, then `ask`.
 
 - Set it on an epic to grant autonomy for a whole piece of work (“build everything,
@@ -227,7 +229,7 @@ answer finally.
 Resolution happens at read time, unlike `spec_path`, which is copied at creation.
 Policy must apply to existing descendants when a scope’s rule changes.
 
-**Repository default:** a new policy grant, `decisions`, with values `ask`, `tentative`,
+**Repository default:** A new policy grant, `decisions`, with values `ask`, `tentative`,
 and `final`. Unanswered and revoked: `ask`. Recommended: `tentative`. Granting records
 `tentative`. It is appended last in `POLICY_NAMES`, per the ordering rule there.
 Like every grant, it is consent for agents; the engine (sync, merge) never reads it.
@@ -243,62 +245,75 @@ It is not access control.
 
 Instead of adding `decision` to the closed enum, the bump changes `kind` to an open
 string with known values, the pattern already used by `IssueDoc.role` and
-`IssueRef.kind`. Unknown kinds render as written and take the default trait row.
-A single `KNOWN_KINDS` list (with display order) replaces the scattered literals.
+`IssueRef.kind`. Unknown kinds render as written and take the default trait row;
+`KNOWN_KINDS` keeps the known values and display order.
 Later kinds then need no bump.
 
 ### Components
 
-- `lib/schemas.ts`: `review`, `answer`, `decision_autonomy` fields and refinements;
-  open-valued `kind` in Phase 2.
-- `lib/kinds.ts` (new): `KNOWN_KINDS`, display order, trait table, `traitsFor(kind)`.
-- `lib/issue-selection.ts`: readiness release on `review: pending`; `ready` trait.
-- `lib/decision-autonomy.ts` (new): nearest-wins resolution and the allowed-action
-  check.
+Phase 1:
+
+- `lib/kinds.ts`: `KNOWN_KINDS`, display order, `isKnownKind`.
+- `lib/schemas.ts`: the `review` field and its refinement.
+- `lib/issue-selection.ts`: `blockerReleases`.
+- `lib/issue-dependency-graph.ts`: `dependentsAtRisk`.
+- `lib/issue-query.ts`: the `review` filter and its CLI rendering.
+- `lib/issue-stats.ts`: `pendingReview`.
+- `cli/commands/review.ts`; `update`, `list`, `close`, `blocked`, `stats`, and `prime`
+  changes.
+- `file/git.ts`: the `review` merge strategy.
+- `cli/web/board.ts`, `web/core.ts`, `web/client.ts`, `web/styles.css`: the web filter.
+
+Phase 2:
+
+- `lib/schemas.ts`: `answer` and `decision_autonomy`; open-valued `kind`.
+- `lib/kinds.ts`: the trait table and `traitsFor(kind)`, read by `issue-selection.ts`.
+- `lib/decision-autonomy.ts`: nearest-wins resolution and the allowed-action check.
 - `lib/policy-grants.ts` and `docs/guidelines/agent-policy-grants.md`: the `decisions`
   grant.
-- `cli/commands/`: `decide.ts` and `review.ts` (new); `create`, `update`, `list`,
-  `ready`, `blocked`, `show`, `status`, `prime` changes below.
-- `file/git.ts` merge strategies for the new fields.
-- `cli/web/board.ts`, `web/core.ts`, `web/client.ts`, `web/styles.css`: web changes
-  below.
+- `cli/commands/decide.ts`; `create`, `update`, `show`, `blocked`, and `ready` changes.
 - `integrations/linear/mapping.ts` and `integrations/core/slots.ts`: review mapping.
-- `tbd-format.ts` and `docs/tbd-format-versioning.md`: Phase 2 bump.
+- `tbd-format.ts` and `docs/tbd-format-versioning.md`: the format bump.
 
 ### API Changes
 
-CLI:
+CLI, Phase 1:
+
+- `tbd review request <ids...>`, `tbd review accept <ids...> [--reason]`, and
+  `tbd review reject <ids...> --reason "…"`, for any kind.
+- `tbd update --review pending|none`.
+- `tbd list --review pending`.
+- `tbd close` clears `review`.
+- The prime summary line and `tbd stats` report beads pending review.
+  (`tbd status` has no issue counts.)
+
+CLI, Phase 2:
 
 - `tbd create "…" --type decision [--assignee <who>] [--autonomy ask|tentative|final]`
   writes the decision template into the description.
 - `tbd decide <id> --answer "…" [--propose | --tentative] [--rationale "…"]`. With
   neither flag the answer is final and the decision closes as completed.
   Refuses when the effective autonomy does not allow the action.
-- `tbd review accept <id>` and `tbd review reject <id> --reason "…"`, for any kind.
-- `tbd update` gains `--review pending|none`, `--answer`, `--autonomy`.
-- `tbd list` gains `--review pending`; `--type decision` works through the kind list.
+- `tbd update --answer` and `--autonomy`; `tbd list --type decision`.
 - `tbd ready` adds a footer when beads are blocked only by unanswered or proposed
   decisions, pointing to them.
 - `tbd blocked` and `tbd show` name a blocking decision’s state and decider.
   `tbd show` on a decision prints the effective autonomy and the bead that set it.
-- The prime summary line and `tbd stats` report beads pending review, and in Phase 2
-  decisions awaiting an answer.
-  (`tbd status` has no issue counts.)
+- The prime summary line and `tbd stats` report decisions awaiting an answer.
 
 Web (read-only, per the viewer contract in `docs/development.md`):
 
-- Kind filter options come from `KNOWN_KINDS` plus kinds present in the served data,
-  replacing the hard-coded lists.
-- A “pending review” filter for all kinds, with its equivalent CLI command
+- Phase 1: the type chooser’s options come from `KNOWN_KINDS`, and a “pending review”
+  filter works for all kinds, with its equivalent CLI command
   (`tbd list --review pending`) in the existing tooltip.
-- Decision rows show the answer inline with a derived-state badge (Proposed, Tentative,
-  Decided), following the design-system inventory at the top of `styles.css`.
-- Blocked rows name the blocking decision and its state.
+- Phase 2: kind filter options also include kinds present in the served data; decision
+  rows show the answer inline with a derived-state badge (Proposed, Tentative, Decided),
+  following the design-system inventory at the top of `styles.css`; blocked rows name
+  the blocking decision and its state.
 
 Linear:
 
-- How `review: pending` maps to the “In Review” column is open; see Open Question
-  “Linear review mapping.”
+- How `review: pending` maps to the “In Review” column is Open Question 1.
 - `answer` and the derived decision state ride in the attachment metadata and the
   managed block.
 - Decisions sync only if a repository adds `decision` to its selection `kinds`; the
@@ -310,28 +325,25 @@ Two phases, split at the format boundary.
 
 ### Phase 1: Review state and kind consolidation (f08, no bump)
 
-- [x] `lib/kinds.ts` with `KNOWN_KINDS` and display order; replace every scattered kind
-  literal (schema, stats, board, web core and client, import).
-  The trait table waits for its first consumer: no Phase 1 kind changes behavior.
+- [x] `lib/kinds.ts` with `KNOWN_KINDS` and display order; every kind list derives from
+  it (schema, stats, board, web core and client, CLI help, import).
 - [x] `review` field, schema refinement, and merge strategy.
-- [x] Readiness: release on `review: pending`, through one `blockerReleases` predicate
-  shared by `tbd ready`, `tbd blocked`, and the prime summary.
+- [x] Readiness: release on `review: pending`, through one `blockerReleases` predicate.
 - [x] `tbd review request|accept|reject` with the impact listing; `tbd update --review`;
   `tbd list --review`; `tbd close` clears review.
 - [x] Pending-review counts in the prime summary and `tbd stats`.
-- [ ] Web: kind filter from the registry, pending-review filter.
-- [ ] Docs: CLI manual, design doc, skill baseline.
-
-Linear mapping moved out of Phase 1; see Open Question “Linear review mapping.”
+- [x] Docs: README, CLI manual, design doc, prime doc, and skill baseline.
+- [ ] Web: pending-review filter and stats.
 
 ### Phase 2: Decisions (format bump)
 
 - [ ] Open-valued `kind` and the format bump, coordinated with f09 (Open Question 2).
-- [ ] `decision` kind, `answer` and `decision_autonomy` fields, decision template.
+- [ ] Trait table; `decision` kind, `answer` and `decision_autonomy` fields, decision
+  template.
 - [ ] `lib/decision-autonomy.ts`; `decisions` policy grant and guideline update.
 - [ ] `tbd decide`; decision support in `create`, `update`, `show`, `blocked`, `ready`.
+- [ ] Linear review mapping (Open Question 1), answer, and state metadata.
 - [ ] Web decision rows and blocked-by-decision display.
-- [ ] Linear answer and state metadata.
 - [ ] Docs: `plan-implementation-with-beads` (decisions as blockers and children),
   `agent-policy-grants`, CLI manual, design doc, skill baseline.
 - [ ] Pilot: convert Q15–Q20 (with Q20a–f as child decisions), `tbd-9cf9`, `tbd-u25v`,
@@ -339,19 +351,20 @@ Linear mapping moved out of Phase 1; see Open Question “Linear review mapping.
 
 ## Testing Strategy
 
-- Unit: schema refinements (review on closed, autonomy values); readiness with
-  pending-review blockers and the `ready` trait; nearest-wins autonomy resolution across
-  parent chains, including cycles and missing parents; allowed-action checks for
-  decider, other agent, and human actors; impact listing over transitive edges.
-- Merge: concurrent edits to `review`, `answer`, and `decision_autonomy` in
+- **Unit:** Schema refinements (review on closed, autonomy values); readiness with
+  pending-review blockers and, in Phase 2, the `ready` trait; nearest-wins autonomy
+  resolution across parent chains, including cycles and missing parents; allowed-action
+  checks for decider, other agent, and human actors; impact listing over transitive
+  edges and cycles.
+- **Merge:** Concurrent edits to `review`, `answer`, and `decision_autonomy` in
   `mergeIssues`.
-- Golden and tryscript: `decide`, `review`, `ready` footer, `blocked`, `show`, `status`,
-  `prime` output; `policy show` with the new grant.
-- Compatibility: an f08 client preserves Phase 1 fields through sync; in Phase 2 an f08
-  client fails closed on the bumped repository
+- **CLI:** `review`, `decide`, `ready` footer, `blocked`, `show`, `stats`, and `prime`
+  output through the built binary; `policy show` with the new grant.
+- **Compatibility:** An f08 client preserves Phase 1 fields through sync; in Phase 2 an
+  f08 client fails closed on the bumped repository
   (`tests/cli-format-compatibility.tryscript.md`).
-- Web: filter and badge tests alongside the existing `web-*` and board tests.
-- Linear: slot projection tests for `review: pending`.
+- **Web:** Filter and badge tests alongside the existing `web-*` and board tests.
+- **Linear:** Slot projection and pull tests for the chosen review mapping.
 
 ## Rollout Plan
 
@@ -366,20 +379,19 @@ Linear mapping moved out of Phase 1; see Open Question “Linear review mapping.
 These defaults let Phase 1 proceed.
 Each is conservative and can be revisited.
 
-- **Epics in `tbd ready` (was Q5):** unchanged in this plan; tracked as its own
-  decision.
-- **Review with a hold (was Q6):** allowed; see “Holds” under the `review` field.
+- **Epics in `tbd ready`:** Unchanged in this plan; tracked as its own decision
+  (`tbd-zdx4`).
+- **Review with a hold:** Allowed; see “Holds” under the `review` field.
 
 ## Open Questions
 
 These block Phase 2.
 
-1. **Linear review mapping.** Phase 1 first settled this as “outbound only,” which does
-   not work. Linked pairs compare status through `slotVocabulariesAgree`
-   (`integrations/core/sync-engine.ts`), which treats `in_progress` and `in_review` as
-   the same position because tbd could not store review.
-   An outbound-only projection would therefore reach creates and the push-only mirror
-   but never move an existing link already In Progress.
+1. **Linear review mapping.** Linked pairs compare status through
+   `slotVocabulariesAgree` (`integrations/core/sync-engine.ts`), which treats
+   `in_progress` and `in_review` as the same position because a bead had no review
+   field. An outbound-only projection of `review: pending` would therefore reach creates
+   and the push-only mirror but never move an existing link already In Progress.
    Dropping that equivalence when the bead has `review: pending` makes tbd
    authoritative, but then a person dragging the issue out of In Review is pulled as
    `in_progress`, `review` stays set, and tbd pushes In Review back: a loop that
@@ -408,8 +420,7 @@ These block Phase 2.
 
 - `docs/tbd-format-versioning.md`: format bump rules and the f09 explicit-activation
   sequence
-- `docs/guidelines/agent-policy-grants.md` (in `packages/tbd/`): policy grant
-  definitions
+- `agent-policy-grants` guideline: policy grant definitions
 - [PR review lifecycle and sub-agent delegation](plan-2026-09-16-pr-review-lifecycle-and-agent-delegation.md)
 - [Tracker state model and Linear mapping](plan-2026-08-18-tracker-state-model-and-linear-mapping.md)
 - [Actor axis and identity](plan-2026-08-18-actor-axis-and-identity.md)

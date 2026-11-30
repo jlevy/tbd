@@ -1,5 +1,5 @@
 /**
- * `tbd review request|accept|reject` — an outcome that awaits sign-off.
+ * `tbd review request|accept|reject`: an outcome that awaits sign-off.
  *
  * `review: pending` says the work has an outcome (a tentative decision, a change waiting
  * for review) that nobody with authority has accepted. It keeps the bead open, so

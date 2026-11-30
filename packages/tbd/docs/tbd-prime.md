@@ -58,7 +58,7 @@ Every session must end with tbd in a clean state:
 ### Finding Work
 
 - `tbd ready` - Show issues ready to work (open; no delegate, hold, future deferral, or
-  non-closed blocker)
+  blocker that is neither closed nor pending review)
 - `tbd list --status open` - All open issues
 - `tbd list --status in_progress` - All in-progress work
 - `tbd show <id1> [<id2> …]` - Detailed issue view with dependencies (several in one
@@ -75,9 +75,11 @@ Every session must end with tbd in a clean state:
 - `tbd close <id>` - Mark complete
 - `tbd close <id> --reason "explanation"` - Close with reason
 - `tbd close <id1> <id2> <id3> --reason "..."` - Close several at once (preferred)
+- `tbd review request <id>` - Outcome awaits sign-off; work it blocks may proceed.
+  Settle with `tbd review accept <id>` or `tbd review reject <id> --reason "..."`
 - `tbd update <id1> <id2> <id3> --priority 1` - Bulk-update shared fields
-- **IMPORTANT**: `show`, `close`, `reopen`, and `update` take multiple IDs, and
-  `guidelines`/`shortcut`/`template` take multiple names.
+- **IMPORTANT**: `show`, `close`, `reopen`, `update`, `pause`, `resume`, and `review`
+  take multiple IDs, and `guidelines`/`shortcut`/`template` take multiple names.
   Never shell-loop over single-target calls (`for id in …; do tbd close $id; done`) and
   never pipe to `head` (`tbd show --max-lines <n>`) or `grep` for IDs
   (`tbd search <partial-id>`). A bulk call shares one reason/field-set, so group beads

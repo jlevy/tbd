@@ -1,7 +1,7 @@
 /**
- * The kind registry is the one place the kind list is spelled out. These tests pin the
- * consumers that used to carry their own copies, so a kind added to the registry reaches
- * every surface and a copy reintroduced elsewhere fails here instead of drifting.
+ * The kind registry is the only place the kind list is spelled out. These tests pin the
+ * consumers that derive from it, so a kind added to the registry reaches every surface
+ * and a separate copy of the list fails here instead of drifting.
  */
 
 import { readFileSync } from 'node:fs';
