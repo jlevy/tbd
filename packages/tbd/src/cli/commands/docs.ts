@@ -314,6 +314,7 @@ class DocsShowHandler extends BaseCommand {
         kind?: ForkKind;
         sourceDir: string;
         path: string;
+        cacheSource?: string | null;
       }
       const resolvedDocs: ResolvedManagedDoc[] = [];
       const misses: string[] = [];
@@ -335,6 +336,7 @@ class DocsShowHandler extends BaseCommand {
               content: hit.doc.content,
               sourceDir: hit.doc.sourceDir,
               path: hit.doc.path,
+              cacheSource: hit.doc.cacheSource,
             });
           }
         }
@@ -385,7 +387,7 @@ class DocsShowHandler extends BaseCommand {
             const { entry } = servedEntryFor(
               tbdRoot,
               m.kind,
-              { name: m.name, content: m.content, sourceDir: m.sourceDir, path: m.path },
+              m,
               serveCtx.manifest,
               serveCtx.files,
               serveCtx.localDirs,
@@ -448,7 +450,13 @@ class DocsShowHandler extends BaseCommand {
           files: showFiles,
           localDirs,
         } = await loadServeContext(tbdRoot);
-        const matches: { kind: ForkKind; content: string; sourceDir: string; path: string }[] = [];
+        const matches: {
+          kind: ForkKind;
+          content: string;
+          sourceDir: string;
+          path: string;
+          cacheSource?: string | null;
+        }[] = [];
         for (const kind of kinds) {
           const cache = new DocCache(effectiveServePaths(kind, localDirs), tbdRoot);
           await cache.load(this.docCacheOptions);
@@ -459,6 +467,7 @@ class DocsShowHandler extends BaseCommand {
               content: hit.doc.content,
               sourceDir: hit.doc.sourceDir,
               path: hit.doc.path,
+              cacheSource: hit.doc.cacheSource,
             });
           }
         }
@@ -487,7 +496,7 @@ class DocsShowHandler extends BaseCommand {
             const { entry } = servedEntryFor(
               tbdRoot,
               match.kind,
-              { name, content, sourceDir: match.sourceDir, path: match.path },
+              { ...match, name },
               showManifest,
               showFiles,
               localDirs,

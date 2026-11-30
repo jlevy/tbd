@@ -13,6 +13,7 @@ import { writeFile } from 'atomically';
 import { readFile } from 'node:fs/promises';
 
 import { readConfig, writeConfig } from './config.js';
+import { verifyRetainedDocSource } from './doc-cache-source.js';
 import { fetchWithGhFallback, gitDocRefToRawUrl } from './github-fetch.js';
 import { TBD_DOCS_DIR } from '../lib/paths.js';
 import { DocsCacheSchema } from '../lib/schemas.js';
@@ -167,6 +168,7 @@ export async function addDoc(tbdRoot: string, options: AddDocOptions): Promise<A
   const fullPath = join(tbdRoot, TBD_DOCS_DIR, destPath);
   await mkdir(dirname(fullPath), { recursive: true });
   await writeFile(fullPath, content);
+  await verifyRetainedDocSource(fullPath, source, content);
 
   // Atomically update config
   const config = await readConfig(tbdRoot);

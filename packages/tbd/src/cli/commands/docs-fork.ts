@@ -19,7 +19,7 @@ import { CLIError } from '../lib/errors.js';
 import { VERSION } from '../lib/version.js';
 import { readConfig } from '../../file/config.js';
 import { DocCache, type DocCacheLoadOptions } from '../../file/doc-cache.js';
-import { resolveEffectiveDocs } from '../../file/doc-sync.js';
+import { displayDocSyncText, resolveEffectiveDocs } from '../../file/doc-sync.js';
 import {
   CACHE_GUIDELINES_PATHS,
   CACHE_REFERENCE_PATHS,
@@ -102,6 +102,16 @@ async function buildKindCache(
   const cache = new DocCache(KIND_CACHE_PATHS[kind] ?? [], tbdRoot);
   await cache.load(options);
   return cache;
+}
+
+function forkUpstream(
+  tbdRoot: string,
+  files: Record<string, string> | undefined,
+  entry: ForkEntry,
+  cache: DocCache,
+): string | null {
+  const doc = cache.get(entry.name)?.doc;
+  return doc && cachedDocSource(tbdRoot, files, doc) === entry.source ? doc.content : null;
 }
 
 interface ForkOptions {
@@ -225,9 +235,11 @@ class DocsForkHandler extends BaseCommand {
               continue;
             }
           }
-          const source = cachedDocSource(tbdRoot, files, doc.path);
+          const source = cachedDocSource(tbdRoot, files, doc);
           if (!source) {
-            this.output.warn(`Skipping ${doc.name}: its cached source is unknown.`);
+            this.output.warn(
+              `Skipping ${displayDocSyncText(doc.name)}: its cached source is unknown.`,
+            );
             continue;
           }
           targets.push({
@@ -252,10 +264,10 @@ class DocsForkHandler extends BaseCommand {
       for (const kind of kinds) {
         const hit = caches.get(kind)!.get(name);
         if (hit) {
-          const source = cachedDocSource(tbdRoot, files, hit.doc.path);
+          const source = cachedDocSource(tbdRoot, files, hit.doc);
           if (!source) {
             throw new CLIError(
-              `Cannot fork ${name}: its cached source is unknown. Refresh the cache with a tbd version that has the source.`,
+              `Cannot fork ${displayDocSyncText(name)}: its cached source is unknown. Refresh the cache with a tbd version that has the source.`,
             );
           }
           matches.push({
@@ -352,7 +364,7 @@ class DocsStatusHandler extends BaseCommand {
   async run(options: { json?: boolean }): Promise<void> {
     await this.execute(async () => {
       const tbdRoot = await requireInit();
-      const manifest = await readForkManifest(tbdRoot);
+      const { manifest, files } = await loadServeContext(tbdRoot);
       const colors = this.output.getColors();
 
       // Resolve upstream (cache) content per entry for staleness.
@@ -375,8 +387,8 @@ class DocsStatusHandler extends BaseCommand {
         if (!caches.has(kind)) {
           caches.set(kind, await buildKindCache(kind, tbdRoot, this.docCacheOptions));
         }
-        const cacheHit = caches.get(kind)!.get(entry.name);
-        const status = await forkStatusFor(tbdRoot, FORK_DIR, entry, cacheHit?.doc.content ?? null);
+        const upstream = forkUpstream(tbdRoot, files, entry, caches.get(kind)!);
+        const status = await forkStatusFor(tbdRoot, FORK_DIR, entry, upstream);
         rows.push({
           name: entry.name,
           kind: entry.kind,
@@ -490,6 +502,7 @@ class DocsUpdateHandler extends BaseCommand {
           : 'default';
 
       const tbdRoot = await requireInit();
+      const { files } = await loadServeContext(tbdRoot);
       const applied: { entry: ForkEntry; message: string }[] = [];
       const decisions: { name: string; message: string }[] = [];
       const skipped: { name: string; message: string }[] = [];
@@ -514,7 +527,7 @@ class DocsUpdateHandler extends BaseCommand {
           if (!caches.has(kind)) {
             caches.set(kind, await buildKindCache(kind, tbdRoot, this.docCacheOptions));
           }
-          return caches.get(kind)!.get(entry.name)?.doc.content ?? null;
+          return forkUpstream(tbdRoot, files, entry, caches.get(kind)!);
         };
 
         for (const entry of selected) {
@@ -726,7 +739,7 @@ class DocsDiffHandler extends BaseCommand {
   async run(name: string, options: DiffOptions): Promise<void> {
     await this.execute(async () => {
       const tbdRoot = await requireInit();
-      const manifest = await readForkManifest(tbdRoot);
+      const { manifest, files } = await loadServeContext(tbdRoot);
       const entry = findFork(manifest, name, parseKindOption(options.kind));
       if (!entry) {
         throw new CLIError(`${name} is not a forked doc. Run \`tbd docs status\` to see forks.`);
@@ -735,7 +748,7 @@ class DocsDiffHandler extends BaseCommand {
       const forkContent = await readForkFile(tbdRoot, FORK_DIR, entry);
       const baseContent = await readForkBase(tbdRoot, entry);
       const cache = await buildKindCache(entry.kind, tbdRoot, this.docCacheOptions);
-      const upstreamContent = cache.get(entry.name)?.doc.content ?? null;
+      const upstreamContent = forkUpstream(tbdRoot, files, entry, cache);
 
       // Default: your file vs current upstream (the net fork).
       let left = upstreamContent;

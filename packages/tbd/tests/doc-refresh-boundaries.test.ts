@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
@@ -26,6 +26,27 @@ it('retains canonical cache bytes for a dotted unavailable destination', async (
   const result = await syncDocsWithDefaults(root);
   expect(result.unbundled).toContain(destination);
   expect(await readFile(path, 'utf8')).toBe('retained bytes');
+});
+
+it('preserves a case alias only when the alternate spelling denotes the same file', async () => {
+  const lower = 'guidelines/newer-doc.md';
+  const upper = 'guidelines/Newer-Doc.md';
+  const docPath = join(root, '.tbd/docs', lower);
+  await mkdir(dirname(docPath), { recursive: true });
+  await writeFile(docPath, 'retained bytes');
+  const isAlias = await stat(join(root, '.tbd/docs', upper)).then(
+    () => true,
+    () => false,
+  );
+
+  const result = await new DocSync(root, {}).sync({ retain: [upper] });
+  if (isAlias) {
+    expect(result.removed).toEqual([]);
+    expect(await readFile(docPath, 'utf8')).toBe('retained bytes');
+  } else {
+    expect(result.removed).toEqual([lower]);
+    await expect(readFile(docPath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+  }
 });
 
 it('rejects non-cache destinations while continuing an ordinary cache write', async () => {

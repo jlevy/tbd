@@ -18,6 +18,7 @@ import { EXIT_OPERATIONAL_ERROR } from '../lib/exit-codes.js';
 import { listIssues, type InvalidIssueFile } from '../../file/storage.js';
 import { droppedConfigKeys, IncompatibleFormatError, readConfig } from '../../file/config.js';
 import { resolveEffectiveDocs } from '../../file/doc-sync.js';
+import { withoutUnavailableDocRows } from '../../file/doc-cache.js';
 import { prepareDataSyncContext, withDataSyncContext } from '../lib/data-context.js';
 import { applyDependencyWrites } from '../lib/bulk.js';
 import type { Config, Issue, IssueStatusType } from '../../lib/types.js';
@@ -2313,15 +2314,12 @@ class DoctorHandler extends BaseCommand {
           '<!-- END SHORTCUT DIRECTORY -->',
         );
         if (directory) {
-          const retained = content
-            .slice(directory.start, directory.end)
-            .split('\n')
-            .filter((line) => {
-              const row = /^\| ([^|]+) \|/u.exec(line);
-              return !row?.[1] || !unavailable.has(row[1]);
-            });
+          const retained = withoutUnavailableDocRows(
+            content.slice(directory.start, directory.end),
+            unavailable,
+          );
           const comparable =
-            content.slice(0, directory.start) + retained.join('\n') + content.slice(directory.end);
+            content.slice(0, directory.start) + retained + content.slice(directory.end);
           if (comparable === expectedContent) {
             return {
               name,

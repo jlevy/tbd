@@ -171,6 +171,31 @@ describe('doc sync preserves tracked configuration', () => {
       const refused = tbd(['docs', 'fork', 'available-in-a-newer-tbd', '--kind', 'shortcut'], 1);
       expect(refused.stderr).toContain('cached source is unknown');
       expect(await readFile(configPath, 'utf8')).toBe(config);
+
+      const forkedManual = join(root, 'docs/tbd/references/tbd-docs.md');
+      const manualBase = join(root, '.tbd/doc-forks/base/reference/tbd-docs.md');
+      const manual = await readFile(forkedManual, 'utf8');
+      const base = await readFile(manualBase, 'utf8');
+      const previous = '# Bytes from a different document\n';
+      await writeFile(join(root, '.tbd/docs/references/tbd-docs.md'), previous);
+      await writeFile(
+        configPath,
+        `${config}    references/tbd-docs.md: internal:future-manual.md\n`,
+      );
+      tbd(['docs', 'sync']);
+      tbd(['docs', 'update', 'tbd-docs']);
+      expect(await readFile(forkedManual, 'utf8')).toBe(manual);
+      expect(await readFile(manualBase, 'utf8')).toBe(base);
+      expect(await readFile(join(root, '.tbd/doc-forks/forks.yml'), 'utf8')).toBe(manifest);
+
+      await writeFile(configPath, config);
+      const unverified = tbd(['docs', 'fork', 'tbd-docs', '--kind', 'reference', '--force'], 1);
+      expect(unverified.stderr).toContain('cached source is unknown');
+      expect(await readFile(forkedManual, 'utf8')).toBe(manual);
+      tbd(['docs', 'sync']);
+      tbd(['docs', 'fork', 'tbd-docs', '--kind', 'reference', '--force']);
+      expect(await readFile(forkedManual, 'utf8')).toBe(manual);
+      expect(await readFile(manualBase, 'utf8')).toBe(base);
     },
     subprocessTestTimeout(),
   );

@@ -84,6 +84,7 @@ export interface ServedDocLike {
   content: string;
   sourceDir: string;
   path: string;
+  cacheSource?: string | null;
   frontmatter?: { title?: string; description?: string };
 }
 
@@ -117,7 +118,7 @@ export function servedEntryFor(
   const localPath = isLocalDir
     ? `${doc.sourceDir}/${doc.name}.md`
     : `${FORK_DIR}/${KIND_DIR[kind]}/${doc.name}.md`;
-  const source = !fork && !isLocal ? cachedDocSource(tbdRoot, files, doc.path) : undefined;
+  const source = !fork && !isLocal ? cachedDocSource(tbdRoot, files, doc) : undefined;
   const entry: DocMapEntry = {
     name: doc.name,
     type: kind,
@@ -154,9 +155,10 @@ export async function loadServeContext(tbdRoot: string): Promise<{
 export function cachedDocSource(
   tbdRoot: string,
   files: Record<string, string> | undefined,
-  docPath: string,
+  doc: Pick<ServedDocLike, 'path' | 'cacheSource'>,
 ): string | undefined {
   const cacheRoot = join(tbdRoot, TBD_DOCS_DIR);
-  const rel = relative(cacheRoot, docPath).split(sep).join('/');
-  return files && Object.hasOwn(files, rel) ? files[rel] : undefined;
+  const rel = relative(cacheRoot, doc.path).split(sep).join('/');
+  const configured = files && Object.hasOwn(files, rel) ? files[rel] : undefined;
+  return doc.cacheSource === undefined || doc.cacheSource === configured ? configured : undefined;
 }

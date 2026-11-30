@@ -11,7 +11,7 @@
  */
 
 import { readdir, readFile } from 'node:fs/promises';
-import { join, basename } from 'node:path';
+import { join, basename, relative, isAbsolute, sep } from 'node:path';
 
 import { readConfig, readLocalState, findTbdRoot } from './config.js';
 import {
@@ -21,6 +21,8 @@ import {
   syncDocsWithDefaults,
 } from './doc-sync.js';
 import { VERSION } from '../cli/lib/version.js';
+import { TBD_DOCS_DIR } from '../lib/paths.js';
+import { DOC_CACHE_SOURCE_SUFFIX, readRetainedDocSource } from './doc-cache-source.js';
 import { estimateTokens } from '../lib/format-utils.js';
 import { hasMarkdownFrontmatter, parseMarkdownMatter } from '../utils/gray-matter.js';
 
@@ -68,6 +70,8 @@ export interface DocFrontmatter {
 export interface CachedDoc {
   /** Full filesystem path to the document */
   path: string;
+  /** Source verified by a retention record. Null denotes unknown provenance. */
+  cacheSource?: string | null;
   /** Filename without extension (used for lookups) */
   name: string;
   /** Parsed YAML frontmatter, if present */
@@ -235,6 +239,12 @@ export class DocCache {
       return;
     }
 
+    const cachePath = relative(join(this.baseDir, TBD_DOCS_DIR), dirPath);
+    const hasSourceRecords =
+      !isAbsolute(cachePath) &&
+      cachePath !== '..' &&
+      !cachePath.startsWith(`..${sep}`) &&
+      entries.some((entry) => entry.endsWith(DOC_CACHE_SOURCE_SUFFIX));
     for (const entry of entries) {
       if (!entry.endsWith('.md')) {
         continue;
@@ -248,9 +258,13 @@ export class DocCache {
         const frontmatter = this.parseFrontmatterData(content);
         const sizeBytes = Buffer.byteLength(content, 'utf-8');
         const approxTokens = estimateTokens(content);
+        const cacheSource = hasSourceRecords
+          ? await readRetainedDocSource(filePath, content)
+          : undefined;
 
         const doc: CachedDoc = {
           path: filePath,
+          ...(cacheSource === undefined ? {} : { cacheSource }),
           name,
           frontmatter,
           content,
@@ -565,6 +579,30 @@ export function guidelineGroupFor(name: string, category?: string): string {
   const group = GUIDELINE_GROUPS.find((g) => g.match(name, category));
   // The catch-all matches everything, so this fallback is unreachable in practice.
   return group?.heading ?? GUIDELINE_GROUPS[GUIDELINE_GROUPS.length - 1]!.heading;
+}
+
+/** Remove only the directory rows that this client cannot reconstruct. */
+export function withoutUnavailableDocRows(directory: string, unavailable: Set<string>): string {
+  const unavailableRow = (line: string): boolean => {
+    const row = /^\| ([^|]+) \|/u.exec(line);
+    return row?.[1] !== undefined && unavailable.has(row[1]);
+  };
+  for (const { heading, note } of GUIDELINE_GROUPS) {
+    const header = `\n\n### ${heading}\n\n${note ? `*${note}*\n\n` : ''}| Name | Description |\n| --- | --- |\n`;
+    const start = directory.indexOf(header);
+    if (start < 0) {
+      continue;
+    }
+    const rowsStart = start + header.length;
+    const end = directory.indexOf('\n\n', rowsStart);
+    if (end >= 0 && directory.slice(rowsStart, end).split('\n').every(unavailableRow)) {
+      directory = directory.slice(0, start) + directory.slice(end);
+    }
+  }
+  return directory
+    .split('\n')
+    .filter((line) => !unavailableRow(line))
+    .join('\n');
 }
 
 /**

@@ -6,7 +6,7 @@
  * See: docs/project/specs/active/plan-2026-01-26-configurable-doc-cache-sync.md
  */
 
-import { readdir, readFile, rm, access, realpath, stat } from 'node:fs/promises';
+import { readdir, readFile, rm, access, lstat, realpath, stat } from 'node:fs/promises';
 import { dirname, join, isAbsolute, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -23,6 +23,7 @@ import {
   writeRegularFileAtomically,
 } from './bounded-file.js';
 import { assertSafeManagedArtifactTarget } from '../cli/lib/managed-artifact.js';
+import { markRetainedDocSource, verifyRetainedDocSource } from './doc-cache-source.js';
 
 /** One portable, cache-relative identity for configuration, retention and writes. */
 export function normalizeDocCachePath(path: string): string {
@@ -344,9 +345,16 @@ export class DocSync {
     }
     const retainedPaths = new Set<string>();
     const files = new Map<string, string>();
+    const caseVariants = new Map<string, string[]>();
+    for (const path of currentPaths) {
+      const key = path.toLowerCase();
+      const variants = caseVariants.get(key) ?? [];
+      variants.push(path);
+      caseVariants.set(key, variants);
+    }
     for (const [path, source] of Object.entries(this.config)) {
       try {
-        const destination = normalizeDocCachePath(path);
+        const destination = await this.cacheDestination(path, currentPaths, caseVariants);
         retainedPaths.add(destination);
         files.set(destination, source);
       } catch (error) {
@@ -356,7 +364,14 @@ export class DocSync {
     }
     for (const path of options.retain ?? []) {
       try {
-        retainedPaths.add(normalizeDocCachePath(path));
+        const destination = await this.cacheDestination(path, currentPaths, caseVariants);
+        retainedPaths.add(destination);
+        files.delete(destination);
+        if (!options.dryRun && currentPaths.has(destination)) {
+          const fullPath = join(this.docsDir, destination);
+          await assertSafeManagedArtifactTarget(fullPath, { projectRoot: this.tbdRoot });
+          await markRetainedDocSource(fullPath);
+        }
       } catch (error) {
         result.errors.push({ path, error: (error as Error).message });
         result.success = false;
@@ -422,7 +437,9 @@ export class DocSync {
             }
             (exists ? result.updated : result.added).push(destPath);
           }
-          // else: unchanged, do nothing
+          if (!options.dryRun) {
+            await verifyRetainedDocSource(fullPath, sourceStr, content);
+          }
         } catch (err) {
           const message = (err as Error).message;
           result.errors.push({ path: destPath, error: message });
@@ -462,6 +479,39 @@ export class DocSync {
     }
 
     return result;
+  }
+
+  /** Use the directory's actual spelling for an alias on a case-insensitive volume. */
+  private async cacheDestination(
+    path: string,
+    currentPaths: Set<string>,
+    caseVariants: Map<string, string[]>,
+  ): Promise<string> {
+    const destination = normalizeDocCachePath(path);
+    const variants = caseVariants.get(destination.toLowerCase());
+    if (!variants || currentPaths.has(destination)) {
+      return destination;
+    }
+
+    try {
+      const alias = await lstat(join(this.docsDir, destination));
+      for (const variant of variants) {
+        const entry = await lstat(join(this.docsDir, variant));
+        if (
+          entry.isFile() &&
+          alias.isFile() &&
+          entry.dev === alias.dev &&
+          entry.ino === alias.ino
+        ) {
+          return variant;
+        }
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        throw error;
+      }
+    }
+    return destination;
   }
 
   /**
