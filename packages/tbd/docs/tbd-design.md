@@ -1652,6 +1652,9 @@ than dropping them.
   hold, which describes the bead’s own activity rather than whether dependents may
   proceed. `tbd close` and `tbd review accept` clear it; `tbd review reject` clears it
   and reopens the bead.
+  Review-aware readers clear a stale `pending` flag in memory on closed records written
+  by older f08 clients.
+  New writes must satisfy the terminal-state invariant.
 
 - `spec_path`: Optional path to related specification/documentation file (relative to
   repo root). Supports gradual path matching for flexible lookups - queries can match by
@@ -1989,14 +1992,14 @@ dependencies:
 
 | Type | Affects Ready? | Use Case |
 | --- | --- | --- |
-| `blocks` | **Yes** | “This issue must close before target can proceed” |
+| `blocks` | **Yes** | Target needs the outcome of this bead |
 | `related` | No | Soft link: “See also” references (future) |
 | `discovered-from` | No | Provenance: “Found while working on X” (future) |
 
 **Commands:**
 
 ```bash
-# Add blocking dependency: A blocks B (B can't proceed until A closes)
+# A blocks B. Closing A or putting A in review releases B.
 tbd dep add proj-a1b2 proj-c3d4
 
 # List what an issue blocks / is blocked by
@@ -2880,11 +2883,13 @@ substantively different from the highest-version input, `version` becomes
 `max(local, remote) + 1` and `updated_at` becomes the merge time.
 Otherwise the highest-version input is returned unchanged to avoid a gratuitous edit.
 
-**Lifecycle-field interaction:** `status`, `closed_at`, `close_reason`, `resolution`,
-and `duplicate_of` each use LWW in the merge engine.
-The `close` and `reopen` commands write coherent tuples, and schema validation rejects a
-`resolution` on non-closed work or a mismatched `duplicate_of`; the merge layer does not
-invent or clear timestamps as a separate repair step.
+**Lifecycle-field interaction.** When the merge involves pending review, keep `status`,
+`review`, and the closure fields from the same transition.
+A concurrent close wins over a request to review an outcome that was not pending in the
+base. Competing dispositions of a pending outcome take the later transition, with
+rejection winning an exact acceptance tie.
+Archive the losing disposition and any hold that cannot survive a terminal result.
+Other lifecycle merges retain the field rules above.
 
 **Extensions Namespace Merge:**
 
@@ -3614,8 +3619,11 @@ tbd review reject <ids...> --reason <text> [--ignore-missing]
   assumed is stored.
 
 `accept` and `reject` skip beads that are not pending review.
-The review spec (`plan-2026-11-30-decision-beads-and-review-state.md`) covers the
-decision beads built on this state.
+The
+[decision-bead plan](../../../docs/project/specs/active/plan-2026-11-30-decision-beads-and-review-state.md)
+describes the planned decision kind.
+The separate review axis lets the scheduler release a provisional outcome and retain the
+outstanding approval.
 
 #### Ready
 

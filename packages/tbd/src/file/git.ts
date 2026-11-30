@@ -1016,6 +1016,64 @@ function createConflictEntry(
   };
 }
 
+/** Lifecycle fields that must describe the same review decision. */
+const REVIEW_LIFECYCLE_FIELDS = [
+  'status',
+  'review',
+  'closed_at',
+  'close_reason',
+  'resolution',
+  'duplicate_of',
+] as const;
+
+function reviewLifecycle(issue: Issue): Record<string, unknown> {
+  return Object.fromEntries(REVIEW_LIFECYCLE_FIELDS.map((field) => [field, issue[field] ?? null]));
+}
+
+/**
+ * Choose one complete review transition, including a rejection whose status equals base.
+ * A request cannot reopen concurrently closed work, and a disposition supersedes a side
+ * that still carries the pending outcome. Rival dispositions use their write timestamps;
+ * an exact acceptance/rejection tie conservatively keeps the rejection.
+ */
+function reviewLifecycleWinner(base: Issue, local: Issue, remote: Issue): 'local' | 'remote' {
+  const localLifecycle = reviewLifecycle(local);
+  const remoteLifecycle = reviewLifecycle(remote);
+  const baseLifecycle = reviewLifecycle(base);
+  if (base.review === 'pending') {
+    const localDisposed = local.review !== 'pending';
+    const remoteDisposed = remote.review !== 'pending';
+    if (localDisposed !== remoteDisposed) {
+      return localDisposed ? 'local' : 'remote';
+    }
+  } else if (base.status !== 'closed') {
+    if (local.status === 'closed' && remote.review === 'pending') {
+      return 'local';
+    }
+    if (remote.status === 'closed' && local.review === 'pending') {
+      return 'remote';
+    }
+  }
+  if (deepEqual(localLifecycle, baseLifecycle)) {
+    return 'remote';
+  }
+  if (deepEqual(remoteLifecycle, baseLifecycle)) {
+    return 'local';
+  }
+  const localTime = new Date(local.updated_at).getTime();
+  const remoteTime = new Date(remote.updated_at).getTime();
+  if (localTime !== remoteTime) {
+    return localTime > remoteTime ? 'local' : 'remote';
+  }
+  if (base.review === 'pending' && local.review !== 'pending' && remote.review !== 'pending') {
+    if ((local.status === 'closed') !== (remote.status === 'closed')) {
+      return local.status === 'closed' ? 'remote' : 'local';
+    }
+  }
+  // Keep equal-time decisions independent of merge argument order.
+  return JSON.stringify(localLifecycle) >= JSON.stringify(remoteLifecycle) ? 'local' : 'remote';
+}
+
 /**
  * Three-way merge algorithm for issues.
  * See: tbd-design.md §3.4 Conflict Detection and Resolution
@@ -1140,6 +1198,45 @@ export function mergeIssues(base: Issue | null, local: Issue, remote: Issue): Me
     }
   };
 
+  // Review is a lifecycle transition, including field-only pending on an open base.
+  // Independent status/closure merges would mistake a rejection back to that base status
+  // for no edit, or combine a close with a concurrent pending request.
+  const reconcilesReview = [base, local, remote].some((issue) => issue.review === 'pending');
+  const lifecycleWinnerSource = reconcilesReview
+    ? reviewLifecycleWinner(base, local, remote)
+    : 'local';
+  const lifecycleWinner = lifecycleWinnerSource === 'remote' ? remote : local;
+  const reviewCloses = reconcilesReview && lifecycleWinner.status === 'closed';
+  if (reconcilesReview) {
+    const localLifecycle = reviewLifecycle(local);
+    const remoteLifecycle = reviewLifecycle(remote);
+    const baseLifecycle = reviewLifecycle(base);
+    for (const field of REVIEW_LIFECYCLE_FIELDS) {
+      (merged as Record<string, unknown>)[field] = lifecycleWinner[field];
+    }
+    if (
+      !deepEqual(localLifecycle, remoteLifecycle) &&
+      !deepEqual(localLifecycle, baseLifecycle) &&
+      !deepEqual(remoteLifecycle, baseLifecycle)
+    ) {
+      const loser = lifecycleWinnerSource === 'local' ? remote : local;
+      conflicts.push(
+        createConflictEntry(
+          local.id,
+          'review_lifecycle',
+          { ...reviewLifecycle(loser), notes: loser.notes ?? null },
+          { ...reviewLifecycle(lifecycleWinner), notes: lifecycleWinner.notes ?? null },
+          local.version,
+          remote.version,
+          'lww',
+          lifecycleWinnerSource,
+          local.updated_at,
+          remote.updated_at,
+        ),
+      );
+    }
+  }
+
   // Unknown keys (f08+) merge by the same rules, with a default strategy. Building the
   // pair list this way — rather than iterating FIELD_STRATEGIES alone — is what stops a
   // field a newer tbd added from being dropped here after the schema preserved it.
@@ -1151,6 +1248,12 @@ export function mergeIssues(base: Issue | null, local: Issue, remote: Issue): Me
   ];
 
   for (const [field, strategy] of strategyPairs) {
+    if (
+      (reconcilesReview && REVIEW_LIFECYCLE_FIELDS.some((key) => key === field)) ||
+      (reviewCloses && (field === 'hold' || field === 'hold_until'))
+    ) {
+      continue;
+    }
     const key: keyof Issue = field;
     const localVal = local[key];
     const remoteVal = remote[key];
@@ -1281,6 +1384,32 @@ export function mergeIssues(base: Issue | null, local: Issue, remote: Issue): Me
           nsLocalTime >= nsRemoteTime,
         );
         break;
+      }
+    }
+  }
+
+  if (reviewCloses) {
+    // A concurrent hold cannot survive terminal work. Skip its independent LWW rule
+    // above so the attic records only the final decision, once per discarded field.
+    const loser = lifecycleWinnerSource === 'local' ? remote : local;
+    merged.hold = lifecycleWinner.hold;
+    merged.hold_until = lifecycleWinner.hold_until;
+    for (const field of ['hold', 'hold_until'] as const) {
+      if (loser[field] != null) {
+        conflicts.push(
+          createConflictEntry(
+            local.id,
+            field,
+            loser[field],
+            lifecycleWinner[field] ?? null,
+            local.version,
+            remote.version,
+            'lww',
+            lifecycleWinnerSource,
+            local.updated_at,
+            remote.updated_at,
+          ),
+        );
       }
     }
   }

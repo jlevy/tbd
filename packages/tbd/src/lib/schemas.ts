@@ -137,8 +137,9 @@ export const IssueHold = z.enum(['blocked', 'paused']);
  * named failure and would force every hold-setting path, tracker pulls included, to
  * clear review.
  *
- * One value today so that later ones (`changes_requested`) stay additive. Only valid
- * while the work is not terminal; closing is the sign-off.
+ * This reader accepts only `pending`; adding a value requires a compatibility
+ * strategy for older readers. Only valid while the work is not terminal; closing is
+ * the sign-off.
  */
 export const IssueReview = z.enum(['pending']);
 

@@ -12,7 +12,7 @@
 [ ] 1. Stage and commit: git add + git commit
 [ ] 2. Push to remote: git push
 [ ] 3. Start CI watch (BLOCKS until done): gh pr checks <PR> --watch 2>&1
-[ ] 4. While CI runs: tbd close <id1> <id2> ... --reason "..." — one bulk call per group sharing a reason (never a per-ID loop)
+[ ] 4. Close beads authorized to finalize with tbd close <id1> <id2> ... --reason "..." — one bulk call per shared reason
 [ ] 5. While CI runs: tbd sync
 [ ] 6. Return to step 3 and CONFIRM CI passed
 [ ] 7. If CI failed: fix, re-push, restart from step 3
@@ -29,7 +29,9 @@ all checks passed.
 ### tbd: Update issues and sync
 
 Every session must end with tbd in a clean state:
-- Close/update **every issue** you worked on
+- Update **every issue** you worked on.
+  Close those authorized to finalize.
+  Keep outcomes awaiting sign-off open, and use review when dependents may proceed.
 - Run `tbd sync` and confirm it completed
 
 **Work is not done until pushed, CI passes, and tbd is synced.**
@@ -75,8 +77,11 @@ Every session must end with tbd in a clean state:
 - `tbd close <id>` - Mark complete
 - `tbd close <id> --reason "explanation"` - Close with reason
 - `tbd close <id1> <id2> <id3> --reason "..."` - Close several at once (preferred)
-- `tbd review request <id>` - Outcome awaits sign-off; work it blocks may proceed.
-  Settle with `tbd review accept <id>` or `tbd review reject <id> --reason "..."`
+- `tbd review request <id>` - Record an outcome awaiting sign-off when dependent work is
+  authorized to proceed.
+  All of the bead’s outgoing blockers release.
+  See the queue with `tbd list --review pending`. Settle with `tbd review accept <id>`
+  or `tbd review reject <id> --reason "..."`
 - `tbd update <id1> <id2> <id3> --priority 1` - Bulk-update shared fields
 - **IMPORTANT**: `show`, `close`, `reopen`, `update`, `pause`, `resume`, and `review`
   take multiple IDs, and `guidelines`/`shortcut`/`template` take multiple names.

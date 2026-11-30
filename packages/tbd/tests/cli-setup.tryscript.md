@@ -79,6 +79,8 @@ Working With Issues:
   pause [options] <ids...>           Set work down without losing that it
                                      started
   resume [options] <ids...>          Lift a hold and make the work movable again
+  review                             Request, accept, or reject review of an
+                                     outcome
   close [options] <ids...>           Close one or more issues
   reopen [options] <ids...>          Reopen one or more closed issues
   search [options] <query>           Search issues by text

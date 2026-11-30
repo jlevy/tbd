@@ -293,6 +293,8 @@ function pulledFieldsOf(issue: Issue) {
     resolution: issue.resolution ?? null,
     duplicate_of: issue.duplicate_of ?? null,
     hold: issue.hold ?? null,
+    hold_until: issue.hold_until ?? null,
+    review: issue.review ?? null,
   };
 }
 
@@ -324,6 +326,13 @@ function applyBeadPatch(stored: Issue, patch: BeadPatch): { issue: Issue; change
   };
   if (issue.resolution !== 'duplicate') {
     issue.duplicate_of = null;
+  }
+  if (patch.status === 'closed') {
+    // Completion in the tracker signs off pending work just like a local close. These
+    // local-only modifiers must go together before the caller reaches strict storage.
+    issue.review = null;
+    issue.hold = null;
+    issue.hold_until = null;
   }
   return { issue, changed: !isDeepStrictEqual(pulledFieldsOf(stored), pulledFieldsOf(issue)) };
 }

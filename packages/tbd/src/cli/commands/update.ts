@@ -15,6 +15,7 @@ import { formatDisplayId, formatDebugId } from '../../lib/ids.js';
 import { IssueStatus, IssueKind, IssueHold, IssueReview } from '../../lib/schemas.js';
 import { parsePriority } from '../../lib/priority.js';
 import type {
+  Issue,
   IssueStatusType,
   IssueKindType,
   PriorityType,
@@ -59,6 +60,16 @@ interface UpdateOptions {
   spec?: string;
   childOrder?: string;
   ignoreMissing?: boolean;
+}
+
+/** Reject deterministic review contradictions before a preview or any batch write. */
+function validateReviewUpdate(
+  issue: Issue,
+  updates: { status?: IssueStatusType; review?: IssueReviewType | null },
+): void {
+  if ((updates.status ?? issue.status) === 'closed' && updates.review === 'pending') {
+    throw new ValidationError('review is only valid on work that is not closed');
+  }
 }
 
 class UpdateHandler extends BaseCommand {
@@ -131,6 +142,8 @@ class UpdateHandler extends BaseCommand {
             return;
           }
 
+          validateReviewUpdate(issue, updates);
+
           if (this.checkDryRun('Would update issue', { id: internalId, ...updates })) {
             return;
           }
@@ -144,6 +157,15 @@ class UpdateHandler extends BaseCommand {
           }
           if (updates.status !== undefined) {
             issue.status = updates.status;
+            if (updates.status === 'closed') {
+              issue.review = null;
+              if (issue.hold !== undefined) {
+                issue.hold = null;
+              }
+              if (issue.hold_until !== undefined) {
+                issue.hold_until = null;
+              }
+            }
           }
           if (updates.kind !== undefined) {
             issue.kind = updates.kind;
@@ -391,6 +413,10 @@ class UpdateHandler extends BaseCommand {
             outcomes,
           );
 
+          for (const { issue } of loaded) {
+            validateReviewUpdate(issue, updates);
+          }
+
           // Dry-run stops here — after resolution and reads — so it previews
           // exactly the writes a real run would perform.
           if (
@@ -614,6 +640,13 @@ class UpdateHandler extends BaseCommand {
         }
         if (frontmatter.delegate !== undefined) {
           updates.delegate = typeof frontmatter.delegate === 'string' ? frontmatter.delegate : null;
+        }
+        if (frontmatter.review !== undefined) {
+          const result = IssueReview.nullable().safeParse(frontmatter.review);
+          if (!result.success) {
+            throw new ValidationError('Invalid review value in file. Expected pending or null.');
+          }
+          updates.review = result.data;
         }
         if (frontmatter.due_date !== undefined) {
           updates.due_date = typeof frontmatter.due_date === 'string' ? frontmatter.due_date : null;

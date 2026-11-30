@@ -559,7 +559,10 @@ class PrimeHandler extends BaseCommand {
       let open = 0;
       let inProgress = 0;
       let pendingReview = 0;
-      const blockedIds = new Set<string>();
+      const issueById = new Map(issues.map((issue) => [issue.id, issue]));
+      const blockedIds = new Set(
+        issues.filter((issue) => issue.status === 'blocked').map((issue) => issue.id),
+      );
 
       // Find blocked issues
       // "blocks" dependency: issue A with {type: 'blocks', target: B} means A blocks B
@@ -567,7 +570,8 @@ class PrimeHandler extends BaseCommand {
       for (const issue of issues) {
         for (const dep of issue.dependencies) {
           if (dep.type === 'blocks') {
-            if (!blockerReleases(issue)) {
+            const target = issueById.get(dep.target);
+            if (target && target.status !== 'closed' && !blockerReleases(issue)) {
               blockedIds.add(dep.target);
             }
           }

@@ -193,6 +193,8 @@ class ListHandler extends BaseCommand {
 
   /** Translate CLI flags into an IssueQuery and run the shared selection. */
   private applyQuery(issues: Issue[], options: ListOptions, mapping: IdMapping): Issue[] {
+    const review = parseReviewFilter(options.review);
+
     // Resolve parent filter to internal ID if provided
     let parentId: string | null = null;
     if (options.parent) {
@@ -223,7 +225,7 @@ class ListHandler extends BaseCommand {
         options.deferBefore === undefined
           ? null
           : parseDateOption(options.deferBefore, '--defer-before'),
-      review: parseReviewFilter(options.review),
+      review,
       ready: false,
       sort: (options.sort ?? 'priority') as IssueSort,
       limit: null,

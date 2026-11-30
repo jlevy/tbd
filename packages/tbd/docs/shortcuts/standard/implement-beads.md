@@ -17,7 +17,7 @@ Create a to-do list with the following items then perform all of them:
    testing rules.
 
 2. IMPORTANT: **Track all work with beads using tbd.** Use `tbd create` to create beads,
-   `tbd ready` to find work, and `tbd close` when done.
+   `tbd ready` to find work, and `tbd close` when the work can be finalized.
 
 3. Implement beads specified by the user, highest priority first.
    If the user did not specify which beads, check currently available beads with
@@ -32,9 +32,10 @@ Create a to-do list with the following items then perform all of them:
    If unsure about a bead, let the user know at the end of all work which beads had
    problems.
 
-5. When the batch is done, close any remaining completed beads — one bulk call per group
-   that shares a reason (`tbd close <id1> <id2> … --reason "..."`), not a per-ID loop —
-   push the branch and create or update its PR
+5. Close the work that can be finalized, using one `tbd close` call per group that
+   shares a reason. Leave outcomes awaiting sign-off in the review queue if downstream
+   work may use them provisionally.
+   Push the branch and create or update its PR
    (`tbd shortcut create-or-update-pr-simple`), then run `tbd sync`. Several beads may
    share one PR. For spec-driven incremental work, consolidate into larger reviewable
    PRs, then into stacks (`tbd shortcut stacked-prs`).

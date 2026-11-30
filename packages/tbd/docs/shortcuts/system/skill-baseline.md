@@ -260,12 +260,16 @@ actions.
 [ ] 1. git add + git commit
 [ ] 2. git push
 [ ] 3. gh pr checks <PR> --watch 2>&1 (IMPORTANT: WAIT for final summary, do NOT tell user it is done until you confirm it passes CI!)
-[ ] 4. tbd close <id1> <id2> ... --reason "..." — one bulk call per group of beads sharing a reason (never a per-ID loop)
+[ ] 4. Close beads authorized to finalize with tbd close <id1> <id2> ... --reason "..." — one bulk call per shared reason
 [ ] 5. tbd sync
 [ ] 6. CONFIRM CI passed (if failed: fix, run tests, re-push, restart from step 3)
 ```
 
 **Work is not done until pushed, CI passes, and tbd is synced.**
+
+Leave outcomes awaiting required sign-off open.
+Put an outcome in review when provisional use is authorized, and sync its state with the
+other work.
 
 Step 2 is a GitHub action: `git push` needs `github-editing`. Without that grant, ask
 once before the first push rather than treating the checklist as the authorization, and
@@ -347,6 +351,17 @@ Use `tbd whoami` to inspect it; setup hooks call `tbd whoami --ensure-id` idempo
 to persist a local ID and friendly name.
 When several collaborators may claim beads in parallel, follow
 `tbd shortcut coordinate-collaborators`.
+
+### Outcomes That Need Sign-Off
+
+Record a decision or other outcome and its rationale on the bead.
+Use `tbd review request` when the outcome is usable and the user has authorized
+dependent work to proceed before sign-off.
+All work blocked by that bead may proceed if its other blockers are satisfied.
+Keep a blocker that needs final approval open with the recommendation recorded.
+Use `tbd list --review pending` for the sign-off queue.
+When rejecting an outcome, inspect the reported dependents and record any rework they
+need.
 
 **IMPORTANT: if you are about to shell-loop or pipe around tbd, stop; the bulk or filter
 form exists.** `show`, `close`, `reopen`, `update`, `pause`, `resume`, and `review` take

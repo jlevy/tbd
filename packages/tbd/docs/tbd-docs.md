@@ -118,7 +118,7 @@ tbd start proj-1847                          # Claim under the resolved agent id
 ```bash
 tbd close proj-1847 --reason="Fixed in auth.ts, added retry logic"
 tbd close proj-1847 proj-1848 --reason="Both fixed"   # Several at once — never loop
-tbd review request proj-1847                 # Done pending sign-off; dependents may proceed
+tbd review request proj-1849                 # Another outcome awaits sign-off
 tbd sync                                   # Push to remote
 ```
 
@@ -542,9 +542,22 @@ tbd list --review=pending                            # The review queue
 
 All three accept multiple IDs and `--ignore-missing`. A bead in the wrong state for the
 verb (closed, already pending, or not pending) is reported and skipped.
+Review operations read issue records up to 8 MiB each.
+Before rejecting an outcome, the command reads the records reachable through that bead’s
+outgoing dependencies.
+Repair missing or unreadable records on that path before retrying.
+A leaf rejection needs only the selected record.
 
-Review state is separate from PR review (`tbd shortcut pr-review-workflows`). A bead
-whose PR awaits review can be put in review so the work that depends on it can proceed.
+Request bead review when dependent work may use the provisional outcome.
+Each outgoing `blocks` edge releases.
+When dependent work needs final sign-off, keep its blocker open and record the proposed
+outcome in the description.
+GitHub PR review uses `tbd shortcut pr-review-workflows`.
+
+Older f08 clients preserve the field on ordinary edits without understanding review.
+Use a review-aware client to close or reopen a pending bead.
+A review-aware client reads a record closed by an older client as closed with no review.
+If an older client does both operations, the pending flag can survive the reopen.
 
 ### Bulk operations and the output contract
 

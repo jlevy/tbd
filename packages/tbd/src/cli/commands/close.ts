@@ -180,6 +180,12 @@ class CloseHandler extends BaseCommand {
             // Closing is the sign-off, so an outcome awaiting review is no longer
             // waiting. Left set, the write boundary would reject the bead.
             issue.review = null;
+            if (issue.hold !== undefined) {
+              issue.hold = null;
+            }
+            if (issue.hold_until !== undefined) {
+              issue.hold_until = null;
+            }
             issue.version += 1;
             issue.updated_at = now();
             try {

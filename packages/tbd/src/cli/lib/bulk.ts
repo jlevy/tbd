@@ -86,11 +86,12 @@ export async function loadAllIssues(
   resolved: ResolvedId[],
   ignoreMissing: boolean,
   outcomes: Map<string, BulkItemResult>,
+  read: typeof readIssue = readIssue,
 ): Promise<LoadedIssue[]> {
   const loaded: LoadedIssue[] = [];
   for (const { input, internalId } of resolved) {
     try {
-      loaded.push({ input, internalId, issue: await readIssue(dataSyncDir, internalId) });
+      loaded.push({ input, internalId, issue: await read(dataSyncDir, internalId) });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         throw error;

@@ -4,12 +4,13 @@
  * exactly-once reports, and inbound report/import.
  */
 
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { readIssue, writeIssue } from '../src/file/storage.js';
 import { clearLink, readLink, writeLink } from '../src/integrations/core/link-store.js';
 import { readLinkRecord } from '../src/integrations/core/bridge-state.js';
 import { readComments } from '../src/integrations/core/comment-store.js';
@@ -807,6 +808,67 @@ describe('the sync engine', () => {
     expect(description).toContain('· in_progress ·');
     expect(description).not.toContain('· open ·');
   });
+
+  it.each(['completed', 'canceled'] as const)(
+    'pulls %s onto pending review through strict storage, then settles',
+    async (terminalState) => {
+      const policy = PolicyDefinitionSchema.parse({
+        outbound: {
+          kinds: ['epic'],
+          statuses: ['open', 'in_progress'],
+          specs: 'none',
+          linked: true,
+        },
+        field_sync: { fields: { status: 'remote' } },
+      });
+      const epic = bead('is-01hx5zzkbkactav9wevgemmvrz', {
+        status: 'in_progress',
+        review: 'pending',
+        hold: 'paused',
+        hold_until: '2026-12-01T00:00:00.000Z',
+      });
+      await mkdir(join(dir, 'issues'), { recursive: true });
+      await writeIssue(dir, epic);
+      store.set(epic.id, epic);
+      callbacks.readBead = (id) => readIssue(dir, id);
+      const write = vi.fn(async (issue: Issue) => {
+        await writeIssue(dir, issue);
+        store.set(issue.id, issue);
+      });
+      callbacks.writeBead = write;
+      expect((await run([epic], policy)).failures).toEqual([]);
+      const linked = await readIssue(dir, epic.id);
+      const externalId = readLink(linked, 'linear')!.id;
+      const remote = server.issues.get(externalId)!;
+      remote.state = server.states.find((state) => state.type === terminalState)!;
+      remote.updatedAt = new Date(Date.now() + 60_000).toISOString();
+
+      const pulled = await run([linked], policy);
+      expect(pulled.failures).toEqual([]);
+      expect(pulled.pulled).toEqual(['mvrz']);
+      const stored = await readIssue(dir, epic.id);
+      expect(stored.status).toBe('closed');
+      expect(stored.review ?? null).toBeNull();
+      expect(stored.hold ?? null).toBeNull();
+      expect(stored.hold_until ?? null).toBeNull();
+      expect(stored.resolution).toBe(terminalState);
+
+      const writesAfterPull = write.mock.calls.length;
+      const requestsAfterPull = server.requests.length;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const settled = await run([await readIssue(dir, epic.id)], policy);
+        expect(settled.failures).toEqual([]);
+        expect(settled.pulled).toEqual([]);
+        expect(settled.pushed).toEqual([]);
+      }
+      expect(write).toHaveBeenCalledTimes(writesAfterPull);
+      expect(
+        server.requests
+          .slice(requestsAfterPull)
+          .filter((request) => request.query.includes('mutation')),
+      ).toEqual([]);
+    },
+  );
 
   it('fails a linked pair closed before any write when managed markers are malformed', async () => {
     const malformed = `${MANAGED_BLOCK_MARKERS.begin}\nfirst\n${MANAGED_BLOCK_MARKERS.begin}\nsecond\n${MANAGED_BLOCK_MARKERS.end}`;

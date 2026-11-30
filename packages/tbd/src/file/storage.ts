@@ -18,6 +18,13 @@ import { ZodError } from 'zod';
 
 import { formatUnknownError, formatZodError } from '../utils/zod-error-utils.js';
 import { parseIssue, serializeIssue } from './parser.js';
+import {
+  assertRealDirectories,
+  decodeUtf8Fatal,
+  readBoundedRegularFileSnapshot,
+  replaceRegularFileBytes,
+  type RegularFileSnapshot,
+} from './bounded-file.js';
 
 /**
  * Maximum issue files read concurrently to avoid exhausting file descriptors in large repos.
@@ -60,11 +67,38 @@ export async function readIssue(baseDir: string, id: string): Promise<Issue> {
   return parseIssue(content);
 }
 
+/** A validated selected record, bound to the regular file from which it was read. */
+export interface IssueFileSnapshot {
+  readonly id: string;
+  readonly maxBytes: number;
+  issue: Issue;
+  file: RegularFileSnapshot;
+}
+
+/** Read one bounded issue and require its embedded ID to match the selected file. */
+export async function readIssueSnapshot(
+  baseDir: string,
+  id: string,
+  maxBytes: number,
+): Promise<IssueFileSnapshot> {
+  await assertRealDirectories(baseDir, ['issues']);
+  const file = await readBoundedRegularFileSnapshot(getIssuePath(baseDir, id), maxBytes);
+  const issue = parseIssue(decodeUtf8Fatal(file.bytes, `Issue ${id}`));
+  if (issue.id !== id) {
+    throw new Error(`Issue file name does not match embedded ID: ${id}`);
+  }
+  return { id, maxBytes, issue, file };
+}
+
 /**
  * Write an issue to the worktree.
  * Uses atomic write to prevent corruption.
  */
-export async function writeIssue(baseDir: string, issue: Issue): Promise<void> {
+export async function writeIssue(
+  baseDir: string,
+  issue: Issue,
+  expected?: IssueFileSnapshot,
+): Promise<void> {
   // The write boundary is where cross-field invariants are enforced, so it is also
   // where an ordinary CLI mistake lands — `--hold` on closed work, a duplicate with no
   // pointer. Zod's own rendering of that is a JSON dump of its issue array, which
@@ -80,6 +114,18 @@ export async function writeIssue(baseDir: string, issue: Issue): Promise<void> {
   }
   const filePath = getIssuePath(baseDir, validIssue.id);
   const content = serializeIssue(validIssue);
+  if (expected !== undefined) {
+    if (validIssue.id !== expected.id) {
+      throw new Error('Cannot publish an issue under a different selected ID');
+    }
+    const bytes = Buffer.from(content, 'utf-8');
+    if (bytes.length > expected.maxBytes) {
+      throw new Error(`Serialized issue exceeds ${expected.maxBytes} bytes`);
+    }
+    await assertRealDirectories(baseDir, ['issues']);
+    await replaceRegularFileBytes(filePath, bytes, expected.file);
+    return;
+  }
   await writeFile(filePath, content);
 }
 

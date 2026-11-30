@@ -1064,7 +1064,8 @@ function renderRow(
     const ready = document.createElement('span');
     ready.className = 'ready-marker';
     ready.textContent = 'ready';
-    ready.dataset.tooltip = 'Open, unassigned, and has no open blockers';
+    ready.dataset.tooltip =
+      'Open, unheld, not delegated or deferred, and every blocker is closed or pending review';
     cluster.append(ready);
   }
   tags.append(cluster);

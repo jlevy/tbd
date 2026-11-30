@@ -213,8 +213,8 @@ export function dependentsAtRisk(issues: readonly Issue[], blockerIds: Iterable<
   const queue = [...starts];
   const reached: Issue[] = [];
 
-  while (queue.length > 0) {
-    const current = issueById.get(queue.shift()!);
+  for (const id of queue) {
+    const current = issueById.get(id);
     for (const dependency of current?.dependencies ?? []) {
       if (dependency.type !== 'blocks' || visited.has(dependency.target)) {
         continue;

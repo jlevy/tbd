@@ -329,7 +329,7 @@ tbd create "Fix login" --type=bug
 tbd show myapp-a1b2
 tbd start myapp-a1b2           # Claim work under the current agent identity
 tbd close myapp-a1b2 --reason="Fixed and verified"
-tbd review request myapp-a1b2  # Outcome awaits sign-off; dependents may proceed
+tbd review request myapp-c3d4  # Another outcome awaits sign-off; dependents may proceed
 tbd sync                      # Exchange bead state with the remote
 tbd web --open                # Live local viewer
 tbd status                    # Repository and installation status

@@ -7,11 +7,16 @@
  * docs/project/specs/active/plan-2026-11-30-decision-beads-and-review-state.md.
  */
 
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { describe, it, expect } from 'vitest';
 
 import { IssueSchema } from '../src/lib/schemas.js';
 import { mergeIssues } from '../src/file/git.js';
 import { serializeIssue, parseIssue } from '../src/file/parser.js';
+import { readIssue, writeIssue } from '../src/file/storage.js';
 import { blockerReleases, readyIssueIds } from '../src/lib/issue-selection.js';
 import { defaultIssueQuery, describeQuery, selectIssues } from '../src/lib/issue-query.js';
 import { dependentsAtRisk } from '../src/lib/issue-dependency-graph.js';
@@ -221,5 +226,188 @@ describe('pending review in stats', () => {
       asIssue(bead({ id: 'is-01aaaaaaaaaaaaaaaaaaaaaaad' })),
     ]);
     expect(stats.pendingReview).toBe(1);
+  });
+});
+
+describe('review lifecycle reconciliation', () => {
+  it('reads legacy closed/pending records while keeping writes strict', () => {
+    const raw = asIssue(bead({ status: 'closed', closed_at: '2026-11-30T01:00:00.000Z' }));
+    const text = serializeIssue(raw).replace('status: closed', 'status: closed\nreview: pending');
+    expect(parseIssue(text).review ?? null).toBeNull();
+    expect(IssueSchema.safeParse({ ...raw, review: 'pending' }).success).toBe(false);
+    expect(() => parseIssue(text.replace('review: pending', 'review: approved'))).toThrow();
+    expect(() =>
+      parseIssue(text.replace('review: pending', 'review: pending\nhold: paused')),
+    ).toThrow();
+  });
+
+  it.each(['open', 'in_progress'] as const)(
+    'keeps competing dispositions coherent from %s/pending in both input orders',
+    (status) => {
+      const base = asIssue(bead({ status, review: 'pending' }));
+      const accepted = asIssue(
+        bead({
+          status: 'closed',
+          review: null,
+          version: 2,
+          closed_at: '2026-11-30T01:00:00.000Z',
+          close_reason: 'Approved',
+          updated_at: '2026-11-30T01:00:00.000Z',
+        }),
+      );
+      for (const rejectedTime of [
+        '2026-11-30T00:30:00.000Z',
+        '2026-11-30T02:00:00.000Z',
+        '2026-11-30T01:00:00.000Z',
+      ]) {
+        const rejected = asIssue(
+          bead({
+            status: 'open',
+            review: null,
+            version: 2,
+            notes: 'Review rejected: Corrections required',
+            updated_at: rejectedTime,
+          }),
+        );
+        for (const [local, remote] of [
+          [accepted, rejected],
+          [rejected, accepted],
+        ]) {
+          const { merged, conflicts } = mergeIssues(base, local!, remote!);
+          const rejectionWins = rejectedTime >= accepted.updated_at;
+          expect(merged.status).toBe(rejectionWins ? 'open' : 'closed');
+          expect(merged.closed_at ?? null).toBe(rejectionWins ? null : accepted.closed_at);
+          expect(merged.close_reason ?? null).toBe(rejectionWins ? null : 'Approved');
+          expect(conflicts.some((conflict) => conflict.field === 'review_lifecycle')).toBe(true);
+          expect(IssueSchema.safeParse(merged).success).toBe(true);
+          expect(parseIssue(serializeIssue(merged)).status).toBe(merged.status);
+        }
+      }
+    },
+  );
+
+  it.each([
+    ['open', 'open'],
+    ['open', 'in_progress'],
+    ['in_progress', 'in_progress'],
+  ] as const)(
+    'persists a concurrent close against a newer %s → %s/pending request in both input orders',
+    async (baseStatus, requestStatus) => {
+      const base = asIssue(bead({ status: baseStatus }));
+      const closed = asIssue(
+        bead({
+          status: 'closed',
+          version: 2,
+          updated_at: '2026-11-30T01:00:00.000Z',
+          closed_at: '2026-11-30T01:00:00.000Z',
+        }),
+      );
+      const requested = asIssue(
+        bead({
+          status: requestStatus,
+          review: 'pending',
+          version: 2,
+          updated_at: '2026-11-30T02:00:00.000Z',
+        }),
+      );
+      const dir = await mkdtemp(join(tmpdir(), 'tbd-review-merge-store-'));
+      try {
+        await mkdir(join(dir, 'issues'));
+        for (const [local, remote] of [
+          [closed, requested],
+          [requested, closed],
+        ]) {
+          const { merged, conflicts } = mergeIssues(base, local!, remote!);
+          expect(merged.status).toBe('closed');
+          expect(merged.review ?? null).toBeNull();
+          expect(conflicts.some((conflict) => conflict.field === 'review_lifecycle')).toBe(true);
+          await writeIssue(dir, merged);
+          const persisted = await readIssue(dir, merged.id);
+          expect(persisted.status).toBe('closed');
+          expect(persisted.review ?? null).toBeNull();
+          expect(persisted.closed_at).toBe(closed.closed_at);
+        }
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it('keeps an explicit reopen and request against an unrelated edit to a closed base', () => {
+    const base = asIssue(
+      bead({
+        status: 'closed',
+        closed_at: '2026-11-30T00:00:00.000Z',
+        close_reason: 'Previous approval',
+      }),
+    );
+    const labeled = asIssue({
+      ...base,
+      labels: ['triaged'],
+      version: 2,
+      updated_at: '2026-11-30T02:00:00.000Z',
+    });
+    const requested = asIssue(
+      bead({
+        status: 'in_progress',
+        review: 'pending',
+        version: 3,
+        updated_at: '2026-11-30T01:00:00.000Z',
+      }),
+    );
+    for (const [local, remote] of [
+      [labeled, requested],
+      [requested, labeled],
+    ]) {
+      const { merged } = mergeIssues(base, local!, remote!);
+      expect(merged.status).toBe('in_progress');
+      expect(merged.review).toBe('pending');
+      expect(merged.closed_at ?? null).toBeNull();
+      expect(merged.close_reason ?? null).toBeNull();
+      expect(merged.labels).toContain('triaged');
+      expect(IssueSchema.safeParse(merged).success).toBe(true);
+    }
+  });
+
+  it('keeps acceptance final against a concurrent hold and preserves discarded hold evidence', () => {
+    const base = asIssue(bead({ review: 'pending' }));
+    const accepted = asIssue(
+      bead({
+        status: 'closed',
+        review: null,
+        version: 2,
+        updated_at: '2026-11-30T01:00:00.000Z',
+        closed_at: '2026-11-30T01:00:00.000Z',
+      }),
+    );
+    const held = asIssue(
+      bead({
+        status: 'open',
+        review: 'pending',
+        hold: 'paused',
+        version: 2,
+        hold_until: '2026-12-01T00:00:00.000Z',
+        updated_at: '2026-11-30T02:00:00.000Z',
+      }),
+    );
+    for (const [local, remote] of [
+      [accepted, held],
+      [held, accepted],
+    ]) {
+      const { merged, conflicts } = mergeIssues(base, local!, remote!);
+      expect(merged.status).toBe('closed');
+      expect(merged.hold ?? null).toBeNull();
+      expect(merged.hold_until ?? null).toBeNull();
+      expect(IssueSchema.safeParse(merged).success).toBe(true);
+      for (const field of ['hold', 'hold_until'] as const) {
+        const holdConflicts = conflicts.filter((conflict) => conflict.field === field);
+        expect(holdConflicts).toHaveLength(1);
+        expect(holdConflicts[0]).toMatchObject({
+          lost_value: held[field],
+          winner_value: null,
+          winner_source: local === accepted ? 'local' : 'remote',
+        });
+      }
+    }
   });
 });

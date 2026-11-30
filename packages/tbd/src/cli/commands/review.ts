@@ -18,9 +18,13 @@ import { Command } from 'commander';
 
 import { BaseCommand } from '../lib/base-command.js';
 import { requireInit, NotFoundError, ValidationError } from '../lib/errors.js';
-import { listIssues, writeIssue } from '../../file/storage.js';
+import { readIssueSnapshot, writeIssue, type IssueFileSnapshot } from '../../file/storage.js';
 import { formatDisplayId, formatDebugId } from '../../lib/ids.js';
 import { now } from '../../utils/time-utils.js';
+import { stripControlCharacters } from '../../lib/format-utils.js';
+import { IssueSchema } from '../../lib/schemas.js';
+import { serializeIssue } from '../../file/parser.js';
+import { formatZodError } from '../../utils/zod-error-utils.js';
 import { withDataSyncContext } from '../lib/data-context.js';
 import {
   resolveAllIds,
@@ -36,6 +40,10 @@ import { dependentsAtRisk } from '../../lib/issue-dependency-graph.js';
 import type { Issue } from '../../lib/types.js';
 
 type ReviewVerb = 'request' | 'accept' | 'reject';
+
+/** Review preflight limits raw input without changing the persisted issue format. */
+export const REVIEW_MAX_ISSUE_BYTES = 8 * 1024 * 1024;
+const REVIEW_READ_BATCH_SIZE = 8;
 
 interface ReviewOptions {
   reason?: string;
@@ -92,6 +100,18 @@ const VERBS: Record<
     apply: (issue, reason) => {
       issue.review = null;
       issue.status = 'open';
+      if (issue.closed_at !== undefined) {
+        issue.closed_at = null;
+      }
+      if (issue.close_reason !== undefined) {
+        issue.close_reason = null;
+      }
+      if (issue.resolution !== undefined) {
+        issue.resolution = null;
+      }
+      if (issue.duplicate_of !== undefined) {
+        issue.duplicate_of = null;
+      }
       issue.notes = `${issue.notes ? `${issue.notes}\n\n` : ''}Review rejected: ${reason ?? ''}`;
     },
   },
@@ -120,7 +140,7 @@ class ReviewHandler extends BaseCommand {
     let wasDryRun = false;
 
     await this.execute(async () => {
-      if (this.verb === 'reject' && !options.reason) {
+      if (this.verb === 'reject' && !options.reason?.trim()) {
         throw new ValidationError(
           '--reason is required: a rejection without one leaves nothing to act on',
         );
@@ -147,11 +167,22 @@ class ReviewHandler extends BaseCommand {
             outcomes.set(m, { id: m, action: 'missing', ok: false, skippedReason: 'not found' });
           }
 
+          const snapshots = new Map<string, IssueFileSnapshot>();
           const loaded = await loadAllIssues(
             dataSyncDir,
             resolved,
             options.ignoreMissing ?? false,
             outcomes,
+            async (baseDir, internalId) => {
+              const snapshot = await readIssueSnapshot(baseDir, internalId, REVIEW_MAX_ISSUE_BYTES);
+              snapshots.set(internalId, snapshot);
+              return snapshot.issue;
+            },
+          );
+          // Formatting can fail when local mappings are damaged. Discover that before
+          // publishing, so repair and retry still performs the original transition.
+          const displayIds = new Map(
+            loaded.map(({ internalId }) => [internalId, display(internalId)]),
           );
 
           const toMutate: typeof loaded = [];
@@ -159,7 +190,7 @@ class ReviewHandler extends BaseCommand {
             const skippedReason = spec.skip(item.issue);
             if (skippedReason !== null) {
               outcomes.set(item.input, {
-                id: display(item.issue.id),
+                id: displayIds.get(item.internalId)!,
                 action: 'skipped',
                 ok: true,
                 skippedReason,
@@ -167,6 +198,68 @@ class ReviewHandler extends BaseCommand {
               continue;
             }
             toMutate.push(item);
+          }
+
+          const prepared = toMutate.map((item) => {
+            const issue = { ...item.issue };
+            spec.apply(issue, options.reason);
+            issue.version += 1;
+            issue.updated_at = now();
+            const result = IssueSchema.safeParse(issue);
+            if (!result.success) {
+              throw new ValidationError(formatZodError(result.error));
+            }
+            if (Buffer.byteLength(serializeIssue(result.data), 'utf-8') > REVIEW_MAX_ISSUE_BYTES) {
+              throw new ValidationError(`Serialized issue exceeds ${REVIEW_MAX_ISSUE_BYTES} bytes`);
+            }
+            return { ...item, issue: result.data, snapshot: snapshots.get(item.internalId)! };
+          });
+
+          const impactSnapshot: Issue[] = [];
+          const impactEntries = new Map<string, AtRiskEntry>();
+          if (this.verb === 'reject') {
+            // A blocks edge lives on its blocker. Read only the reachable closure,
+            // requiring every referenced record before changing any selected bead.
+            const queue = toMutate.map(({ internalId }) => internalId);
+            const visited = new Set(queue);
+            for (let cursor = 0; cursor < queue.length; ) {
+              const batch = queue.slice(cursor, cursor + REVIEW_READ_BATCH_SIZE);
+              cursor += batch.length;
+              const read = await Promise.allSettled(
+                batch.map(
+                  async (id) =>
+                    snapshots.get(id) ??
+                    (await readIssueSnapshot(dataSyncDir, id, REVIEW_MAX_ISSUE_BYTES)),
+                ),
+              );
+              for (let index = 0; index < read.length; index += 1) {
+                const result = read[index]!;
+                if (result.status === 'rejected') {
+                  const reason =
+                    result.reason instanceof Error ? result.reason.message : String(result.reason);
+                  throw new ValidationError(
+                    `Cannot compute review impact from an incomplete issue snapshot: ${batch[index]}: ${stripControlCharacters(reason.replace(/\s+/gu, ' '))}`,
+                  );
+                }
+                const { issue } = result.value;
+                impactSnapshot.push({ ...issue });
+                // A selected dependent whose rejection fails can still be at risk
+                // from an upstream success. Prepare its row along with all others.
+                if (issue.status === 'in_progress' || issue.status === 'closed') {
+                  impactEntries.set(issue.id, {
+                    id: display(issue.id),
+                    title: issue.title,
+                    status: issue.status,
+                  });
+                }
+                for (const dependency of issue.dependencies) {
+                  if (dependency.type === 'blocks' && !visited.has(dependency.target)) {
+                    visited.add(dependency.target);
+                    queue.push(dependency.target);
+                  }
+                }
+              }
+            }
           }
 
           if (
@@ -179,33 +272,27 @@ class ReviewHandler extends BaseCommand {
           }
 
           const rejected: string[] = [];
-          for (const { input, issue } of toMutate) {
-            spec.apply(issue, options.reason);
-            issue.version += 1;
-            issue.updated_at = now();
+          for (const { input, internalId, issue, snapshot } of prepared) {
             try {
-              await writeIssue(dataSyncDir, issue);
+              await writeIssue(dataSyncDir, issue, snapshot);
             } catch (error) {
               const message = error instanceof Error ? error.message : String(error);
               outcomes.set(input, {
-                id: display(issue.id),
+                id: displayIds.get(internalId)!,
                 action: 'failed',
                 ok: false,
                 skippedReason: message,
               });
               continue;
             }
-            outcomes.set(input, { id: display(issue.id), action: spec.action, ok: true });
+            outcomes.set(input, { id: displayIds.get(internalId)!, action: spec.action, ok: true });
             rejected.push(issue.id);
           }
 
           if (this.verb === 'reject' && rejected.length > 0) {
-            const issues = await listIssues(dataSyncDir);
-            atRisk = dependentsAtRisk(issues, rejected).map((issue) => ({
-              id: display(issue.id),
-              title: issue.title,
-              status: issue.status,
-            }));
+            atRisk = dependentsAtRisk(impactSnapshot, rejected).map(
+              (issue) => impactEntries.get(issue.id)!,
+            );
           }
 
           results = orderedResults(orderedInputs, outcomes);
@@ -232,14 +319,16 @@ class ReviewHandler extends BaseCommand {
           ? {
               json: { at_risk: atRisk },
               render: () => {
-                if (atRisk.length === 0) {
+                if (atRisk.length === 0 || this.output.isQuiet()) {
                   return;
                 }
                 this.output.warn(
                   `${atRisk.length} dependent(s) already moved on the rejected outcome; check them:`,
                 );
                 for (const entry of atRisk) {
-                  console.log(`  ${entry.id}  ${entry.status}  ${entry.title}`);
+                  console.log(
+                    `  ${entry.id}  ${entry.status}  ${stripControlCharacters(entry.title.replace(/\s+/gu, ' '))}`,
+                  );
                 }
               },
             }

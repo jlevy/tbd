@@ -39,8 +39,14 @@ If unclear, ask the user if they want you to create a spec first using
    tbd dep add <bead> <depends-on1> [<depends-on2> …]  # bead is blocked by each
    ```
 
-   Use blocker dependencies when one bead cannot start until another is complete (e.g.,
-   “implement API” blocks “write integration tests”).
+   Use blocker dependencies when work needs another bead’s outcome.
+   Record an open design question as its own bead when the answer gates work.
+   Include the options, recommendation, and accountable decider, and link the work that
+   needs the answer. Keep the question open when the decider must sign off first.
+   Use `tbd review request` on the proposed outcome when the user authorizes all
+   dependents to proceed provisionally.
+   For example, a prototype can proceed on a temporary file format while the release
+   bead depends on a separate approval for the public format.
 
 4. **Summarize the bead breakdown** for the user.
    Name PR boundaries separately from the beads: several beads may share one PR.
@@ -58,8 +64,8 @@ If unclear, ask the user if they want you to create a spec first using
   details, so child descriptions don’t need to duplicate the parent’s context.
 
 - **Blocker** (`tbd dep add`): Sequential ordering.
-  A bead cannot start until its blockers are complete.
-  Use for tasks that genuinely depend on prior work.
+  A bead can start when each blocker is closed or has an outcome pending review.
+  Use for work that genuinely depends on another outcome.
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.
