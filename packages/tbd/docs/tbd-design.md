@@ -1655,6 +1655,8 @@ than dropping them.
   Review-aware readers clear a stale `pending` flag in memory on closed records written
   by older f08 clients.
   New writes must satisfy the terminal-state invariant.
+  `review_changed_at` records when review was set or cleared and survives disposition.
+  Unrelated edits leave it untouched.
 
 - `spec_path`: Optional path to related specification/documentation file (relative to
   repo root). Supports gradual path matching for flexible lookups - queries can match by
@@ -1999,14 +2001,14 @@ dependencies:
 **Commands:**
 
 ```bash
-# A blocks B. Closing A or putting A in review releases B.
-tbd dep add proj-a1b2 proj-c3d4
+# proj-c3d4 depends on proj-a1b2.
+tbd dep add proj-c3d4 proj-a1b2
 
 # List what an issue blocks / is blocked by
 tbd dep list proj-a1b2
 
-# Remove dependency
-tbd dep remove proj-a1b2 proj-c3d4
+# Remove that same dependency.
+tbd dep remove proj-c3d4 proj-a1b2
 ```
 
 #### 2.8.4 Visualization Commands
@@ -2883,12 +2885,18 @@ substantively different from the highest-version input, `version` becomes
 `max(local, remote) + 1` and `updated_at` becomes the merge time.
 Otherwise the highest-version input is returned unchanged to avoid a gratuitous edit.
 
-**Lifecycle-field interaction.** When the merge involves pending review, keep `status`,
-`review`, and the closure fields from the same transition.
-A concurrent close wins over a request to review an outcome that was not pending in the
-base. Competing dispositions of a pending outcome take the later transition, with
-rejection winning an exact acceptance tie.
-Archive the losing disposition and any hold that cannot survive a terminal result.
+**Lifecycle-field interaction.** When a merge involves review, keep `status`, `review`,
+`review_changed_at`, and the closure fields from the same transition.
+A concurrent close wins over a new request from a common non-pending base.
+Competing dispositions use `review_changed_at`, so an unrelated edit cannot give an old
+acceptance priority.
+When the ordering of conflicting transitions is unknown, choose a result that keeps
+dependent work blocked.
+
+Workspace import and save can lack a genuine common ancestor.
+They reconcile review using transition evidence instead of treating the older issue
+snapshot as a known baseline.
+Archive discarded review outcomes and any hold that cannot survive a terminal result.
 Other lifecycle merges retain the field rules above.
 
 **Extensions Namespace Merge:**

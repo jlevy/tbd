@@ -9,10 +9,17 @@ import { readFile } from 'node:fs/promises';
 
 import { BaseCommand } from '../lib/base-command.js';
 import { requireInit, NotFoundError, ValidationError, CLIError } from '../lib/errors.js';
-import { readIssue, writeIssue, listIssues } from '../../file/storage.js';
-import { parseMarkdownWithFrontmatter } from '../../file/parser.js';
+import {
+  readIssue,
+  readIssueSnapshot,
+  writeIssue,
+  listIssues,
+  REVIEW_MAX_ISSUE_BYTES,
+  type IssueFileSnapshot,
+} from '../../file/storage.js';
+import { parseMarkdownWithFrontmatter, serializeIssue } from '../../file/parser.js';
 import { formatDisplayId, formatDebugId } from '../../lib/ids.js';
-import { IssueStatus, IssueKind, IssueHold, IssueReview } from '../../lib/schemas.js';
+import { IssueStatus, IssueKind, IssueHold, IssueReview, IssueSchema } from '../../lib/schemas.js';
 import { parsePriority } from '../../lib/priority.js';
 import type {
   Issue,
@@ -23,6 +30,7 @@ import type {
   IssueReviewType,
 } from '../../lib/types.js';
 import { now } from '../../utils/time-utils.js';
+import { formatZodError } from '../../utils/zod-error-utils.js';
 import { resolveToInternalId, type IdMapping } from '../../file/id-mapping.js';
 import { resolveSpecArg, getPathErrorMessage } from '../../lib/project-paths.js';
 import { parseDateOption, validateIssueTitle } from '../lib/issue-input-validation.js';
@@ -119,12 +127,26 @@ class UpdateHandler extends BaseCommand {
             );
           }
 
+          // File input determines whether this update explicitly changes review.
+          // Choose the bounded, ID-bound reader before opening the selected record.
+          const parsedUpdates =
+            options.review !== undefined || options.fromFile
+              ? await this.parseUpdates(resolvedOptions, mapping, tbdRoot)
+              : undefined;
+          if (parsedUpdates === null) {
+            return;
+          }
+          let snapshot: IssueFileSnapshot | undefined;
+
           // Load existing issue. Only a genuinely absent file counts as
           // missing/not-found; a corrupt or unreadable file surfaces its real
           // error (same contract as loadAllIssues in the bulk paths).
           let issue;
           try {
-            issue = await readIssue(dataSyncDir, internalId);
+            if (parsedUpdates?.review !== undefined) {
+              snapshot = await readIssueSnapshot(dataSyncDir, internalId, REVIEW_MAX_ISSUE_BYTES);
+            }
+            issue = snapshot?.issue ?? (await readIssue(dataSyncDir, internalId));
           } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
               throw error;
@@ -137,12 +159,23 @@ class UpdateHandler extends BaseCommand {
           }
 
           // Parse and validate options
-          const updates = await this.parseUpdates(resolvedOptions, mapping, tbdRoot);
+          const updates =
+            parsedUpdates ?? (await this.parseUpdates(resolvedOptions, mapping, tbdRoot));
           if (updates === null) {
             return;
           }
 
+          if (snapshot === undefined && updates.status === 'closed' && issue.review === 'pending') {
+            snapshot = await readIssueSnapshot(dataSyncDir, internalId, REVIEW_MAX_ISSUE_BYTES);
+            issue = snapshot.issue;
+          }
+          const previousReview = issue.review ?? null;
           validateReviewUpdate(issue, updates);
+          if (snapshot !== undefined) {
+            displayId = this.ctx.debug
+              ? formatDebugId(internalId, mapping, config.display.id_prefix)
+              : formatDisplayId(internalId, mapping, config.display.id_prefix);
+          }
 
           if (this.checkDryRun('Would update issue', { id: internalId, ...updates })) {
             return;
@@ -260,8 +293,11 @@ class UpdateHandler extends BaseCommand {
           // Update metadata
           issue.version += 1;
           issue.updated_at = now();
+          if ((issue.review ?? null) !== previousReview) {
+            issue.review_changed_at = issue.updated_at;
+          }
 
-          await writeIssue(dataSyncDir, issue);
+          await writeIssue(dataSyncDir, issue, snapshot);
 
           // When setting a new parent, append child to parent's child_order_hints
           if (updates.parent_id) {
@@ -406,32 +442,40 @@ class UpdateHandler extends BaseCommand {
 
           // Read every issue before writing anything, so stale mappings and
           // unreadable files abort (or become skips) before any mutation.
+          const snapshots = new Map<string, IssueFileSnapshot>();
           const loaded = await loadAllIssues(
             dataSyncDir,
             resolved,
             options.ignoreMissing ?? false,
             outcomes,
+            updates.review === undefined
+              ? readIssue
+              : async (baseDir, internalId) => {
+                  const snapshot = await readIssueSnapshot(
+                    baseDir,
+                    internalId,
+                    REVIEW_MAX_ISSUE_BYTES,
+                  );
+                  snapshots.set(internalId, snapshot);
+                  return snapshot.issue;
+                },
           );
-
-          for (const { issue } of loaded) {
+          const displayIds = new Map<string, string>();
+          for (const { internalId, issue } of loaded) {
+            if (updates.review !== undefined) {
+              displayIds.set(
+                internalId,
+                this.ctx.debug
+                  ? formatDebugId(internalId, mapping, config.display.id_prefix)
+                  : formatDisplayId(internalId, mapping, config.display.id_prefix),
+              );
+            }
             validateReviewUpdate(issue, updates);
           }
 
-          // Dry-run stops here — after resolution and reads — so it previews
-          // exactly the writes a real run would perform.
-          if (
-            this.checkDryRun(`Would update ${loaded.length} issues`, {
-              ids: loaded.map((r) => r.internalId),
-              ...updates,
-            })
-          ) {
-            wasDryRun = true;
-            return;
-          }
-
-          // Apply. A write failure mid-batch is captured as a `failed` result
-          // so the caller still learns exactly what was written.
-          for (const { input, issue } of loaded) {
+          const prepareIssue = (source: Issue): Issue => {
+            const issue = { ...source };
+            const previousReview = issue.review ?? null;
             if (updates.kind !== undefined) {
               issue.kind = updates.kind;
             }
@@ -473,12 +517,54 @@ class UpdateHandler extends BaseCommand {
 
             issue.version += 1;
             issue.updated_at = now();
+            if ((issue.review ?? null) !== previousReview) {
+              issue.review_changed_at = issue.updated_at;
+            }
 
-            const displayId = this.ctx.debug
-              ? formatDebugId(issue.id, mapping, config.display.id_prefix)
-              : formatDisplayId(issue.id, mapping, config.display.id_prefix);
+            if (updates.review !== undefined) {
+              const result = IssueSchema.safeParse(issue);
+              if (!result.success) {
+                throw new ValidationError(formatZodError(result.error));
+              }
+              if (
+                Buffer.byteLength(serializeIssue(result.data), 'utf-8') > REVIEW_MAX_ISSUE_BYTES
+              ) {
+                throw new ValidationError(
+                  `Serialized issue exceeds ${REVIEW_MAX_ISSUE_BYTES} bytes`,
+                );
+              }
+            }
+            return issue;
+          };
+          const prepared =
+            updates.review === undefined
+              ? null
+              : new Map(loaded.map(({ internalId, issue }) => [internalId, prepareIssue(issue)]));
+
+          // Dry-run stops here — after resolution and reads — so it previews
+          // exactly the writes a real run would perform.
+          if (
+            this.checkDryRun(`Would update ${loaded.length} issues`, {
+              ids: loaded.map((r) => r.internalId),
+              ...updates,
+            })
+          ) {
+            wasDryRun = true;
+            return;
+          }
+
+          // Apply. A write failure mid-batch is captured as a `failed` result
+          // so the caller still learns exactly what was written.
+          for (const { input, internalId, issue: source } of loaded) {
+            const issue = prepared?.get(internalId) ?? prepareIssue(source);
+
+            const displayId =
+              displayIds.get(internalId) ??
+              (this.ctx.debug
+                ? formatDebugId(issue.id, mapping, config.display.id_prefix)
+                : formatDisplayId(issue.id, mapping, config.display.id_prefix));
             try {
-              await writeIssue(dataSyncDir, issue);
+              await writeIssue(dataSyncDir, issue, snapshots.get(internalId));
             } catch (error) {
               const message = error instanceof Error ? error.message : String(error);
               outcomes.set(input, {

@@ -13,7 +13,8 @@ import { Command } from 'commander';
 import * as storage from '../src/file/storage.js';
 import * as errors from '../src/cli/lib/errors.js';
 import { loadIdMapping, resolveToInternalId } from '../src/file/id-mapping.js';
-import { REVIEW_MAX_ISSUE_BYTES, reviewCommand } from '../src/cli/commands/review.js';
+import { reviewCommand } from '../src/cli/commands/review.js';
+import { REVIEW_MAX_ISSUE_BYTES } from '../src/file/storage.js';
 
 // Each case spawns the built CLI several times; match the other binary-driving suites.
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 });

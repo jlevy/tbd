@@ -488,6 +488,7 @@ const FIELD_STRATEGIES: Record<IssueFieldName, MergeStrategy> = {
   hold: 'lww',
   hold_until: 'lww',
   review: 'lww',
+  review_changed_at: 'lww',
   // Earliest wins, never cleared: two clones that both started the work should keep
   // the first start, and LWW would let a later touch erase the fact entirely.
   started_at: 'min_timestamp',
@@ -1020,6 +1021,7 @@ function createConflictEntry(
 const REVIEW_LIFECYCLE_FIELDS = [
   'status',
   'review',
+  'review_changed_at',
   'closed_at',
   'close_reason',
   'resolution',
@@ -1030,48 +1032,116 @@ function reviewLifecycle(issue: Issue): Record<string, unknown> {
   return Object.fromEntries(REVIEW_LIFECYCLE_FIELDS.map((field) => [field, issue[field] ?? null]));
 }
 
+/** A synthetic comparison baseline cannot establish which review transition changed. */
+export interface MergeOptions {
+  baseIsApproximate?: boolean;
+}
+
+function reviewOutcome(issue: Issue): 'pending' | 'closed' | 'reblocked' {
+  return issue.review === 'pending'
+    ? 'pending'
+    : issue.status === 'closed'
+      ? 'closed'
+      : 'reblocked';
+}
+
+function canonicalReviewWinner(local: Issue, remote: Issue): 'local' | 'remote' {
+  return JSON.stringify(reviewLifecycle(local)) >= JSON.stringify(reviewLifecycle(remote))
+    ? 'local'
+    : 'remote';
+}
+
+function reviewClock(issue: Issue, base: Issue, approximateBase: boolean): number | null {
+  const clock = issue.review_changed_at == null ? null : Date.parse(issue.review_changed_at);
+  const baseClock = base.review_changed_at == null ? null : Date.parse(base.review_changed_at);
+  // Older lifecycle writers preserve unknown metadata. An inherited pending clock
+  // cannot prove that the same writer subsequently accepted or rejected that outcome.
+  if (
+    !approximateBase &&
+    (issue.review ?? null) !== (base.review ?? null) &&
+    (clock === null || (baseClock !== null && clock <= baseClock))
+  ) {
+    return null;
+  }
+  return clock;
+}
+
 /**
- * Choose one complete review transition, including a rejection whose status equals base.
- * A request cannot reopen concurrently closed work, and a disposition supersedes a side
- * that still carries the pending outcome. Rival dispositions use their write timestamps;
- * an exact acceptance/rejection tie conservatively keeps the rejection.
+ * Order review decisions by their transition evidence, never an unrelated issue edit.
+ * Null means contradictory release states cannot be ordered: the caller reblocks work
+ * and archives both inputs. A genuine base still proves single-sided lifecycle edits.
  */
-function reviewLifecycleWinner(base: Issue, local: Issue, remote: Issue): 'local' | 'remote' {
+function reviewLifecycleWinner(
+  base: Issue,
+  local: Issue,
+  remote: Issue,
+  approximateBase: boolean,
+): 'local' | 'remote' | null {
   const localLifecycle = reviewLifecycle(local);
   const remoteLifecycle = reviewLifecycle(remote);
-  const baseLifecycle = reviewLifecycle(base);
-  if (base.review === 'pending') {
-    const localDisposed = local.review !== 'pending';
-    const remoteDisposed = remote.review !== 'pending';
-    if (localDisposed !== remoteDisposed) {
-      return localDisposed ? 'local' : 'remote';
+  if (deepEqual(localLifecycle, remoteLifecycle)) {
+    return canonicalReviewWinner(local, remote);
+  }
+  if (!approximateBase) {
+    const baseLifecycle = reviewLifecycle(base);
+    if (deepEqual(localLifecycle, baseLifecycle)) {
+      return 'remote';
     }
-  } else if (base.status !== 'closed') {
-    if (local.status === 'closed' && remote.review === 'pending') {
+    if (deepEqual(remoteLifecycle, baseLifecycle)) {
       return 'local';
     }
-    if (remote.status === 'closed' && local.review === 'pending') {
+    // A new request cannot reopen a concurrently closed bead. This rule needs a
+    // genuine nonterminal ancestor; a workspace's older copy is not that ancestor.
+    if (base.review !== 'pending' && base.status !== 'closed') {
+      if (local.status === 'closed' && remote.review === 'pending') {
+        return 'local';
+      }
+      if (remote.status === 'closed' && local.review === 'pending') {
+        return 'remote';
+      }
+    }
+  }
+
+  const localClock = reviewClock(local, base, approximateBase);
+  const remoteClock = reviewClock(remote, base, approximateBase);
+  const localOutcome = reviewOutcome(local);
+  const remoteOutcome = reviewOutcome(remote);
+  if (localClock !== null && remoteClock !== null && localClock !== remoteClock) {
+    return localClock > remoteClock ? 'local' : 'remote';
+  }
+  if (localOutcome === remoteOutcome) {
+    // Both sides agree on release. A missing clock does not turn two approvals or
+    // two pending requests into a rejection; retain one whole tuple deterministically.
+    if ((localClock === null) !== (remoteClock === null)) {
+      return localClock !== null ? 'local' : 'remote';
+    }
+    return canonicalReviewWinner(local, remote);
+  }
+  // Review-aware writers have always stamped explicit transitions. An unstamped
+  // nonterminal baseline can therefore receive a legitimate fresh pending request.
+  if (approximateBase) {
+    if (
+      localOutcome === 'pending' &&
+      localClock !== null &&
+      remoteClock === null &&
+      remoteOutcome === 'reblocked'
+    ) {
+      return 'local';
+    }
+    if (
+      remoteOutcome === 'pending' &&
+      remoteClock !== null &&
+      localClock === null &&
+      localOutcome === 'reblocked'
+    ) {
       return 'remote';
     }
   }
-  if (deepEqual(localLifecycle, baseLifecycle)) {
-    return 'remote';
+  // Rival dispositions with tied/missing evidence cannot safely grant approval.
+  if (localOutcome === 'reblocked' || remoteOutcome === 'reblocked') {
+    return localOutcome === 'reblocked' ? 'local' : 'remote';
   }
-  if (deepEqual(remoteLifecycle, baseLifecycle)) {
-    return 'local';
-  }
-  const localTime = new Date(local.updated_at).getTime();
-  const remoteTime = new Date(remote.updated_at).getTime();
-  if (localTime !== remoteTime) {
-    return localTime > remoteTime ? 'local' : 'remote';
-  }
-  if (base.review === 'pending' && local.review !== 'pending' && remote.review !== 'pending') {
-    if ((local.status === 'closed') !== (remote.status === 'closed')) {
-      return local.status === 'closed' ? 'remote' : 'local';
-    }
-  }
-  // Keep equal-time decisions independent of merge argument order.
-  return JSON.stringify(localLifecycle) >= JSON.stringify(remoteLifecycle) ? 'local' : 'remote';
+  return null;
 }
 
 /**
@@ -1100,8 +1170,14 @@ export function trackingRefspec(remote: string, branch: string): string {
   return `refs/heads/${branch}:refs/remotes/${remote}/${branch}`;
 }
 
-export function mergeIssues(base: Issue | null, local: Issue, remote: Issue): MergeResult {
+export function mergeIssues(
+  base: Issue | null,
+  local: Issue,
+  remote: Issue,
+  options: MergeOptions = {},
+): MergeResult {
   const conflicts: ConflictEntry[] = [];
+  let approximateBase = options.baseIsApproximate ?? false;
 
   // If no base, check if these are versions of the same issue or independent creations
   if (!base) {
@@ -1114,6 +1190,7 @@ export function mergeIssues(base: Issue | null, local: Issue, remote: Issue): Me
       // Use the one with the lower version as a synthetic base
       // This forces field-by-field comparison
       base = local.version <= remote.version ? local : remote;
+      approximateBase = true;
       // Fall through to field-by-field merge below
     } else {
       // Different creation times - truly independent issues
@@ -1201,39 +1278,91 @@ export function mergeIssues(base: Issue | null, local: Issue, remote: Issue): Me
   // Review is a lifecycle transition, including field-only pending on an open base.
   // Independent status/closure merges would mistake a rejection back to that base status
   // for no edit, or combine a close with a concurrent pending request.
-  const reconcilesReview = [base, local, remote].some((issue) => issue.review === 'pending');
-  const lifecycleWinnerSource = reconcilesReview
-    ? reviewLifecycleWinner(base, local, remote)
+  const reviewSides = [base, local, remote];
+  const hasPendingReview = reviewSides.some((issue) => issue.review === 'pending');
+  const hasReviewClock = reviewSides.some((issue) => issue.review_changed_at != null);
+  const reviewClocks = hasReviewClock
+    ? reviewSides.map((issue) =>
+        issue.review_changed_at == null ? null : Date.parse(issue.review_changed_at),
+      )
+    : null;
+  const reconcilesReview =
+    hasPendingReview ||
+    (reviewClocks !== null &&
+      (new Set(reviewClocks).size > 1 ||
+        (approximateBase && reviewOutcome(local) !== reviewOutcome(remote))));
+  const decision = reconcilesReview
+    ? reviewLifecycleWinner(base, local, remote, approximateBase)
     : 'local';
-  const lifecycleWinner = lifecycleWinnerSource === 'remote' ? remote : local;
+  const lifecycleWinnerSource = decision ?? canonicalReviewWinner(local, remote);
+  const winnerInput = lifecycleWinnerSource === 'remote' ? remote : local;
+  const lifecycleWinner: Issue =
+    decision === null
+      ? {
+          ...winnerInput,
+          status: 'open',
+          review: null,
+          // Keep the newest existing clock as a conservative barrier. A merge never
+          // invents a fresh approval/rejection event from its own wall clock.
+          review_changed_at:
+            [local.review_changed_at, remote.review_changed_at]
+              .filter((clock): clock is string => clock != null)
+              .sort((a, b) => Date.parse(a) - Date.parse(b) || a.localeCompare(b))
+              .at(-1) ?? null,
+          closed_at: null,
+          close_reason: null,
+          resolution: null,
+          duplicate_of: null,
+        }
+      : winnerInput;
   const reviewCloses = reconcilesReview && lifecycleWinner.status === 'closed';
+  const localLifecycle = reconcilesReview ? reviewLifecycle(local) : null;
+  const remoteLifecycle = reconcilesReview ? reviewLifecycle(remote) : null;
+  const baseLifecycle = reconcilesReview ? reviewLifecycle(base) : null;
+  const competingReview =
+    reconcilesReview &&
+    !deepEqual(localLifecycle, remoteLifecycle) &&
+    (approximateBase ||
+      decision === null ||
+      (!deepEqual(localLifecycle, baseLifecycle) && !deepEqual(remoteLifecycle, baseLifecycle)));
+  const preservesRejectionNotes =
+    competingReview &&
+    decision !== null &&
+    reviewOutcome(winnerInput) === 'reblocked' &&
+    reviewOutcome(local) !== reviewOutcome(remote) &&
+    reviewClock(winnerInput, base, approximateBase) !== null;
+  if (preservesRejectionNotes) {
+    merged.notes = lifecycleWinner.notes;
+  }
   if (reconcilesReview) {
-    const localLifecycle = reviewLifecycle(local);
-    const remoteLifecycle = reviewLifecycle(remote);
-    const baseLifecycle = reviewLifecycle(base);
     for (const field of REVIEW_LIFECYCLE_FIELDS) {
       (merged as Record<string, unknown>)[field] = lifecycleWinner[field];
     }
-    if (
-      !deepEqual(localLifecycle, remoteLifecycle) &&
-      !deepEqual(localLifecycle, baseLifecycle) &&
-      !deepEqual(remoteLifecycle, baseLifecycle)
-    ) {
-      const loser = lifecycleWinnerSource === 'local' ? remote : local;
-      conflicts.push(
-        createConflictEntry(
-          local.id,
-          'review_lifecycle',
-          { ...reviewLifecycle(loser), notes: loser.notes ?? null },
-          { ...reviewLifecycle(lifecycleWinner), notes: lifecycleWinner.notes ?? null },
-          local.version,
-          remote.version,
-          'lww',
-          lifecycleWinnerSource,
-          local.updated_at,
-          remote.updated_at,
-        ),
-      );
+    if (competingReview) {
+      const losers =
+        decision === null ? [local, remote] : [lifecycleWinnerSource === 'local' ? remote : local];
+      for (const loser of losers) {
+        conflicts.push(
+          createConflictEntry(
+            local.id,
+            'review_lifecycle',
+            {
+              ...reviewLifecycle(loser),
+              notes: loser.notes ?? null,
+              ...(decision === null ? { review_conflict: 'ambiguous_conservative_reblock' } : {}),
+            },
+            { ...reviewLifecycle(lifecycleWinner), notes: lifecycleWinner.notes ?? null },
+            local.version,
+            remote.version,
+            'lww',
+            // A synthesized winner has no single input source. Keep the archived
+            // loser's actual placement truthful; the payload names the ambiguity.
+            decision === null ? (loser === local ? 'remote' : 'local') : lifecycleWinnerSource,
+            local.updated_at,
+            remote.updated_at,
+          ),
+        );
+      }
     }
   }
 
@@ -1250,7 +1379,8 @@ export function mergeIssues(base: Issue | null, local: Issue, remote: Issue): Me
   for (const [field, strategy] of strategyPairs) {
     if (
       (reconcilesReview && REVIEW_LIFECYCLE_FIELDS.some((key) => key === field)) ||
-      (reviewCloses && (field === 'hold' || field === 'hold_until'))
+      (reviewCloses && (field === 'hold' || field === 'hold_until')) ||
+      (preservesRejectionNotes && field === 'notes')
     ) {
       continue;
     }

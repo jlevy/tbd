@@ -31,6 +31,9 @@ import {
  */
 const ISSUE_READ_BATCH_SIZE = 200;
 
+/** Raw input/output bound shared by mutations of the review field. */
+export const REVIEW_MAX_ISSUE_BYTES = 8 * 1024 * 1024;
+
 /**
  * Parse or read failure for an issue file.
  */

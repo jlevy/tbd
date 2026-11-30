@@ -93,19 +93,42 @@ describe('review decisions through two-clone sync', () => {
         '--reason',
         'Corrections required',
       );
-      const acceptedAt = laterRejection ? '2026-11-30T01:00:00.000Z' : '2026-11-30T02:00:00.000Z';
-      const rejectedAt = laterRejection ? '2026-11-30T02:00:00.000Z' : '2026-11-30T01:00:00.000Z';
       const acceptingData = await resolveDataSyncDir(accepting, { allowFallback: false });
       const rejectingData = await resolveDataSyncDir(rejecting, { allowFallback: false });
+      const acceptance = await listIssues(acceptingData);
+      const rejection = await listIssues(rejectingData);
+      for (const issue of [...acceptance, ...rejection]) {
+        expect(issue.review_changed_at).toBe(issue.updated_at);
+      }
+      const clockBase = Math.max(
+        ...[...acceptance, ...rejection].map((issue) => Date.parse(issue.updated_at)),
+      );
+      const acceptedAt = new Date(clockBase + (laterRejection ? 1_000 : 2_000)).toISOString();
+      const rejectedAt = new Date(clockBase + (laterRejection ? 2_000 : 1_000)).toISOString();
+      const unrelatedEditAt = new Date(clockBase + 3_000).toISOString();
+      // Edit the earlier disposition replica after the later disposition happened.
+      // Its issue clock becomes newest while its review transition clock stays put.
+      await cli(
+        laterRejection ? accepting : rejecting,
+        'label',
+        'add',
+        requested.id,
+        'later-metadata',
+      );
       for (const issue of await listIssues(acceptingData)) {
         await writeIssue(acceptingData, {
           ...issue,
-          updated_at: acceptedAt,
+          updated_at: laterRejection ? unrelatedEditAt : acceptedAt,
+          review_changed_at: acceptedAt,
           closed_at: acceptedAt,
         });
       }
       for (const issue of await listIssues(rejectingData)) {
-        await writeIssue(rejectingData, { ...issue, updated_at: rejectedAt });
+        await writeIssue(rejectingData, {
+          ...issue,
+          review_changed_at: rejectedAt,
+          updated_at: laterRejection ? rejectedAt : unrelatedEditAt,
+        });
       }
       await cli(accepting, 'sync');
       await cli(rejecting, 'sync');
@@ -117,6 +140,7 @@ describe('review decisions through two-clone sync', () => {
       for (const issue of left) {
         expect(issue.status).toBe(laterRejection ? 'open' : 'closed');
         expect(issue.review ?? null).toBeNull();
+        expect(issue.review_changed_at).toBe(laterRejection ? rejectedAt : acceptedAt);
         expect(issue.closed_at ?? null).toBe(laterRejection ? null : acceptedAt);
         expect(issue.close_reason ?? null).toBe(laterRejection ? null : 'Approved for release');
         const attic = join(acceptingData, 'attic');

@@ -189,8 +189,10 @@ tentative decision included.
   `lib/issue-dependency-graph.ts`). It is computed from existing edges; v1 stores no
   per-dependent record of which outcome each one assumed.
 - **Close:** A terminal write clears `review`. A concurrent close outranks a new request
-  for review. Rival dispositions from an already pending base reconcile together with
-  their closing metadata, and the losing outcome is visible in the attic.
+  for review from a shared non-pending base.
+  Rival dispositions reconcile with their closing metadata and use `review_changed_at`
+  for ordering. The losing outcome is visible in the attic.
+  A merge with ambiguous competing review transitions keeps dependents blocked.
 - **Holds:** `review` and `hold` may coexist.
   A hold describes the beadâ€™s own activity; `review` describes whether dependents may
   proceed. A schema rule forbidding the pair would catch no named failure and would force
@@ -252,6 +254,7 @@ If replicas record competing answers, reconciliation must preserve each answerâ€
 approval evidence and surface the conflict.
 Dependent work stays blocked until the conflict is resolved.
 Phase 2 must specify and test this before activation.
+Tracked in `tbd-bk8k`.
 
 Rejecting a tentative answer or reopening a decided decision restores the blocker for
 its direct dependents.
@@ -338,7 +341,8 @@ cannot do so.
 Phase 1:
 
 - `lib/kinds.ts`: `KNOWN_KINDS`, display order, `isKnownKind`.
-- `lib/schemas.ts`: the `review` field and its refinement.
+- `lib/schemas.ts`: `review`, its refinement, and the optional `review_changed_at`
+  transition timestamp.
 - `lib/issue-selection.ts`: `blockerReleases`.
 - `lib/issue-dependency-graph.ts`: `dependentsAtRisk`.
 - `lib/issue-query.ts`: the `review` filter and its CLI rendering.

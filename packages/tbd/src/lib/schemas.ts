@@ -339,6 +339,8 @@ const IssueDeclaredShape = BaseEntity.extend({
   hold_until: Timestamp.nullable().optional(),
   /** Whether an outcome awaits sign-off. Only while non-terminal. */
   review: IssueReview.nullable().optional(),
+  /** Last actual review transition; unrelated edits retain this evidence (f08+). */
+  review_changed_at: Timestamp.nullable().optional(),
 
   // Provenance and lifecycle
   created_by: z.string().nullable().optional(),
@@ -1302,6 +1304,7 @@ export const ISSUE_FIELD_ORDER = [
   'hold',
   'hold_until',
   'review',
+  'review_changed_at',
 
   // Provenance
   'created_by',

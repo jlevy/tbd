@@ -852,6 +852,7 @@ describe('the sync engine', () => {
       expect(stored.hold ?? null).toBeNull();
       expect(stored.hold_until ?? null).toBeNull();
       expect(stored.resolution).toBe(terminalState);
+      expect(stored.review_changed_at).toBe(stored.updated_at);
 
       const writesAfterPull = write.mock.calls.length;
       const requestsAfterPull = server.requests.length;

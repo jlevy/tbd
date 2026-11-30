@@ -542,9 +542,9 @@ tbd list --review=pending                            # The review queue
 
 All three accept multiple IDs and `--ignore-missing`. A bead in the wrong state for the
 verb (closed, already pending, or not pending) is reported and skipped.
-Review operations read issue records up to 8 MiB each.
+Review operations check the selected issue file and bound records to 8 MiB each.
 Before rejecting an outcome, the command reads the records reachable through that bead’s
-outgoing dependencies.
+outgoing `blocks` edges.
 Repair missing or unreadable records on that path before retrying.
 A leaf rejection needs only the selected record.
 
@@ -558,6 +558,8 @@ Older f08 clients preserve the field on ordinary edits without understanding rev
 Use a review-aware client to close or reopen a pending bead.
 A review-aware client reads a record closed by an older client as closed with no review.
 If an older client does both operations, the pending flag can survive the reopen.
+Sync orders competing review transitions by their own timestamps.
+Later unrelated edits leave the original sign-off order intact.
 
 ### Bulk operations and the output contract
 
@@ -678,11 +680,10 @@ Subcommands:
 
 Manage issue dependencies.
 
-**Semantics:** `tbd dep add A B` means “A depends on B” (B must complete before A can
-start).
+`tbd dep add A B` makes A depend on B. B releases A when B closes or enters review.
 
 ```bash
-# proj-b3m9 depends on proj-a7k2 (a7k2 must be done first)
+# proj-b3m9 depends on the outcome of proj-a7k2.
 tbd dep add proj-b3m9 proj-a7k2
 # Output: ✓ proj-b3m9 now depends on proj-a7k2
 

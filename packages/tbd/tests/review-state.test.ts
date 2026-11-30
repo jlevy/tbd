@@ -38,6 +38,9 @@ function bead(overrides: Record<string, unknown> = {}): Record<string, unknown> 
     updated_at: '2026-11-30T00:00:00.000Z',
     labels: [],
     dependencies: [],
+    ...('review' in overrides
+      ? { review_changed_at: overrides.updated_at ?? '2026-11-30T00:00:00.000Z' }
+      : {}),
     ...overrides,
   };
 }
@@ -384,6 +387,7 @@ describe('review lifecycle reconciliation', () => {
       bead({
         status: 'open',
         review: 'pending',
+        review_changed_at: '2026-11-30T00:00:00.000Z',
         hold: 'paused',
         version: 2,
         hold_until: '2026-12-01T00:00:00.000Z',
@@ -409,5 +413,125 @@ describe('review lifecycle reconciliation', () => {
         });
       }
     }
+  });
+  it('orders dispositions by transition clock after unrelated edits on either replica', () => {
+    const base = asIssue(bead({ review: 'pending' }));
+    const accepted = asIssue(
+      bead({
+        status: 'closed',
+        review: null,
+        review_changed_at: '2026-11-30T01:00:00.000Z',
+        closed_at: '2026-11-30T01:00:00.000Z',
+        close_reason: 'Approved',
+        updated_at: '2026-11-30T03:00:00.000Z',
+        labels: ['later edit'],
+        version: 3,
+      }),
+    );
+    const rejected = asIssue(
+      bead({
+        status: 'open',
+        review: null,
+        review_changed_at: '2026-11-30T02:00:00.000Z',
+        updated_at: '2026-11-30T02:00:00.000Z',
+        notes: 'Corrections required',
+        version: 2,
+      }),
+    );
+    for (const [local, remote] of [
+      [accepted, rejected],
+      [rejected, accepted],
+    ]) {
+      const { merged, conflicts } = mergeIssues(base, local!, remote!);
+      expect(merged.status).toBe('open');
+      expect(merged.review).toBeNull();
+      expect(merged.review_changed_at).toBe(rejected.review_changed_at);
+      expect(merged.closed_at ?? null).toBeNull();
+      expect(merged.close_reason ?? null).toBeNull();
+      expect(merged.notes).toBe('Corrections required');
+      expect(merged.labels).toContain('later edit');
+      expect(conflicts.some((conflict) => conflict.field === 'review_lifecycle')).toBe(true);
+    }
+    const earlierRejection = {
+      ...rejected,
+      review_changed_at: '2026-11-30T00:30:00.000Z',
+      updated_at: '2026-11-30T04:00:00.000Z',
+    };
+    expect(mergeIssues(base, accepted, earlierRejection).merged.status).toBe('closed');
+  });
+
+  it('treats alternate timestamp spellings for one instant as a conservative tie', () => {
+    const base = asIssue(bead({ review: 'pending' }));
+    const accepted = asIssue(
+      bead({
+        status: 'closed',
+        review: null,
+        review_changed_at: '2026-11-30T01:00:00.000Z',
+        closed_at: '2026-11-30T01:00:00.000Z',
+      }),
+    );
+    const rejected = asIssue(
+      bead({
+        status: 'open',
+        review: null,
+        review_changed_at: '2026-11-30T01:00Z',
+        updated_at: '2026-11-30T00:30:00.000Z',
+      }),
+    );
+    for (const [local, remote] of [
+      [accepted, rejected],
+      [rejected, accepted],
+    ]) {
+      expect(mergeIssues(base, local!, remote!).merged.status).toBe('open');
+    }
+  });
+
+  it('conservatively reblocks competing legacy dispositions without transition evidence', () => {
+    const base = asIssue(bead({ review: 'pending', review_changed_at: undefined }));
+    const accepted = asIssue(
+      bead({
+        status: 'closed',
+        review: null,
+        review_changed_at: undefined,
+        updated_at: '2026-11-30T03:00:00.000Z',
+        closed_at: '2026-11-30T01:00:00.000Z',
+      }),
+    );
+    const rejected = asIssue(
+      bead({
+        status: 'open',
+        review: null,
+        review_changed_at: undefined,
+        updated_at: '2026-11-30T02:00:00.000Z',
+      }),
+    );
+    expect(mergeIssues(base, accepted, rejected).merged.status).toBe('open');
+    expect(mergeIssues(base, rejected, accepted).merged.status).toBe('open');
+  });
+
+  it('keeps ordinary lifecycle and note merges when only a shared historical clock remains', () => {
+    const base = asIssue(
+      bead({
+        status: 'open',
+        review: null,
+        review_changed_at: '2026-11-30T00:00:00.000Z',
+        notes: 'Original',
+      }),
+    );
+    const local = asIssue({
+      ...base,
+      status: 'in_progress',
+      updated_at: '2026-11-30T03:00:00.000Z',
+    });
+    const remote = asIssue({
+      ...base,
+      status: 'blocked',
+      notes: 'Later note',
+      updated_at: '2026-11-30T02:00:00.000Z',
+    });
+    const result = mergeIssues(base, local, remote);
+    expect(result.merged.status).toBe('in_progress');
+    expect(result.merged.notes).toBe('Later note');
+    expect(result.conflicts.some((conflict) => conflict.field === 'review_lifecycle')).toBe(false);
   });
 });

@@ -179,6 +179,7 @@ class CloseHandler extends BaseCommand {
             issue.duplicate_of = duplicateOf;
             // Closing is the sign-off, so an outcome awaiting review is no longer
             // waiting. Left set, the write boundary would reject the bead.
+            const clearsReview = issue.review === 'pending';
             issue.review = null;
             if (issue.hold !== undefined) {
               issue.hold = null;
@@ -188,6 +189,9 @@ class CloseHandler extends BaseCommand {
             }
             issue.version += 1;
             issue.updated_at = now();
+            if (clearsReview) {
+              issue.review_changed_at = issue.updated_at;
+            }
             try {
               await writeIssue(dataSyncDir, issue);
             } catch (error) {

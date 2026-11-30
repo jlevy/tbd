@@ -18,7 +18,12 @@ import { Command } from 'commander';
 
 import { BaseCommand } from '../lib/base-command.js';
 import { requireInit, NotFoundError, ValidationError } from '../lib/errors.js';
-import { readIssueSnapshot, writeIssue, type IssueFileSnapshot } from '../../file/storage.js';
+import {
+  readIssueSnapshot,
+  writeIssue,
+  REVIEW_MAX_ISSUE_BYTES,
+  type IssueFileSnapshot,
+} from '../../file/storage.js';
 import { formatDisplayId, formatDebugId } from '../../lib/ids.js';
 import { now } from '../../utils/time-utils.js';
 import { stripControlCharacters } from '../../lib/format-utils.js';
@@ -41,8 +46,6 @@ import type { Issue } from '../../lib/types.js';
 
 type ReviewVerb = 'request' | 'accept' | 'reject';
 
-/** Review preflight limits raw input without changing the persisted issue format. */
-export const REVIEW_MAX_ISSUE_BYTES = 8 * 1024 * 1024;
 const REVIEW_READ_BATCH_SIZE = 8;
 
 interface ReviewOptions {
@@ -205,6 +208,7 @@ class ReviewHandler extends BaseCommand {
             spec.apply(issue, options.reason);
             issue.version += 1;
             issue.updated_at = now();
+            issue.review_changed_at = issue.updated_at;
             const result = IssueSchema.safeParse(issue);
             if (!result.success) {
               throw new ValidationError(formatZodError(result.error));
