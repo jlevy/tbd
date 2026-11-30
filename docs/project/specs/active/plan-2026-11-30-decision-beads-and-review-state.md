@@ -127,7 +127,8 @@ The trait table starts with two traits:
 | `ready` | Open, unblocked beads of this kind appear in `tbd ready` | false | true |
 | `answerable` | Has an `answer`; a completed resolution requires one | true | false |
 
-Epics keep `ready: true` here to avoid an unrelated behavior change; see Open Questions.
+Epics keep `ready: true` here to avoid an unrelated behavior change; see Settled for
+Phase 1.
 
 ### The `review` field (all kinds)
 
@@ -136,14 +137,26 @@ Epics keep `ready: true` here to avoid an unrelated behavior change; see Open Qu
 - **Validity:** only on a bead that is not closed (schema refinement, like `hold`). The
   CLI sets `status: in_progress` when a bead enters review, matching the `in_review`
   slot decomposition.
+
 - **Readiness:** a blocker releases the beads it blocks when it is `closed` **or**
   `review: pending`. This is the only readiness change.
+
 - **Accept:** clears `review` and closes the bead with `resolution: completed`.
+
 - **Reject:** clears `review`, returns the bead to `open`, appends the rejected outcome
   and reason to `notes`, and lists dependents that may have built on it.
+
 - **Impact listing:** dependents reachable through `blocks` edges (transitively) whose
   status is `in_progress` or `closed`. It is computed from existing edges; v1 stores no
   per-dependent record of which answer each one assumed.
+
+- **Close:** `tbd close` on a bead in review clears `review`, since closing is the
+  sign-off.
+
+- **Holds:** `review` and `hold` may coexist.
+  A hold describes the bead’s own activity; `review` describes whether dependents may
+  proceed. A schema rule forbidding the pair would catch no named failure and would force
+  every hold-setting path, including tracker pulls, to clear `review`.
 
 The enum has one value now so later values (for example `changes_requested`) stay
 additive.
@@ -344,7 +357,22 @@ Two phases, split at the format boundary.
 - Pilot on this repository’s existing decision beads before documenting decisions in the
   shipped shortcuts.
 
+## Settled for Phase 1
+
+These defaults let Phase 1 proceed.
+Each is conservative and can be revisited.
+
+- **Linear pull (was Q4):** Phase 1 is outbound only.
+  `review: pending` projects to `in_review`; pulling “In Review” stays a refinement
+  record and never sets `review`, because a pull that releases dependents is a larger
+  semantic change than this phase needs.
+- **Epics in `tbd ready` (was Q5):** unchanged in this plan; tracked as its own
+  decision.
+- **Review with a hold (was Q6):** allowed; see “Holds” under the `review` field.
+
 ## Open Questions
+
+These block Phase 2.
 
 1. **Format coordination.** Should open-valued `kind` take f09 ahead of native comments,
    or ride with the f09 explicit-activation work?
@@ -356,14 +384,9 @@ Two phases, split at the format boundary.
    from an agent? The derived fallback (`<harness>@<host>`) may not.
    Needs a check against the actor-axis spec
    (`plan-2026-08-18-actor-axis-and-identity.md`).
-4. **Linear pull.** Should pulling “In Review” from Linear set `review: pending` (which
-   releases dependents), or stay a refinement record as today?
-5. **Epics in `tbd ready`.** Open unblocked epics are offered as ready work today.
-   Set `ready: false` for epics, in this plan or separately?
-6. **Review with a hold.** Should `review: pending` and `hold` be mutually exclusive?
-7. **Scope by spec.** Should autonomy also resolve through `spec_path`, or only the
+4. **Scope by spec.** Should autonomy also resolve through `spec_path`, or only the
    parent chain?
-8. **Superseded decisions.** Is `resolution: duplicate` with `duplicate_of` adequate for
+5. **Superseded decisions.** Is `resolution: duplicate` with `duplicate_of` adequate for
    “replaced by a later decision,” or is a distinct relation worth adding?
 
 ## References
