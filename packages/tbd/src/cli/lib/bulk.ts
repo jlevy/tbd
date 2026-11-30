@@ -274,7 +274,15 @@ export function toJsonResult(r: BulkItemResult): {
 export function emitBulkSummary(
   output: OutputManager,
   results: BulkItemResult[],
-  opts: { verb: string; skippedNote: string },
+  opts: {
+    verb: string;
+    skippedNote: string;
+    /**
+     * Command-specific detail beside the summary: top-level JSON keys, and text printed
+     * after the summary line. `tbd review reject` uses it to name work at risk.
+     */
+    extra?: { json: Record<string, unknown>; render: () => void };
+  },
 ): void {
   const summary = summarizeBulk(results);
   const syncPending = summary.changed > 0;
@@ -284,6 +292,7 @@ export function emitBulkSummary(
     // Always present so the machine contract has a stable top-level shape;
     // the hint appears only when there is actually something to publish.
     sync: syncPending ? { pending: true, hint: 'Run `tbd sync` to publish.' } : { pending: false },
+    ...opts.extra?.json,
   };
 
   output.data(json, () => {
@@ -306,6 +315,7 @@ export function emitBulkSummary(
     } else {
       output.success(line);
     }
+    opts.extra?.render();
     if (syncPending) {
       output.notice('Unsynced changes — run `tbd sync` to publish.');
     }

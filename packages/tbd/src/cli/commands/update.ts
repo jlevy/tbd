@@ -12,13 +12,14 @@ import { requireInit, NotFoundError, ValidationError, CLIError } from '../lib/er
 import { readIssue, writeIssue, listIssues } from '../../file/storage.js';
 import { parseMarkdownWithFrontmatter } from '../../file/parser.js';
 import { formatDisplayId, formatDebugId } from '../../lib/ids.js';
-import { IssueStatus, IssueKind, IssueHold } from '../../lib/schemas.js';
+import { IssueStatus, IssueKind, IssueHold, IssueReview } from '../../lib/schemas.js';
 import { parsePriority } from '../../lib/priority.js';
 import type {
   IssueStatusType,
   IssueKindType,
   PriorityType,
   IssueHoldType,
+  IssueReviewType,
 } from '../../lib/types.js';
 import { now } from '../../utils/time-utils.js';
 import { resolveToInternalId, type IdMapping } from '../../file/id-mapping.js';
@@ -46,6 +47,7 @@ interface UpdateOptions {
   assignee?: string;
   delegate?: string;
   hold?: string;
+  review?: string;
   description?: string;
   notes?: string;
   notesFile?: string;
@@ -160,6 +162,9 @@ class UpdateHandler extends BaseCommand {
             if (updates.hold !== 'paused') {
               issue.hold_until = null;
             }
+          }
+          if (updates.review !== undefined) {
+            issue.review = updates.review;
           }
           if (updates.description !== undefined) {
             issue.description = updates.description;
@@ -343,7 +348,7 @@ class UpdateHandler extends BaseCommand {
       throw new ValidationError(
         `Cannot use ${perIdOnly.join(', ')} when updating multiple issues. ` +
           `These apply to a single issue; use \`tbd close\`/\`tbd reopen\` for status changes. ` +
-          `Bulk update supports shared fields: --priority, --assignee, --delegate, --hold, --type, ` +
+          `Bulk update supports shared fields: --priority, --assignee, --delegate, --hold, --review, --type, ` +
           `--add-label, --remove-label, --due, --defer.`,
       );
     }
@@ -418,6 +423,9 @@ class UpdateHandler extends BaseCommand {
               if (updates.hold !== 'paused') {
                 issue.hold_until = null;
               }
+            }
+            if (updates.review !== undefined) {
+              issue.review = updates.review;
             }
             if (updates.due_date !== undefined) {
               issue.due_date = updates.due_date;
@@ -531,6 +539,7 @@ class UpdateHandler extends BaseCommand {
     assignee?: string | null;
     delegate?: string | null;
     hold?: IssueHoldType | null;
+    review?: IssueReviewType | null;
     description?: string | null;
     notes?: string | null;
     due_date?: string | null;
@@ -550,6 +559,7 @@ class UpdateHandler extends BaseCommand {
       assignee?: string | null;
       delegate?: string | null;
       hold?: IssueHoldType | null;
+      review?: IssueReviewType | null;
       description?: string | null;
       notes?: string | null;
       due_date?: string | null;
@@ -698,6 +708,20 @@ class UpdateHandler extends BaseCommand {
         updates.hold = parsed.data;
       }
     }
+    if (options.review !== undefined) {
+      // Same empty-clears convention as --hold. Entering review through this flag sets
+      // only the field; `tbd review request` is the verb that also moves the work to
+      // in_progress.
+      if (!options.review || options.review === 'none') {
+        updates.review = null;
+      } else {
+        const parsed = IssueReview.safeParse(options.review);
+        if (!parsed.success) {
+          throw new ValidationError(`Invalid review: ${options.review}. Expected pending or none.`);
+        }
+        updates.review = parsed.data;
+      }
+    }
 
     // Body fields are pre-resolved (inline/file/stdin) by resolveBodyOptions
     // before the data context, so here they are already plain strings.
@@ -791,6 +815,7 @@ export const updateCommand = new Command('update')
   .option('--assignee <name>', 'Set assignee: who is accountable')
   .option('--delegate <name>', 'Set delegate: who is acting')
   .option('--hold <state>', 'Set hold: blocked, paused, or none')
+  .option('--review <state>', 'Set review: pending or none')
   .option('--description <text>', 'Set description ("-" reads stdin)')
   .option('--notes <text>', 'Set working notes ("-" reads stdin)')
   .option('--notes-file <path>', 'Set notes from file ("-" reads stdin)')

@@ -190,3 +190,46 @@ function findPath(
 
   return null;
 }
+
+/**
+ * Work that may have been built on a blocker's outcome.
+ *
+ * When a review is rejected, everything the blocker released may have proceeded on an
+ * answer that no longer stands. This walks `blocks` edges from `blockerIds`
+ * transitively (a dependent of a dependent assumed the same answer) and returns the
+ * reachable issues that are `in_progress` or `closed`: the ones that actually moved.
+ * Unstarted work is not at risk; it simply blocks again.
+ *
+ * Computed from existing edges rather than a stored record of which answer each
+ * dependent assumed, which the review spec defers until something needs that
+ * precision. The starting beads are never reported, and a cycle terminates.
+ *
+ * Ordered by internal id (chronological), so output is deterministic.
+ */
+export function dependentsAtRisk(issues: readonly Issue[], blockerIds: Iterable<string>): Issue[] {
+  const issueById = new Map(issues.map((issue) => [issue.id, issue]));
+  const starts = new Set(blockerIds);
+  const visited = new Set<string>(starts);
+  const queue = [...starts];
+  const reached: Issue[] = [];
+
+  while (queue.length > 0) {
+    const current = issueById.get(queue.shift()!);
+    for (const dependency of current?.dependencies ?? []) {
+      if (dependency.type !== 'blocks' || visited.has(dependency.target)) {
+        continue;
+      }
+      visited.add(dependency.target);
+      const target = issueById.get(dependency.target);
+      if (target === undefined) {
+        continue;
+      }
+      queue.push(target.id);
+      if (target.status === 'in_progress' || target.status === 'closed') {
+        reached.push(target);
+      }
+    }
+  }
+
+  return reached.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}

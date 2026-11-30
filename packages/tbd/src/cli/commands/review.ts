@@ -1,0 +1,282 @@
+/**
+ * `tbd review request|accept|reject` — an outcome that awaits sign-off.
+ *
+ * `review: pending` says the work has an outcome (a tentative decision, a change waiting
+ * for review) that nobody with authority has accepted. It keeps the bead open, so
+ * "closed" still means final, while releasing the work it blocks (`blockerReleases`).
+ *
+ * - `request` puts work in review: `review: pending`, `status: in_progress`.
+ * - `accept` is the sign-off: clears review and closes the work as completed.
+ * - `reject` reopens the work with the reason in its notes, which blocks its dependents
+ *   again, and names the dependents that already moved on the rejected outcome.
+ *
+ * Bulk by default, like `tbd pause` / `tbd resume`. See
+ * docs/project/specs/active/plan-2026-11-30-decision-beads-and-review-state.md.
+ */
+
+import { Command } from 'commander';
+
+import { BaseCommand } from '../lib/base-command.js';
+import { requireInit, NotFoundError, ValidationError } from '../lib/errors.js';
+import { listIssues, writeIssue } from '../../file/storage.js';
+import { formatDisplayId, formatDebugId } from '../../lib/ids.js';
+import { now } from '../../utils/time-utils.js';
+import { withDataSyncContext } from '../lib/data-context.js';
+import {
+  resolveAllIds,
+  loadAllIssues,
+  orderedResults,
+  emitBulkSummary,
+  throwOnWriteFailures,
+  type BulkAction,
+  type BulkItemResult,
+} from '../lib/bulk.js';
+import { issueNotFoundHint } from '../lib/id-suggestions.js';
+import { dependentsAtRisk } from '../../lib/issue-dependency-graph.js';
+import type { Issue } from '../../lib/types.js';
+
+type ReviewVerb = 'request' | 'accept' | 'reject';
+
+interface ReviewOptions {
+  reason?: string;
+  ignoreMissing?: boolean;
+}
+
+/** What each verb writes, and when it has nothing to do. */
+const VERBS: Record<
+  ReviewVerb,
+  {
+    past: string;
+    action: BulkAction;
+    /** Why this bead is skipped, or null when the verb applies. */
+    skip: (issue: Issue) => string | null;
+    apply: (issue: Issue, reason: string | undefined) => void;
+  }
+> = {
+  request: {
+    past: 'Requested review for',
+    action: 'updated',
+    skip: (issue) =>
+      issue.status === 'closed'
+        ? 'closed — reopen it first'
+        : issue.review === 'pending'
+          ? 'already pending review'
+          : null,
+    apply: (issue) => {
+      issue.review = 'pending';
+      issue.status = 'in_progress';
+      issue.started_at ??= now();
+    },
+  },
+  accept: {
+    past: 'Accepted',
+    action: 'closed',
+    skip: (issue) => (issue.review === 'pending' ? null : 'not pending review'),
+    apply: (issue, reason) => {
+      issue.review = null;
+      issue.status = 'closed';
+      issue.closed_at = now();
+      issue.close_reason = reason ?? null;
+      issue.resolution = null;
+      issue.duplicate_of = null;
+      // Signing off ends the work, and the write boundary rejects a hold on closed
+      // work; a hold set while the outcome waited goes with the acceptance.
+      issue.hold = null;
+      issue.hold_until = null;
+    },
+  },
+  reject: {
+    past: 'Rejected',
+    action: 'reopened',
+    skip: (issue) => (issue.review === 'pending' ? null : 'not pending review'),
+    apply: (issue, reason) => {
+      issue.review = null;
+      issue.status = 'open';
+      issue.notes = `${issue.notes ? `${issue.notes}\n\n` : ''}Review rejected: ${reason ?? ''}`;
+    },
+  },
+};
+
+interface AtRiskEntry {
+  id: string;
+  title: string;
+  status: string;
+}
+
+class ReviewHandler extends BaseCommand {
+  constructor(
+    command: Command,
+    private readonly verb: ReviewVerb,
+  ) {
+    super(command);
+  }
+
+  async run(ids: string[], options: ReviewOptions): Promise<void> {
+    const tbdRoot = await requireInit();
+    const spec = VERBS[this.verb];
+    const outcomes = new Map<string, BulkItemResult>();
+    let results: BulkItemResult[] = [];
+    let atRisk: AtRiskEntry[] = [];
+    let wasDryRun = false;
+
+    await this.execute(async () => {
+      if (this.verb === 'reject' && !options.reason) {
+        throw new ValidationError(
+          '--reason is required: a rejection without one leaves nothing to act on',
+        );
+      }
+
+      await withDataSyncContext(
+        tbdRoot,
+        { lock: true },
+        async ({ dataSyncDir, mapping, config }) => {
+          const display = (id: string) =>
+            this.ctx.debug
+              ? formatDebugId(id, mapping, config.display.id_prefix)
+              : formatDisplayId(id, mapping, config.display.id_prefix);
+
+          const { resolved, missing, orderedInputs } = resolveAllIds(ids, mapping);
+          if (missing.length > 0 && !options.ignoreMissing) {
+            throw new NotFoundError(
+              'Issue',
+              missing.join(', '),
+              issueNotFoundHint(missing, mapping, config.display.id_prefix),
+            );
+          }
+          for (const m of missing) {
+            outcomes.set(m, { id: m, action: 'missing', ok: false, skippedReason: 'not found' });
+          }
+
+          const loaded = await loadAllIssues(
+            dataSyncDir,
+            resolved,
+            options.ignoreMissing ?? false,
+            outcomes,
+          );
+
+          const toMutate: typeof loaded = [];
+          for (const item of loaded) {
+            const skippedReason = spec.skip(item.issue);
+            if (skippedReason !== null) {
+              outcomes.set(item.input, {
+                id: display(item.issue.id),
+                action: 'skipped',
+                ok: true,
+                skippedReason,
+              });
+              continue;
+            }
+            toMutate.push(item);
+          }
+
+          if (
+            this.checkDryRun(`Would ${this.verb} review for ${toMutate.length} issue(s)`, {
+              ids: toMutate.map((t) => t.internalId),
+            })
+          ) {
+            wasDryRun = true;
+            return;
+          }
+
+          const rejected: string[] = [];
+          for (const { input, issue } of toMutate) {
+            spec.apply(issue, options.reason);
+            issue.version += 1;
+            issue.updated_at = now();
+            try {
+              await writeIssue(dataSyncDir, issue);
+            } catch (error) {
+              const message = error instanceof Error ? error.message : String(error);
+              outcomes.set(input, {
+                id: display(issue.id),
+                action: 'failed',
+                ok: false,
+                skippedReason: message,
+              });
+              continue;
+            }
+            outcomes.set(input, { id: display(issue.id), action: spec.action, ok: true });
+            rejected.push(issue.id);
+          }
+
+          if (this.verb === 'reject' && rejected.length > 0) {
+            const issues = await listIssues(dataSyncDir);
+            atRisk = dependentsAtRisk(issues, rejected).map((issue) => ({
+              id: display(issue.id),
+              title: issue.title,
+              status: issue.status,
+            }));
+          }
+
+          results = orderedResults(orderedInputs, outcomes);
+        },
+      );
+    }, `Failed to ${this.verb} review`);
+
+    if (wasDryRun || results.length === 0) {
+      return;
+    }
+    const skippedReasons = [
+      ...new Set(
+        results
+          .filter((result) => result.action === 'skipped')
+          .map((result) => result.skippedReason)
+          .filter((reason): reason is string => Boolean(reason)),
+      ),
+    ];
+    emitBulkSummary(this.output, results, {
+      verb: spec.past,
+      skippedNote: skippedReasons.join('; ') || 'unchanged',
+      extra:
+        this.verb === 'reject'
+          ? {
+              json: { at_risk: atRisk },
+              render: () => {
+                if (atRisk.length === 0) {
+                  return;
+                }
+                this.output.warn(
+                  `${atRisk.length} dependent(s) already moved on the rejected outcome; check them:`,
+                );
+                for (const entry of atRisk) {
+                  console.log(`  ${entry.id}  ${entry.status}  ${entry.title}`);
+                }
+              },
+            }
+          : undefined,
+    });
+    throwOnWriteFailures(results, `${this.verb} review`);
+  }
+}
+
+const requestCommand = new Command('request')
+  .description('Put work in review: its outcome awaits sign-off, and its dependents may proceed')
+  .argument('<ids...>', 'Issue ID(s)')
+  .option('--ignore-missing', 'Skip unknown IDs instead of failing')
+  .action(async (ids, options, command) => {
+    await new ReviewHandler(command, 'request').run(ids, options);
+  });
+
+const acceptCommand = new Command('accept')
+  .description('Sign off: close the work as completed')
+  .argument('<ids...>', 'Issue ID(s)')
+  .option('--reason <text>', 'Close reason')
+  .option('--ignore-missing', 'Skip unknown IDs instead of failing')
+  .action(async (ids, options, command) => {
+    await new ReviewHandler(command, 'accept').run(ids, options);
+  });
+
+const rejectCommand = new Command('reject')
+  .description('Reopen the work, blocking its dependents again, and name work at risk')
+  .argument('<ids...>', 'Issue ID(s)')
+  .option('--reason <text>', 'Why, appended to notes (required)')
+  .option('--ignore-missing', 'Skip unknown IDs instead of failing')
+  .action(async (ids, options, command) => {
+    await new ReviewHandler(command, 'reject').run(ids, options);
+  });
+
+export const reviewCommand = new Command('review')
+  .description('Request, accept, or reject review of an outcome')
+  .addCommand(requestCommand)
+  .addCommand(acceptCommand)
+  .addCommand(rejectCommand);

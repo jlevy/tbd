@@ -8,9 +8,10 @@ import { Command } from 'commander';
 
 import { BaseCommand } from '../lib/base-command.js';
 import { applyLimit } from '../lib/limit-utils.js';
-import { requireInit } from '../lib/errors.js';
+import { requireInit, ValidationError } from '../lib/errors.js';
 import { loadDataContext } from '../lib/data-context.js';
-import type { Issue, IssueStatusType, IssueKindType } from '../../lib/types.js';
+import type { Issue, IssueStatusType, IssueKindType, IssueReviewType } from '../../lib/types.js';
+import { IssueReview } from '../../lib/schemas.js';
 import { KNOWN_KINDS_TEXT } from '../../lib/kinds.js';
 import { listIssues } from '../../file/storage.js';
 import { formatDisplayId, formatDebugId } from '../../lib/ids.js';
@@ -42,6 +43,7 @@ interface ListOptions {
   spec?: string;
   deferred?: boolean;
   deferBefore?: string;
+  review?: string;
   sort?: string;
   limit?: string;
   count?: boolean;
@@ -221,12 +223,28 @@ class ListHandler extends BaseCommand {
         options.deferBefore === undefined
           ? null
           : parseDateOption(options.deferBefore, '--defer-before'),
+      review: parseReviewFilter(options.review),
       ready: false,
       sort: (options.sort ?? 'priority') as IssueSort,
       limit: null,
     };
     return selectIssues(issues, query, Date.now());
   }
+}
+
+/**
+ * Read `--review` strictly. Unlike `--type`, a misspelled value is rejected rather than
+ * matching nothing, because an empty review queue reads as "nothing to review".
+ */
+function parseReviewFilter(value: string | undefined): IssueReviewType | null {
+  if (value === undefined) {
+    return null;
+  }
+  const parsed = IssueReview.safeParse(value);
+  if (!parsed.success) {
+    throw new ValidationError(`Invalid --review value: ${value}. Expected pending.`);
+  }
+  return parsed.data;
 }
 
 export const listCommand = new Command('list')
@@ -247,6 +265,7 @@ export const listCommand = new Command('list')
   )
   .option('--deferred', 'Show only deferred issues')
   .option('--defer-before <date>', 'Only issues whose deferred_until falls before this date')
+  .option('--review <state>', 'Filter by review state: pending')
   .option('--sort <field>', 'Sort by: priority, created, updated', 'priority')
   .option('--limit <n>', 'Limit results')
   .option('--count', 'Output only the count of matching issues')

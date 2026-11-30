@@ -13,6 +13,8 @@ import { IssueSchema } from '../src/lib/schemas.js';
 import { mergeIssues } from '../src/file/git.js';
 import { serializeIssue, parseIssue } from '../src/file/parser.js';
 import { blockerReleases, readyIssueIds } from '../src/lib/issue-selection.js';
+import { defaultIssueQuery, describeQuery, selectIssues } from '../src/lib/issue-query.js';
+import { dependentsAtRisk } from '../src/lib/issue-dependency-graph.js';
 import type { Issue } from '../src/lib/types.js';
 
 const ULID_A = 'is-01aaaaaaaaaaaaaaaaaaaaaaaa';
@@ -135,5 +137,78 @@ describe('readiness with a blocker in review', () => {
     expect(
       blockerReleases(asIssue(bead({ status: 'closed', closed_at: '2026-11-30T01:00:00.000Z' }))),
     ).toBe(true);
+  });
+});
+
+describe('the review filter', () => {
+  const NOW = Date.parse('2026-11-30T12:00:00.000Z');
+  const issues = [
+    asIssue(bead({ id: 'is-01dddddddddddddddddddddddd', review: 'pending' })),
+    asIssue(bead({ id: 'is-01eeeeeeeeeeeeeeeeeeeeeeee' })),
+  ];
+
+  it('keeps only beads pending review', () => {
+    const selected = selectIssues(issues, { ...defaultIssueQuery(), review: 'pending' }, NOW);
+    expect(selected.map((issue) => issue.id)).toEqual(['is-01dddddddddddddddddddddddd']);
+  });
+
+  it('is off by default', () => {
+    expect(defaultIssueQuery().review).toBeNull();
+    expect(selectIssues(issues, defaultIssueQuery(), NOW)).toHaveLength(2);
+  });
+
+  it('prints as tbd list --review pending, which tbd ready cannot express', () => {
+    expect(describeQuery({ ...defaultIssueQuery(), review: 'pending' })).toEqual({
+      command: 'tbd list --review pending',
+      exact: true,
+    });
+    expect(describeQuery({ ...defaultIssueQuery(), ready: true, review: 'pending' }).exact).toBe(
+      false,
+    );
+  });
+});
+
+describe('work at risk when a review is rejected', () => {
+  const A = 'is-01aaaaaaaaaaaaaaaaaaaaaaab';
+  const B = 'is-01bbbbbbbbbbbbbbbbbbbbbbbc';
+  const C = 'is-01cccccccccccccccccccccccd';
+  const D = 'is-01ddddddddddddddddddddddde';
+  const E = 'is-01eeeeeeeeeeeeeeeeeeeeeeef';
+  const closed = { status: 'closed', closed_at: '2026-11-30T01:00:00.000Z' };
+  // A blocks B and C; B blocks D. E is unrelated.
+  const issues = [
+    asIssue(
+      bead({
+        id: A,
+        dependencies: [
+          { type: 'blocks', target: B },
+          { type: 'blocks', target: C },
+        ],
+      }),
+    ),
+    asIssue(bead({ id: B, status: 'in_progress', dependencies: [{ type: 'blocks', target: D }] })),
+    asIssue(bead({ id: C, status: 'open' })),
+    asIssue(bead({ id: D, ...closed })),
+    asIssue(bead({ id: E, status: 'in_progress' })),
+  ];
+
+  it('lists started or finished work reachable through blocks edges, transitively', () => {
+    expect(dependentsAtRisk(issues, [A]).map((issue) => issue.id)).toEqual([B, D]);
+  });
+
+  it('never lists the rejected bead itself or unrelated work', () => {
+    const ids = dependentsAtRisk(issues, [A]).map((issue) => issue.id);
+    expect(ids).not.toContain(A);
+    expect(ids).not.toContain(E);
+  });
+
+  it('terminates on a dependency cycle', () => {
+    const cyclic = [
+      asIssue(bead({ id: A, dependencies: [{ type: 'blocks', target: B }] })),
+      asIssue(
+        bead({ id: B, status: 'in_progress', dependencies: [{ type: 'blocks', target: A }] }),
+      ),
+    ];
+    expect(dependentsAtRisk(cyclic, [A]).map((issue) => issue.id)).toEqual([B]);
   });
 });

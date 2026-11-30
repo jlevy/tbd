@@ -177,6 +177,9 @@ class CloseHandler extends BaseCommand {
             // this axis existed.
             issue.resolution = resolution === 'completed' ? null : resolution;
             issue.duplicate_of = duplicateOf;
+            // Closing is the sign-off, so an outcome awaiting review is no longer
+            // waiting. Left set, the write boundary would reject the bead.
+            issue.review = null;
             issue.version += 1;
             issue.updated_at = now();
             try {
