@@ -5,14 +5,16 @@ title: "PR #347 (merge-ready): Review state, kind registry, and decision beads p
 kind: task
 status: in_progress
 priority: 1
-version: 2
+version: 3
 delegate: codex@spud10
 labels: []
 dependencies: []
+child_order_hints:
+  - is-01m8q72p1g4gfttnhfqnvhz82r
 hold: null
 hold_until: null
 created_at: 2026-11-30T21:47:58.445Z
-updated_at: 2026-11-30T21:48:17.432Z
+updated_at: 2026-11-30T21:51:49.807Z
 started_at: 2026-11-30T21:48:17.429Z
 ---
 Complete the senior and applicable dedicated reviews, address all findings, and verify merge readiness for https://github.com/jlevy/tbd/pull/347.
