@@ -8,6 +8,7 @@ import { parse } from 'yaml';
 import { mergeIssues } from '../src/file/git.js';
 import { readIssue, writeIssue } from '../src/file/storage.js';
 import { importFromWorkspace, saveToWorkspace } from '../src/file/workspace.js';
+import { recordReviewTransition } from '../src/lib/issue-review.js';
 import { AtticEntrySchema, IssueSchema } from '../src/lib/schemas.js';
 import type { Issue } from '../src/lib/types.js';
 import { createTestIssue, testId, TEST_ULIDS } from './test-helpers.js';
@@ -220,6 +221,38 @@ describe('review workspace reconciliation', () => {
       expect(second.stored.review_changed_at).toBe(T1);
     });
   }
+
+  it.each(['closed', 'pending'] as const)(
+    'keeps a deliberate %s resolution when replaying the observed legacy input',
+    async (outcome) => {
+      const accepted = issue({ status: 'closed', closed_at: T1, updated_at: T3 });
+      const pending = issue({ status: 'in_progress', review: 'pending', updated_at: T2 });
+      await writeIssue(live, outcome === 'closed' ? accepted : pending);
+      await writeIssue(workspace, outcome === 'closed' ? pending : accepted);
+      const { stored: reblocked } = await merge('import');
+      expect(reblocked.review).toBeNull();
+      expect(reblocked.status).toBe('open');
+
+      const resolutionTime = new Date(Date.parse(reblocked.updated_at) + 60_000).toISOString();
+      const resolved = issue({
+        ...reblocked,
+        status: outcome === 'closed' ? 'closed' : 'in_progress',
+        review: outcome === 'closed' ? null : 'pending',
+        closed_at: outcome === 'closed' ? resolutionTime : null,
+        updated_at: resolutionTime,
+        version: reblocked.version + 1,
+      });
+      recordReviewTransition(reblocked, resolved, resolutionTime);
+      await writeIssue(live, resolved);
+
+      const { stored: replayed } = await merge('import');
+      expect(replayed).toMatchObject({
+        status: resolved.status,
+        review: resolved.review,
+        review_changed_at: resolutionTime,
+      });
+    },
+  );
 
   it('marks same-creation no-base merges approximate instead of trusting the older side', () => {
     const rejected = issue({ review: null, review_changed_at: T2, updated_at: T2, version: 3 });

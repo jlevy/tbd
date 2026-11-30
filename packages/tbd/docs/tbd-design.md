@@ -2899,6 +2899,8 @@ Workspace import and save can lack a genuine common ancestor.
 They reconcile review using transition evidence instead of treating the older issue
 snapshot as a known baseline.
 A stamped close or review request can replace an unstamped open baseline.
+A deliberate outcome also replaces an unstamped legacy release when the whole legacy
+record predates that decision.
 When two legacy releases are ambiguous, reconciliation keeps the bead open and carries
 forward the latest observed timestamp as a limit against stale copies.
 That timestamp records the reblock and carries no approval.

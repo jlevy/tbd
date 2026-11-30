@@ -1111,14 +1111,14 @@ function reviewLifecycleWinner(
     }
     return canonicalReviewWinner(local, remote);
   }
-  // Review-aware writers have always stamped explicit transitions. An unstamped
-  // nonterminal baseline can therefore receive a fresh pending or terminal outcome.
+  // An unstamped nonterminal baseline can receive a stamped release. A legacy
+  // release can also be superseded if its entire record predates the new transition.
   if (approximateBase) {
     if (
       localOutcome !== 'reblocked' &&
       localClock !== null &&
       remoteClock === null &&
-      remoteOutcome === 'reblocked'
+      (remoteOutcome === 'reblocked' || localClock > Date.parse(remote.updated_at))
     ) {
       return 'local';
     }
@@ -1126,7 +1126,7 @@ function reviewLifecycleWinner(
       remoteOutcome !== 'reblocked' &&
       remoteClock !== null &&
       localClock === null &&
-      localOutcome === 'reblocked'
+      (localOutcome === 'reblocked' || remoteClock > Date.parse(local.updated_at))
     ) {
       return 'remote';
     }
