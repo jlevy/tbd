@@ -487,6 +487,7 @@ const FIELD_STRATEGIES: Record<IssueFieldName, MergeStrategy> = {
   deferred_until: 'lww',
   hold: 'lww',
   hold_until: 'lww',
+  review: 'lww',
   // Earliest wins, never cleared: two clones that both started the work should keep
   // the first start, and LWW would let a later touch erase the fact entirely.
   started_at: 'min_timestamp',

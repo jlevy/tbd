@@ -124,6 +124,25 @@ export const IssueResolution = z.enum(['completed', 'canceled', 'duplicate']);
 export const IssueHold = z.enum(['blocked', 'paused']);
 
 /**
+ * Whether an outcome awaits sign-off, on its own axis beside status and hold.
+ *
+ * `pending` means the work has an outcome (a tentative decision, a change waiting for
+ * review) that nobody with authority has accepted yet. It is not a position: the bead
+ * stays open, so "closed" keeps meaning final. What it changes is readiness: a blocker
+ * in review releases the work it blocks, because proceeding on a reviewable outcome is
+ * the point (see `readyIssueIds`).
+ *
+ * Independent of {@link IssueHold}: a hold describes the bead's own activity, review
+ * describes whether dependents may proceed. A rule forbidding the pair would catch no
+ * named failure and would force every hold-setting path, tracker pulls included, to
+ * clear review.
+ *
+ * One value today so that later ones (`changes_requested`) stay additive. Only valid
+ * while the work is not terminal; closing is the sign-off.
+ */
+export const IssueReview = z.enum(['pending']);
+
+/**
  * Issue kind/type values matching Beads, from the kind registry (lib/kinds.ts).
  * Note: CLI uses --type flag, which maps to this `kind` field.
  */
@@ -317,6 +336,8 @@ const IssueDeclaredShape = BaseEntity.extend({
   hold: IssueHold.nullable().optional(),
   /** When a `paused` hold is expected to lift. tbd-native; never a tracker snooze. */
   hold_until: Timestamp.nullable().optional(),
+  /** Whether an outcome awaits sign-off. Only while non-terminal. */
+  review: IssueReview.nullable().optional(),
 
   // Provenance and lifecycle
   created_by: z.string().nullable().optional(),
@@ -388,6 +409,13 @@ export const IssueSchema = IssueDeclaredShape
         code: 'custom',
         path: ['hold'],
         message: 'hold is only valid on work that is not closed',
+      });
+    }
+    if (issue.review != null && issue.status === 'closed') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['review'],
+        message: 'review is only valid on work that is not closed',
       });
     }
     if (issue.hold_until != null && issue.hold !== 'paused') {
@@ -1272,6 +1300,7 @@ export const ISSUE_FIELD_ORDER = [
   'deferred_until',
   'hold',
   'hold_until',
+  'review',
 
   // Provenance
   'created_by',
