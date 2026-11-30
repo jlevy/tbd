@@ -281,8 +281,9 @@ CLI:
   decisions, pointing to them.
 - `tbd blocked` and `tbd show` name a blocking decision’s state and decider.
   `tbd show` on a decision prints the effective autonomy and the bead that set it.
-- `tbd status` and `tbd prime` report decisions awaiting an answer and beads pending
-  review.
+- The prime summary line and `tbd stats` report beads pending review, and in Phase 2
+  decisions awaiting an answer.
+  (`tbd status` has no issue counts.)
 
 Web (read-only, per the viewer contract in `docs/development.md`):
 
@@ -296,8 +297,8 @@ Web (read-only, per the viewer contract in `docs/development.md`):
 
 Linear:
 
-- `review: pending` projects to the `in_review` slot (the “In Review” column, or the
-  existing fallback).
+- How `review: pending` maps to the “In Review” column is open; see Open Question
+  “Linear review mapping.”
 - `answer` and the derived decision state ride in the attachment metadata and the
   managed block.
 - Decisions sync only if a repository adds `decision` to its selection `kinds`; the
@@ -309,20 +310,23 @@ Two phases, split at the format boundary.
 
 ### Phase 1: Review state and kind consolidation (f08, no bump)
 
-- [ ] `lib/kinds.ts` with `KNOWN_KINDS`, display order, and the trait table; replace
-  every scattered kind literal (schema, stats, board, web core and client, import).
-- [ ] `review` field, schema refinement, and merge strategy.
-- [ ] Readiness: release on `review: pending`; apply the `ready` trait.
-- [ ] `tbd review accept|reject` with the impact listing; `tbd update --review`;
-  `tbd list --review`.
-- [ ] `tbd status` and `tbd prime` pending-review counts.
-- [ ] Web: kind filter from data, pending-review filter.
-- [ ] Linear: project `review: pending` to `in_review`.
+- [x] `lib/kinds.ts` with `KNOWN_KINDS` and display order; replace every scattered kind
+  literal (schema, stats, board, web core and client, import).
+  The trait table waits for its first consumer: no Phase 1 kind changes behavior.
+- [x] `review` field, schema refinement, and merge strategy.
+- [x] Readiness: release on `review: pending`, through one `blockerReleases` predicate
+  shared by `tbd ready`, `tbd blocked`, and the prime summary.
+- [x] `tbd review request|accept|reject` with the impact listing; `tbd update --review`;
+  `tbd list --review`; `tbd close` clears review.
+- [x] Pending-review counts in the prime summary and `tbd stats`.
+- [ ] Web: kind filter from the registry, pending-review filter.
 - [ ] Docs: CLI manual, design doc, skill baseline.
+
+Linear mapping moved out of Phase 1; see Open Question “Linear review mapping.”
 
 ### Phase 2: Decisions (format bump)
 
-- [ ] Open-valued `kind` and the format bump, coordinated with f09 (Open Question 1).
+- [ ] Open-valued `kind` and the format bump, coordinated with f09 (Open Question 2).
 - [ ] `decision` kind, `answer` and `decision_autonomy` fields, decision template.
 - [ ] `lib/decision-autonomy.ts`; `decisions` policy grant and guideline update.
 - [ ] `tbd decide`; decision support in `create`, `update`, `show`, `blocked`, `ready`.
@@ -362,10 +366,6 @@ Two phases, split at the format boundary.
 These defaults let Phase 1 proceed.
 Each is conservative and can be revisited.
 
-- **Linear pull (was Q4):** Phase 1 is outbound only.
-  `review: pending` projects to `in_review`; pulling “In Review” stays a refinement
-  record and never sets `review`, because a pull that releases dependents is a larger
-  semantic change than this phase needs.
 - **Epics in `tbd ready` (was Q5):** unchanged in this plan; tracked as its own
   decision.
 - **Review with a hold (was Q6):** allowed; see “Holds” under the `review` field.
@@ -374,19 +374,34 @@ Each is conservative and can be revisited.
 
 These block Phase 2.
 
-1. **Format coordination.** Should open-valued `kind` take f09 ahead of native comments,
+1. **Linear review mapping.** Phase 1 first settled this as “outbound only,” which does
+   not work. Linked pairs compare status through `slotVocabulariesAgree`
+   (`integrations/core/sync-engine.ts`), which treats `in_progress` and `in_review` as
+   the same position because tbd could not store review.
+   An outbound-only projection would therefore reach creates and the push-only mirror
+   but never move an existing link already In Progress.
+   Dropping that equivalence when the bead has `review: pending` makes tbd
+   authoritative, but then a person dragging the issue out of In Review is pulled as
+   `in_progress`, `review` stays set, and tbd pushes In Review back: a loop that
+   overrides a deliberate move.
+   A correct mapping must decide inbound semantics.
+   One candidate: pulling a started column other than In Review onto a bead in review
+   clears `review` (the conservative direction, since it re-blocks dependents), while
+   pulling In Review onto a bead without review stays a refinement.
+   Tracked in `tbd-lvhn`.
+2. **Format coordination.** Should open-valued `kind` take f09 ahead of native comments,
    or ride with the f09 explicit-activation work?
    Riding along delays decisions until that work’s gates close.
-2. **Refuse or warn.** Should the autonomy check refuse (as proposed) or warn?
+3. **Refuse or warn.** Should the autonomy check refuse (as proposed) or warn?
    Refusing is the more reliable guard for agents; warning is closer to “grants are
    consent, not switches.”
-3. **Human versus agent actor.** Can actor resolution reliably tell a human at the CLI
+4. **Human versus agent actor.** Can actor resolution reliably tell a human at the CLI
    from an agent? The derived fallback (`<harness>@<host>`) may not.
    Needs a check against the actor-axis spec
    (`plan-2026-08-18-actor-axis-and-identity.md`).
-4. **Scope by spec.** Should autonomy also resolve through `spec_path`, or only the
+5. **Scope by spec.** Should autonomy also resolve through `spec_path`, or only the
    parent chain?
-5. **Superseded decisions.** Is `resolution: duplicate` with `duplicate_of` adequate for
+6. **Superseded decisions.** Is `resolution: duplicate` with `duplicate_of` adequate for
    “replaced by a later decision,” or is a distinct relation worth adding?
 
 ## References
