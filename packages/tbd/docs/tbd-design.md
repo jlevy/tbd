@@ -3206,7 +3206,7 @@ tbd list [options]
 Options:
   --status <status>         Filter: open, in_progress, blocked, deferred, closed
   --all                     Include closed issues (default: excludes closed)
-  --type <type>             Filter: bug, feature, task, epic
+  --type <type>             Filter: bug, feature, task, epic, chore
   --priority <0-4>          Filter by priority
   --assignee <name>         Filter by assignee
   --label <label>           Filter by label (repeatable)

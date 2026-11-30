@@ -7,6 +7,7 @@
  */
 
 import type { Issue, IssueKindType, IssueStatusType } from './types.js';
+import { KNOWN_KINDS } from './kinds.js';
 
 /** Non-closed statuses. The definition of "active" lives here and nowhere else. */
 export const ACTIVE_STATUSES: readonly IssueStatusType[] = [
@@ -25,8 +26,8 @@ export const STATUS_ORDER: readonly IssueStatusType[] = [
   'closed',
 ];
 
-/** All kinds in display order. */
-export const KIND_ORDER: readonly IssueKindType[] = ['bug', 'feature', 'task', 'epic', 'chore'];
+/** All kinds in display order, from the kind registry. */
+export const KIND_ORDER: readonly IssueKindType[] = KNOWN_KINDS;
 
 /** Human labels for the five priority levels, indexed by priority. */
 export const PRIORITY_LABELS: readonly string[] = ['Critical', 'High', 'Medium', 'Low', 'Lowest'];
@@ -48,7 +49,7 @@ function emptyStatusCounts(): Record<IssueStatusType, number> {
 }
 
 function emptyKindCounts(): Record<IssueKindType, number> {
-  return { bug: 0, feature: 0, task: 0, epic: 0, chore: 0 };
+  return Object.fromEntries(KNOWN_KINDS.map((kind) => [kind, 0])) as Record<IssueKindType, number>;
 }
 
 function emptyPriorityCounts(): Record<number, number> {

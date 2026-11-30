@@ -11,6 +11,7 @@ import { applyLimit } from '../lib/limit-utils.js';
 import { requireInit } from '../lib/errors.js';
 import { loadDataContext } from '../lib/data-context.js';
 import type { Issue, IssueStatusType, IssueKindType } from '../../lib/types.js';
+import { KNOWN_KINDS_TEXT } from '../../lib/kinds.js';
 import { listIssues } from '../../file/storage.js';
 import { formatDisplayId, formatDebugId } from '../../lib/ids.js';
 import type { IdMapping } from '../../file/id-mapping.js';
@@ -232,7 +233,7 @@ export const listCommand = new Command('list')
   .description('List issues')
   .option('--status <status>', 'Filter: open, in_progress, blocked, deferred, closed')
   .option('--all', 'Include closed issues')
-  .option('--type <type>', 'Filter: bug, feature, task, epic')
+  .option('--type <type>', `Filter: ${KNOWN_KINDS_TEXT}`)
   .option('--priority <0-4>', 'Filter by priority')
   .option('--assignee <name>', 'Filter by assignee')
   .option('--label <label>', 'Filter by label (repeatable)', (val, prev: string[] | undefined) => [

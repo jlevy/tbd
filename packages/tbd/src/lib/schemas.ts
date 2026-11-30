@@ -8,6 +8,7 @@
 import { z } from 'zod';
 
 import { DISPLAY_PREFIX_PATTERN_SOURCE, EXTERNAL_SHORT_ID_PATTERN_SOURCE } from './display-id.js';
+import { KNOWN_KINDS } from './kinds.js';
 
 // =============================================================================
 // Common Types (§2.6.1)
@@ -123,10 +124,10 @@ export const IssueResolution = z.enum(['completed', 'canceled', 'duplicate']);
 export const IssueHold = z.enum(['blocked', 'paused']);
 
 /**
- * Issue kind/type values matching Beads.
+ * Issue kind/type values matching Beads, from the kind registry (lib/kinds.ts).
  * Note: CLI uses --type flag, which maps to this `kind` field.
  */
-export const IssueKind = z.enum(['bug', 'feature', 'task', 'epic', 'chore']);
+export const IssueKind = z.enum(KNOWN_KINDS);
 
 /**
  * Maximum issue title length before detail belongs in the description body.
