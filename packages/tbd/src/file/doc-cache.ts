@@ -14,7 +14,12 @@ import { readdir, readFile } from 'node:fs/promises';
 import { join, basename } from 'node:path';
 
 import { readConfig, readLocalState, findTbdRoot } from './config.js';
-import { formatUnbundledDocsWarning, isDocsStale, syncDocsWithDefaults } from './doc-sync.js';
+import {
+  displayDocSyncText,
+  formatUnbundledDocsWarning,
+  isDocsStale,
+  syncDocsWithDefaults,
+} from './doc-sync.js';
 import { VERSION } from '../cli/lib/version.js';
 import { estimateTokens } from '../lib/format-utils.js';
 import { hasMarkdownFrontmatter, parseMarkdownMatter } from '../utils/gray-matter.js';
@@ -99,6 +104,8 @@ export interface DocCacheLoadOptions {
   quiet?: boolean;
   /** If true, load the existing cache without refreshing it (default: false). */
   skipAutoSync?: boolean;
+  /** Deliver diagnostics through the owning command's output mode. */
+  onWarning?: (message: string) => void;
 }
 
 /**
@@ -149,7 +156,7 @@ export class DocCache {
 
     // Preview and diagnostic callers need a strictly read-only cache load.
     if (!options?.skipAutoSync) {
-      await this.checkAutoSync(options?.quiet ?? false);
+      await this.checkAutoSync(options?.quiet ?? false, options?.onWarning);
     }
 
     for (const relativePath of this.paths) {
@@ -169,7 +176,19 @@ export class DocCache {
    *
    * @param quiet - If true, suppress sync output
    */
-  private async checkAutoSync(quiet: boolean): Promise<void> {
+  private async checkAutoSync(
+    quiet: boolean,
+    onWarning?: (message: string) => void,
+  ): Promise<void> {
+    const warn = (message: string) => {
+      if (!quiet) {
+        if (onWarning) {
+          onWarning(message);
+        } else {
+          console.error(`Warning: ${message}`);
+        }
+      }
+    };
     try {
       // Find tbd root
       const tbdRoot = await findTbdRoot(this.baseDir);
@@ -187,12 +206,18 @@ export class DocCache {
         return;
       }
 
-      const { unbundled } = await syncDocsWithDefaults(tbdRoot);
-      if (!quiet && unbundled.length > 0) {
-        console.error(`Warning: ${formatUnbundledDocsWarning(unbundled, VERSION)}`);
+      const { unbundled, errors } = await syncDocsWithDefaults(tbdRoot);
+      if (unbundled.length > 0) {
+        warn(formatUnbundledDocsWarning(unbundled, VERSION));
       }
-    } catch {
-      // Auto-sync errors are silent - don't interrupt the user
+      for (const error of errors) {
+        warn(
+          `Doc sync error: ${displayDocSyncText(error.path)}: ${displayDocSyncText(error.error)}`,
+        );
+      }
+    } catch (error) {
+      // Refresh failures do not prevent reading existing docs, but remain visible.
+      warn(`Doc sync error: ${displayDocSyncText((error as Error).message)}`);
     }
   }
 

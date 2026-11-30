@@ -54,10 +54,6 @@ import {
   DEFAULT_TEMPLATE_PATHS,
   DEFAULT_REFERENCE_PATHS,
   FORK_DIR,
-  TBD_SHORTCUTS_SYSTEM,
-  TBD_SHORTCUTS_STANDARD,
-  TBD_GUIDELINES_DIR,
-  TBD_TEMPLATES_DIR,
   resolveSharedTbdPaths,
 } from '../../lib/paths.js';
 import {
@@ -2876,14 +2872,6 @@ class SetupAutoHandler extends BaseCommand {
     if (this.ctx.dryRun && !(await isInitialized(cwd))) {
       this.output.dryRun('Would sync docs to .tbd/docs/');
       return;
-    }
-
-    // Ensure docs directories exist
-    if (!this.ctx.dryRun) {
-      await mkdir(join(cwd, TBD_SHORTCUTS_SYSTEM), { recursive: true });
-      await mkdir(join(cwd, TBD_SHORTCUTS_STANDARD), { recursive: true });
-      await mkdir(join(cwd, TBD_GUIDELINES_DIR), { recursive: true });
-      await mkdir(join(cwd, TBD_TEMPLATES_DIR), { recursive: true });
     }
 
     const result = await syncDocsWithDefaults(cwd, { dryRun: this.ctx.dryRun });

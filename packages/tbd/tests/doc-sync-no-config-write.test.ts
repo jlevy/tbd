@@ -93,13 +93,13 @@ describe('doc sync preserves tracked configuration', () => {
       git(['remote', 'add', 'origin', remote]);
       const home = join(root, '.home');
       await mkdir(home);
-      const tbd = (args: string[]) => {
+      const tbd = (args: string[], expectedStatus = 0) => {
         const result = spawnSync('node', [join(packageDir, 'dist/bin.mjs'), ...args], {
           cwd: root,
           encoding: 'utf8',
           env: { ...process.env, HOME: home, USERPROFILE: home, NO_COLOR: '1' },
         });
-        expect(result.status, result.stderr || result.stdout).toBe(0);
+        expect(result.status, result.stderr || result.stdout).toBe(expectedStatus);
         return result;
       };
 
@@ -126,6 +126,51 @@ describe('doc sync preserves tracked configuration', () => {
         expect(listed.stderr.split(unbundled)).toHaveLength(quiet ? 1 : 2);
         expect(await readFile(configPath, 'utf8')).toBe(config);
       }
+
+      await rm(join(root, '.tbd/state.yml'));
+      const references = tbd(['docs', 'list', '--kind', 'reference', '--json']);
+      const map = JSON.parse(references.stdout) as {
+        documents: { name: string; source: string }[];
+      };
+      expect(map.documents).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ name: 'tbd-docs', source: 'internal:tbd-docs.md' }),
+          expect.objectContaining({ name: 'tbd-design', source: 'internal:tbd-design.md' }),
+        ]),
+      );
+      const warnings = references.stderr.trim().split('\n');
+      expect(warnings).toHaveLength(1);
+      expect(JSON.parse(warnings[0]!)).toEqual({ warning: expect.stringContaining(unbundled) });
+
+      await rm(join(root, '.tbd/state.yml'));
+      expect(tbd(['docs', 'fork', 'tbd-docs', '--kind', 'reference']).stderr).toContain(unbundled);
+      await rm(join(root, '.tbd/state.yml'));
+      expect(tbd(['docs', 'fork', 'tbd-design', '--kind', 'reference', '--quiet']).stderr).toBe('');
+      const manifest = await readFile(join(root, '.tbd/doc-forks/forks.yml'), 'utf8');
+      expect(manifest).toContain('source: internal:tbd-docs.md');
+      expect(manifest).toContain('source: internal:tbd-design.md');
+
+      const retainedPath = join(root, '.tbd/docs', unbundled);
+      await writeFile(retainedPath, '# Retained contents\n');
+      const retained = tbd([
+        'docs',
+        'show',
+        'available-in-a-newer-tbd',
+        '--kind',
+        'shortcut',
+        '--json',
+      ]);
+      const entry = JSON.parse(retained.stdout) as {
+        content: string;
+        path: string;
+        source?: string;
+      };
+      expect(entry.content).toBe('# Retained contents\n');
+      expect(entry.path).toBe(`.tbd/docs/${unbundled}`);
+      expect(entry.source).toBeUndefined();
+      const refused = tbd(['docs', 'fork', 'available-in-a-newer-tbd', '--kind', 'shortcut'], 1);
+      expect(refused.stderr).toContain('cached source is unknown');
+      expect(await readFile(configPath, 'utf8')).toBe(config);
     },
     subprocessTestTimeout(),
   );

@@ -157,7 +157,7 @@ class DocsOverviewHandler extends BaseCommand {
       const seenLocal = new Set<string>();
       for (const kind of RESOLVABLE_KINDS) {
         const cache = new DocCache(effectiveServePaths(kind, localDirs), tbdRoot);
-        await cache.load({ quiet: this.ctx.quiet });
+        await cache.load(this.docCacheOptions);
         for (const doc of cache.list()) {
           // local_dirs serve every kind; inventory counts each local doc once.
           if (localDirs.includes(doc.sourceDir)) {
@@ -304,7 +304,7 @@ class DocsShowHandler extends BaseCommand {
       const caches = new Map<ForkKind, DocCache>();
       for (const kind of kinds) {
         const cache = new DocCache(effectiveServePaths(kind, serveCtx.localDirs), tbdRoot);
-        await cache.load({ quiet: this.ctx.quiet });
+        await cache.load(this.docCacheOptions);
         caches.set(kind, cache);
       }
 
@@ -451,7 +451,7 @@ class DocsShowHandler extends BaseCommand {
         const matches: { kind: ForkKind; content: string; sourceDir: string; path: string }[] = [];
         for (const kind of kinds) {
           const cache = new DocCache(effectiveServePaths(kind, localDirs), tbdRoot);
-          await cache.load({ quiet: this.ctx.quiet });
+          await cache.load(this.docCacheOptions);
           const hit = cache.get(name);
           if (hit) {
             matches.push({

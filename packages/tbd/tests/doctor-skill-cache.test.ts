@@ -109,6 +109,17 @@ it(
       for (const finding of findings()) {
         expect(finding).toMatchObject({ status: 'ok', message: 'current' });
       }
+      const unavailableDoc = join(docs, unbundled);
+      await writeFile(unavailableDoc, '# Available in a newer tbd\n');
+      const regenerated = tbd(['setup', '--auto']);
+      expect(regenerated.status, regenerated.stderr).toBe(0);
+      for (const finding of findings()) {
+        expect(finding).toMatchObject({ status: 'ok', message: 'current' });
+      }
+      await rm(unavailableDoc);
+      for (const finding of findings()) {
+        expect(finding?.message).toBe('freshness unknown: configured skill docs are unavailable');
+      }
       await writeFile(join(root, skills[0][1]), originals[0]! + '\nInjected drift.\n');
       expect(findings()[0]).toMatchObject({ status: 'warn', message: 'stale managed file' });
     } finally {

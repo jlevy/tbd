@@ -8,7 +8,7 @@
  */
 
 import type { Command } from 'commander';
-import { dirname, join, relative, sep } from 'node:path';
+import { dirname } from 'node:path';
 import { mkdir } from 'node:fs/promises';
 
 import { writeFile } from 'atomically';
@@ -18,14 +18,14 @@ import { requireInit } from '../lib/errors.js';
 import { CLIError } from '../lib/errors.js';
 import { VERSION } from '../lib/version.js';
 import { readConfig } from '../../file/config.js';
-import { DocCache } from '../../file/doc-cache.js';
+import { DocCache, type DocCacheLoadOptions } from '../../file/doc-cache.js';
+import { resolveEffectiveDocs } from '../../file/doc-sync.js';
 import {
   CACHE_GUIDELINES_PATHS,
   CACHE_REFERENCE_PATHS,
   CACHE_SHORTCUT_PATHS,
   CACHE_TEMPLATE_PATHS,
   FORK_DIR,
-  TBD_DOCS_DIR,
 } from '../../lib/paths.js';
 import { formatDocSize } from '../../lib/format-utils.js';
 import {
@@ -54,7 +54,12 @@ import {
 import { updateOne, diffContents, type UpdateStrategy } from '../../file/fork-update.js';
 import { createDocMap, type DocMapEntry } from '../../docmap/index.js';
 import { DOC_CATEGORIES } from '../../lib/doc-categories.js';
-import { servedEntryFor, loadServeContext, effectiveServePaths } from '../lib/doc-serve.js';
+import {
+  cachedDocSource,
+  servedEntryFor,
+  loadServeContext,
+  effectiveServePaths,
+} from '../lib/doc-serve.js';
 import { docCategory, parseCategoryOption } from '../../lib/doc-categories.js';
 
 /** Kinds that can be resolved from the cache and forked today. */
@@ -89,21 +94,14 @@ interface ResolvedDoc {
 }
 
 /** Build a cache over a kind's cache-only paths (pristine upstream). */
-async function buildKindCache(kind: ForkKind, tbdRoot: string): Promise<DocCache> {
-  const cache = new DocCache(KIND_CACHE_PATHS[kind] ?? [], tbdRoot);
-  await cache.load({ quiet: true });
-  return cache;
-}
-
-/** Derive the provenance docref for a cached doc from config, defaulting to internal:. */
-function sourceDocRef(
+async function buildKindCache(
+  kind: ForkKind,
   tbdRoot: string,
-  files: Record<string, string> | undefined,
-  docPath: string,
-): string {
-  const cacheRoot = join(tbdRoot, TBD_DOCS_DIR);
-  const rel = relative(cacheRoot, docPath).split(sep).join('/');
-  return files?.[rel] ?? `internal:${rel}`;
+  options: DocCacheLoadOptions,
+): Promise<DocCache> {
+  const cache = new DocCache(KIND_CACHE_PATHS[kind] ?? [], tbdRoot);
+  await cache.load(options);
+  return cache;
 }
 
 interface ForkOptions {
@@ -120,7 +118,7 @@ class DocsForkHandler extends BaseCommand {
     await this.execute(async () => {
       const tbdRoot = await requireInit();
       const config = await readConfig(tbdRoot);
-      const files = config.docs_cache?.files;
+      const files = (await resolveEffectiveDocs(config.docs_cache?.files)).files;
 
       const targets = await this.resolveTargets(tbdRoot, files, names, options);
       if (targets.length === 0) {
@@ -215,7 +213,7 @@ class DocsForkHandler extends BaseCommand {
         if (byCategory && kind !== 'guideline') {
           continue;
         }
-        const cache = await buildKindCache(kind, tbdRoot);
+        const cache = await buildKindCache(kind, tbdRoot, this.docCacheOptions);
         for (const doc of cache.list()) {
           // Skip tbd-internal system shortcuts (skill-baseline etc.).
           if (kind === 'shortcut' && doc.sourceDir.endsWith('system')) {
@@ -227,10 +225,15 @@ class DocsForkHandler extends BaseCommand {
               continue;
             }
           }
+          const source = cachedDocSource(tbdRoot, files, doc.path);
+          if (!source) {
+            this.output.warn(`Skipping ${doc.name}: its cached source is unknown.`);
+            continue;
+          }
           targets.push({
             kind,
             name: doc.name,
-            source: sourceDocRef(tbdRoot, files, doc.path),
+            source,
             content: doc.content,
           });
         }
@@ -240,7 +243,7 @@ class DocsForkHandler extends BaseCommand {
 
     const caches = new Map<ForkKind, DocCache>();
     for (const kind of kinds) {
-      caches.set(kind, await buildKindCache(kind, tbdRoot));
+      caches.set(kind, await buildKindCache(kind, tbdRoot, this.docCacheOptions));
     }
 
     const targets: ResolvedDoc[] = [];
@@ -249,10 +252,16 @@ class DocsForkHandler extends BaseCommand {
       for (const kind of kinds) {
         const hit = caches.get(kind)!.get(name);
         if (hit) {
+          const source = cachedDocSource(tbdRoot, files, hit.doc.path);
+          if (!source) {
+            throw new CLIError(
+              `Cannot fork ${name}: its cached source is unknown. Refresh the cache with a tbd version that has the source.`,
+            );
+          }
           matches.push({
             kind,
             name: hit.doc.name,
-            source: sourceDocRef(tbdRoot, files, hit.doc.path),
+            source,
             content: hit.doc.content,
           });
         }
@@ -364,7 +373,7 @@ class DocsStatusHandler extends BaseCommand {
       for (const entry of manifest.forks) {
         const kind = entry.kind;
         if (!caches.has(kind)) {
-          caches.set(kind, await buildKindCache(kind, tbdRoot));
+          caches.set(kind, await buildKindCache(kind, tbdRoot, this.docCacheOptions));
         }
         const cacheHit = caches.get(kind)!.get(entry.name);
         const status = await forkStatusFor(tbdRoot, FORK_DIR, entry, cacheHit?.doc.content ?? null);
@@ -503,7 +512,7 @@ class DocsUpdateHandler extends BaseCommand {
         const upstreamFor = async (entry: ForkEntry): Promise<string | null> => {
           const kind = entry.kind;
           if (!caches.has(kind)) {
-            caches.set(kind, await buildKindCache(kind, tbdRoot));
+            caches.set(kind, await buildKindCache(kind, tbdRoot, this.docCacheOptions));
           }
           return caches.get(kind)!.get(entry.name)?.doc.content ?? null;
         };
@@ -649,7 +658,7 @@ class DocsListHandler extends BaseCommand {
 
       for (const kind of kinds) {
         const cache = new DocCache(effectiveServePaths(kind, localDirs), tbdRoot);
-        await cache.load({ quiet: this.ctx.quiet });
+        await cache.load(this.docCacheOptions);
         const rows: Row[] = [];
         for (const doc of cache.list()) {
           if (localDirs.includes(doc.sourceDir)) {
@@ -725,7 +734,7 @@ class DocsDiffHandler extends BaseCommand {
 
       const forkContent = await readForkFile(tbdRoot, FORK_DIR, entry);
       const baseContent = await readForkBase(tbdRoot, entry);
-      const cache = await buildKindCache(entry.kind, tbdRoot);
+      const cache = await buildKindCache(entry.kind, tbdRoot, this.docCacheOptions);
       const upstreamContent = cache.get(entry.name)?.doc.content ?? null;
 
       // Default: your file vs current upstream (the net fork).

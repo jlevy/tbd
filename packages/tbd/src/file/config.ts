@@ -16,6 +16,7 @@ import { parse as parseYaml } from 'yaml';
 import { sortKeys, stringifyYaml } from '../utils/yaml-utils.js';
 import { now } from '../utils/time-utils.js';
 import { git } from './git.js';
+import { assertRealDirectories, writeRegularFileAtomically } from './bounded-file.js';
 import type { Config, LocalState } from '../lib/types.js';
 import {
   ConfigSchema,
@@ -391,21 +392,15 @@ export async function readLocalState(baseDir: string): Promise<LocalState> {
 /**
  * Write local state to .tbd/state.yml
  *
- * Uses `atomically` for safe writes (atomic rename, auto parent-dir creation).
- * However, we intentionally guard against .tbd/ not existing: `atomically`
- * would auto-create it, which is wrong if baseDir is a subdirectory rather
- * than the true tbd root. Only `tbd init` (via initConfig) should create .tbd/.
+ * Requires a real .tbd directory and publishes without following a final link.
+ * Only `tbd init` (via initConfig) should create .tbd/.
  */
 export async function writeLocalState(baseDir: string, state: LocalState): Promise<void> {
-  // Guard: refuse to write if .tbd/ directory doesn't exist.
-  // Without this, `atomically` would auto-create .tbd/ in subdirectories,
-  // producing spurious directories that confuse findTbdRoot().
-  const tbdDir = join(baseDir, '.tbd');
   try {
-    await access(tbdDir);
+    await assertRealDirectories(baseDir, ['.tbd']);
   } catch {
     throw new Error(
-      `Cannot write state: .tbd/ directory does not exist at ${baseDir}. ` +
+      `Cannot write state: .tbd/ directory does not exist or is not a real directory at ${baseDir}. ` +
         `Run 'tbd init' first or ensure the correct tbd root is being used.`,
     );
   }
@@ -417,7 +412,7 @@ export async function writeLocalState(baseDir: string, state: LocalState): Promi
   const sorted = sortKeys(state as unknown as Record<string, unknown>, LOCAL_STATE_FIELD_ORDER);
   const yaml = stringifyYaml(sorted, { lineWidth: 0, sortMapEntries: false });
 
-  await writeFile(statePath, yaml);
+  await writeRegularFileAtomically(statePath, yaml);
 }
 
 /**

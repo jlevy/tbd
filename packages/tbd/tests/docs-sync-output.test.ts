@@ -175,6 +175,7 @@ describe('doc sync printers', () => {
 
     const preview = printDocSyncDryRun(new OutputManager(contextWith(true)), result);
     expect(preview.pending).toBe(false);
+    expect(preview.action).toBe('No doc writes pending. Some docs could not be refreshed.');
     expect(preview.counts).toEqual({ added: 0, updated: 0, removed: 0, unbundled: 1 });
   });
 });

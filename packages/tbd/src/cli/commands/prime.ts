@@ -611,12 +611,12 @@ class PrimeHandler extends BaseCommand {
   private async getShortcutDirectory(tbdRoot: string): Promise<string | null> {
     // Load shortcuts
     const shortcutCache = new DocCache(DEFAULT_SHORTCUT_PATHS, tbdRoot);
-    await shortcutCache.load({ quiet: this.ctx.quiet });
+    await shortcutCache.load(this.docCacheOptions);
     const shortcuts = shortcutCache.list();
 
     // Load guidelines
     const guidelinesCache = new DocCache(DEFAULT_GUIDELINES_PATHS, tbdRoot);
-    await guidelinesCache.load({ quiet: this.ctx.quiet });
+    await guidelinesCache.load(this.docCacheOptions);
     const guidelines = guidelinesCache.list();
 
     // If no docs loaded, skip directory

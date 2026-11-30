@@ -6,11 +6,14 @@
  */
 
 import type { OutputManager } from './output.js';
-import { formatUnbundledDocsWarning, type SyncDocsResult } from '../../file/doc-sync.js';
+import {
+  displayDocSyncText,
+  formatUnbundledDocsWarning,
+  type SyncDocsResult,
+} from '../../file/doc-sync.js';
 import { FORK_DIR } from '../../lib/paths.js';
 import { readForkManifest } from '../../file/fork-manifest.js';
 import { computeForkDriftSummary } from '../../file/doc-fork.js';
-import { stripControlCharacters } from '../../lib/format-utils.js';
 import { VERSION } from './version.js';
 
 /** The counts a docs-cache sync reports, and carries in `--json` output. */
@@ -55,15 +58,6 @@ function docChangeSummary(result: SyncDocsResult): string {
     .join(' ');
 }
 
-/**
- * Doc paths and error text come from `.tbd/config.yml` and the doc sources, which a
- * dry run may be reading in a repository the user does not yet trust: print them on
- * one line with control and format characters removed.
- */
-function displayDocSyncText(text: string): string {
-  return stripControlCharacters(text.replace(/[\r\n\t]+/gu, ' '));
-}
-
 function printUnbundledDocsWarning(output: OutputManager, result: SyncDocsResult): void {
   if (result.unbundled.length > 0) {
     output.warn(formatUnbundledDocsWarning(result.unbundled, VERSION));
@@ -92,7 +86,7 @@ export function printDocSyncResult(output: OutputManager, result: SyncDocsResult
 
 /** Print what a docs-cache sync would change (dry-run / status view). */
 export function printDocSyncStatus(output: OutputManager, result: SyncDocsResult): void {
-  printUnbundledDocsWarning(output, result);
+  printDocSyncWarnings(output, result);
   // This renderer writes a raw multi-line block to stdout, which under --json would
   // corrupt the machine-readable stream with a human banner whenever the docs cache
   // is stale (tbd-q5c7). The JSON document carries the sync state; the banner is
@@ -105,7 +99,7 @@ export function printDocSyncStatus(output: OutputManager, result: SyncDocsResult
     result.added.length > 0 || result.updated.length > 0 || result.removed.length > 0;
 
   if (!hasChanges) {
-    if (result.unbundled.length === 0) {
+    if (result.errors.length === 0 && result.unbundled.length === 0) {
       output.success('Docs up to date');
     }
     return;
@@ -126,8 +120,12 @@ export function printDocSyncStatus(output: OutputManager, result: SyncDocsResult
 /** What a docs-cache sync would write, as `printDocSyncResult` would then report it. */
 export function previewDocSync(result: SyncDocsResult): DocSyncPreview {
   const summary = docChangeSummary(result);
+  const unchanged =
+    result.errors.length > 0 || result.unbundled.length > 0
+      ? 'No doc writes pending. Some docs could not be refreshed.'
+      : 'Docs up to date';
   return {
-    action: summary ? `Would sync docs: ${summary} doc(s)` : 'Docs up to date',
+    action: summary ? `Would sync docs: ${summary} doc(s)` : unchanged,
     pending: Boolean(summary),
     counts: docSyncCounts(result),
   };

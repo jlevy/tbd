@@ -6,6 +6,7 @@
  */
 
 import { readConfig } from '../../file/config.js';
+import { resolveEffectiveDocs } from '../../file/doc-sync.js';
 import {
   type ForkKind,
   findFork,
@@ -90,7 +91,7 @@ export interface ServedDocLike {
  * Build the docmap entry (+ state marker) for one served doc. Single point of
  * construction for every docs inventory and read surface (Decision 21/22).
  * Every entry carries a location: forked docs have path+source, local files a
- * path, upstream docs their provenance docref.
+ * path, and upstream docs their provenance docref or local cache path.
  */
 export function servedEntryFor(
   tbdRoot: string,
@@ -116,6 +117,7 @@ export function servedEntryFor(
   const localPath = isLocalDir
     ? `${doc.sourceDir}/${doc.name}.md`
     : `${FORK_DIR}/${KIND_DIR[kind]}/${doc.name}.md`;
+  const source = !fork && !isLocal ? cachedDocSource(tbdRoot, files, doc.path) : undefined;
   const entry: DocMapEntry = {
     name: doc.name,
     type: kind,
@@ -123,7 +125,9 @@ export function servedEntryFor(
       ? { path: fork.path, source: fork.source }
       : isLocal
         ? { path: localPath }
-        : { source: sourceDocRefFor(tbdRoot, files, doc.path) }),
+        : source
+          ? { source }
+          : { path: relative(tbdRoot, doc.path).split(sep).join('/') }),
     title: doc.frontmatter?.title,
     description: doc.frontmatter?.description,
     state,
@@ -141,18 +145,18 @@ export async function loadServeContext(tbdRoot: string): Promise<{
   const config = await readConfig(tbdRoot);
   return {
     manifest,
-    files: config.docs_cache?.files,
+    files: (await resolveEffectiveDocs(config.docs_cache?.files)).files,
     localDirs: sanitizeLocalDirs(config.docs_cache?.local_dirs),
   };
 }
 
-/** Derive the provenance docref for a cached doc from config, defaulting to internal:. */
-function sourceDocRefFor(
+/** Available sources only: retained unavailable bytes have unknown provenance. */
+export function cachedDocSource(
   tbdRoot: string,
   files: Record<string, string> | undefined,
   docPath: string,
-): string {
+): string | undefined {
   const cacheRoot = join(tbdRoot, TBD_DOCS_DIR);
   const rel = relative(cacheRoot, docPath).split(sep).join('/');
-  return files?.[rel] ?? `internal:${rel}`;
+  return files && Object.hasOwn(files, rel) ? files[rel] : undefined;
 }
