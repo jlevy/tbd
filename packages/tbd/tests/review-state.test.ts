@@ -15,6 +15,7 @@ import { serializeIssue, parseIssue } from '../src/file/parser.js';
 import { blockerReleases, readyIssueIds } from '../src/lib/issue-selection.js';
 import { defaultIssueQuery, describeQuery, selectIssues } from '../src/lib/issue-query.js';
 import { dependentsAtRisk } from '../src/lib/issue-dependency-graph.js';
+import { computeIssueStats } from '../src/lib/issue-stats.js';
 import type { Issue } from '../src/lib/types.js';
 
 const ULID_A = 'is-01aaaaaaaaaaaaaaaaaaaaaaaa';
@@ -210,5 +211,15 @@ describe('work at risk when a review is rejected', () => {
       ),
     ];
     expect(dependentsAtRisk(cyclic, [A]).map((issue) => issue.id)).toEqual([B]);
+  });
+});
+
+describe('pending review in stats', () => {
+  it('counts beads pending review', () => {
+    const stats = computeIssueStats([
+      asIssue(bead({ id: 'is-01aaaaaaaaaaaaaaaaaaaaaaac', review: 'pending' })),
+      asIssue(bead({ id: 'is-01aaaaaaaaaaaaaaaaaaaaaaad' })),
+    ]);
+    expect(stats.pendingReview).toBe(1);
   });
 });

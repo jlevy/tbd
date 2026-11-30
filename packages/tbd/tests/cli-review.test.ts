@@ -154,3 +154,17 @@ describe('review through update, list, and close', () => {
     expect(after.review ?? null).toBeNull();
   });
 });
+
+describe('pending review in summaries', () => {
+  it('reports the count in prime and stats', () => {
+    const id = create('Counted');
+    tbd(['review', 'request', id]);
+    const pending = (JSON.parse(tbd(['list', '--review', 'pending', '--json'])) as unknown[])
+      .length;
+    expect(tbd(['prime'])).toContain(`| ${pending} pending review`);
+    expect(tbd(['stats'])).toMatch(new RegExp(`pending review\\s+${pending}\\b`));
+    expect((JSON.parse(tbd(['stats', '--json'])) as { pendingReview: number }).pendingReview).toBe(
+      pending,
+    );
+  });
+});

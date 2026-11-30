@@ -37,6 +37,8 @@ export interface IssueStats {
   total: number;
   active: number;
   closed: number;
+  /** Beads with `review: pending`: outcomes awaiting sign-off. Always active. */
+  pendingReview: number;
   byStatus: Record<IssueStatusType, number>;
   byKindActive: Record<IssueKindType, number>;
   byKindClosed: Record<IssueKindType, number>;
@@ -64,10 +66,14 @@ export function computeIssueStats(issues: Iterable<Issue>): IssueStats {
   const byPriorityActive = emptyPriorityCounts();
   const byPriorityClosed = emptyPriorityCounts();
   let total = 0;
+  let pendingReview = 0;
 
   for (const issue of issues) {
     total += 1;
     byStatus[issue.status] += 1;
+    if (issue.review === 'pending') {
+      pendingReview += 1;
+    }
 
     const isActive = issue.status !== 'closed';
     const kindCounts = isActive ? byKindActive : byKindClosed;
@@ -84,6 +90,7 @@ export function computeIssueStats(issues: Iterable<Issue>): IssueStats {
     total,
     active,
     closed: byStatus.closed,
+    pendingReview,
     byStatus,
     byKindActive,
     byKindClosed,

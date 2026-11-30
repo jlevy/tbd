@@ -398,7 +398,8 @@ class PrimeHandler extends BaseCommand {
     if (stats) {
       const statusInfo = `${stats.open} open (${stats.inProgress} in_progress)`;
       const blockedInfo = stats.blocked > 0 ? ` | ${stats.blocked} blocked` : '';
-      console.log(`Issues: ${statusInfo}${blockedInfo}`);
+      const reviewInfo = stats.pendingReview > 0 ? ` | ${stats.pendingReview} pending review` : '';
+      console.log(`Issues: ${statusInfo}${blockedInfo}${reviewInfo}`);
     } else {
       console.log('Issues: (none)');
     }
@@ -549,6 +550,7 @@ class PrimeHandler extends BaseCommand {
     open: number;
     inProgress: number;
     blocked: number;
+    pendingReview: number;
   } | null> {
     try {
       const { dataSyncDir } = await loadDataContext(tbdRoot);
@@ -556,6 +558,7 @@ class PrimeHandler extends BaseCommand {
 
       let open = 0;
       let inProgress = 0;
+      let pendingReview = 0;
       const blockedIds = new Set<string>();
 
       // Find blocked issues
@@ -578,9 +581,12 @@ class PrimeHandler extends BaseCommand {
         } else if (issue.status === 'in_progress') {
           inProgress++;
         }
+        if (issue.review === 'pending') {
+          pendingReview++;
+        }
       }
 
-      return { open, inProgress, blocked: blockedIds.size };
+      return { open, inProgress, blocked: blockedIds.size, pendingReview };
     } catch {
       return null;
     }
