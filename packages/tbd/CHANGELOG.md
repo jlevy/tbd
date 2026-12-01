@@ -41,9 +41,9 @@ flag; use a review-aware client for both operations.
 Scripts that read `tbd sync --status` should check the `synced` change under Fixes: it
 can now be false where 0.11.0 reported true.
 
-## What’s Changed
+### What’s Changed
 
-### Features
+#### Features
 
 - **Bead review queue**: `tbd review request <id>` puts the bead in the review queue
   with `status: in_progress` and `review: pending`; sign-off is still due.
@@ -80,7 +80,7 @@ can now be false where 0.11.0 reported true.
   - `tbd web --open` opens only http and https URLs, and on Windows escapes the URL so
     `cmd.exe` reads it literally.
 
-### Fixes
+#### Fixes
 
 - **Concurrent stale-lock recovery**: waiting commands retry when another process
   replaces a legacy lock owner file during recovery, instead of aborting with a
@@ -129,7 +129,7 @@ can now be false where 0.11.0 reported true.
 - **`tbd docs list` shows the `docmap-format` reference’s title and description**: its
   frontmatter did not parse in 0.11.0.
 
-### Security
+#### Security
 
 - `pnpm-lock.yaml` is byte-identical to v0.11.0, so the resolved dependency tree is
   unchanged. The production audit reports no known vulnerabilities, and all 31 dependency
@@ -139,7 +139,7 @@ can now be false where 0.11.0 reported true.
   CI now runs with a read-only token by default and does not persist checkout
   credentials, and Dependabot waits 14 days before proposing an action update.
 
-### Guidelines and Content
+#### Guidelines and Content
 
 - A new opt-in shortcut, `coordinate-collaborators`, covers several agents or people
   claiming beads at the same time: distinct acting names, checking the
@@ -198,9 +198,9 @@ additional validation instead of string-only methods such as `.min()`. It accept
 timestamps with or without seconds.
 See the [Zod 4 migration guide](https://zod.dev/v4/changelog).
 
-## What’s Changed
+### What’s Changed
 
-### Security
+#### Security
 
 - Markdown frontmatter is restricted to YAML even when the file starts with a byte-order
   mark. Explicit JavaScript frontmatter is rejected before it can execute.
@@ -209,7 +209,7 @@ See the [Zod 4 migration guide](https://zod.dev/v4/changelog).
   The runtime audit reported zero advisories and all dependency pins passed the 14-day
   age check. [Zod advisory](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5)
 
-### Fixes
+#### Fixes
 
 - Running setup after a Markdown formatter no longer rewrites an equivalent managed
   `AGENTS.md` block or its policy grants.
@@ -218,7 +218,7 @@ See the [Zod 4 migration guide](https://zod.dev/v4/changelog).
 - Upgrade messages name the version recorded by the project when available and provide
   an install command that observes the package cool-off period.
 
-### Guidelines and Content
+#### Guidelines and Content
 
 - New guides cover native macOS WebKit shells and Python runtimes for desktop apps,
   including local process startup and shutdown, packaging, and code signing.
@@ -265,9 +265,9 @@ npm install -g get-tbd@0.10.0
 tbd setup --auto
 ```
 
-## What’s Changed
+### What’s Changed
 
-### Features
+#### Features
 
 - **Project policy grants:** `tbd policy show`, `grant`, `revoke`, `set`, and `refresh`
   manage seven policies in `AGENTS.md`: GitHub actions, editing, merging, stacks,
@@ -297,7 +297,7 @@ tbd setup --auto
 - **Dependency-cycle diagnosis:** `tbd doctor` reports directed dependency cycles and
   identifies the participating beads for manual repair.
 
-### Fixes
+#### Fixes
 
 - **Orphaned dependencies:** `tbd doctor --fix` now removes references to missing issues
   instead of only suggesting a repair.
@@ -322,7 +322,7 @@ tbd setup --auto
 - **Stack-tool installation:** generated GitHub setup scripts verify the pinned
   `gh-stack` release digest and installed extension identity before enabling it.
 
-### Guidelines and content
+#### Guidelines and content
 
 - **One PR review lifecycle:** five requests distinguish review, addressing findings,
   review-and-fix, merge readiness, and merge.
@@ -344,13 +344,13 @@ tbd setup --auto
   General engineering guidance explains reviewable PR units, real stack membership, and
   when a hash check provides evidence.
 
-### Documentation
+#### Documentation
 
 - **README:** a shorter guide to first use, gradual adoption, customization, and current
   workflows, with generated reference catalogs in a collapsible appendix.
   The capability descriptions agree with the design and installed skills.
 
-### Security
+#### Security
 
 The dependency lockfile is unchanged since v0.9.0. The release-preparation runtime audit
 reports no advisories.
@@ -385,9 +385,9 @@ npm install -g get-tbd@0.9.0
 tbd setup --auto
 ```
 
-## What’s Changed
+### What’s Changed
 
-### Features
+#### Features
 
 - **Linear convergence and diagnosis**: Exact workflow slots now round-trip instead of
   collapsing to broad status bands.
@@ -406,7 +406,7 @@ tbd setup --auto
   and ships a `stacked-prs` workflow alongside updated PR creation, review, and recovery
   shortcuts.
 
-### Fixes
+#### Fixes
 
 - **Mirror state stability**: Blocked and future-deferred work no longer alternates
   between Todo and Backlog; `In Review` remains in place; Paused and duplicate state
@@ -423,7 +423,7 @@ tbd setup --auto
   grouped `identity.agent_map` values survive setup and are validated by their full
   config key; invalid mappings fail before a network call.
 
-### Guidelines and content
+#### Guidelines and content
 
 - **Agent-run operations**: A new `agent-run-operations-rules` guideline covers
   authorization boundaries, evidence, external side effects, recovery, and handoff for
@@ -432,7 +432,7 @@ tbd setup --auto
   category, and generated skills include the updated claim, setup, sync-recovery, and
   GitHub collaboration procedures.
 
-### Security
+#### Security
 
 - **YAML parser hardening**: Resolution overrides update `js-yaml` to patched releases
   for CVE-2026-84375. `pnpm audit --prod` reports no runtime advisories, and the package
