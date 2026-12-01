@@ -1,6 +1,6 @@
 tbd_format: f08
-tbd_version: 0.10.0
-tbd_fallback_version: 0.10.0
+tbd_version: 0.12.0
+tbd_fallback_version: 0.11.0
 # tbd_upgrades: tbd versions that have run `tbd setup` in this repo (oldest first);
 # tbd_version above is the most recent. Informational; updated automatically by setup.
 # tbd_fallback_version is the one exact registry fallback for format-incompatible launchers.
@@ -54,6 +54,8 @@ tbd_upgrades:
     at: 2026-09-17T11:46:11.792Z
   - version: 0.10.0
     at: 2026-10-02T07:14:26.690Z
+  - version: 0.12.0
+    at: 2026-12-01T07:08:56.674Z
 display:
   id_prefix: tbd
 sync:
@@ -66,14 +68,15 @@ settings:
   use_gh_cli: true
 # Documentation cache: the docs tbd serves (guidelines, shortcuts, templates), synced
 # into the gitignored .tbd/docs/ cache. Managed with `tbd docs` (run `tbd docs --help`).
-# files: destination path (under .tbd/docs/) -> source docref. Common source forms:
+# files: additions and overrides for bundled docs, as destination -> source docref.
+# Destinations are relative to .tbd/docs/. Common source forms:
 #   - internal:<path>                          bundled with tbd (e.g. internal:guidelines/typescript-rules.md)
 #   - github:owner/repo@ref//path/to/file.md   a file in a git repo (gitlab: too; @ref optional)
 #   - https://host/path/file.md                a plain URL, kept verbatim
 #   Full docref grammar: `tbd docs show docref-format`.
 # lookup_path: doc lookup search order, like shell $PATH (earlier paths win).
-# Refresh the cache with `tbd docs sync`; it also auto-syncs when stale
-# (settings.doc_auto_sync_hours, default 24; 0 disables).
+# `tbd docs sync` and auto-sync (settings.doc_auto_sync_hours, default 24; 0 disables)
+# refresh the local cache without rewriting this config.
 docs_cache:
   files:
     references/tbd-docs.md: internal:tbd-docs.md
