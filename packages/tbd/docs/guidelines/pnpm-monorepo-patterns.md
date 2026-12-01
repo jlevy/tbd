@@ -2556,6 +2556,12 @@ than discovering them when users try to use the library in browser/edge contexts
 
 ## Supply-Chain Mitigation
 
+Projects that approve a standing first-party exemption should record its package names
+and dependency scope in `SUPPLY-CHAIN-SECURITY.md` and apply the matching
+`minimumReleaseAgeExclude` entries.
+See [First-Party Packages](supply-chain-hardening.md#first-party-packages) for approval,
+shared-dependency effects, and tool-specific controls.
+
 Supply-chain hardening applies to **every repo, not just new monorepos**, so the full
 policy and hands-on enforcement now live in a standalone guideline:
 **`tbd guidelines supply-chain-hardening`**. It covers the cross-ecosystem 14-day

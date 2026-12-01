@@ -437,6 +437,79 @@ function cloneRemote(fixture: Fixture, name: string): string {
   return clone;
 }
 
+describe('tbd sync after a failed fetch', () => {
+  it(
+    'fails if Git cannot fetch an incoming commit and succeeds after the lock clears',
+    async () => {
+      const fixture = await initRepo();
+      const other = cloneRemote(fixture, 'other');
+      const localTip = () => git(fixture.dir, 'rev-parse', 'refs/heads/tbd-sync');
+      const initialTip = localTip();
+      runTbd(other, ['create', 'Remote issue']);
+      runTbd(other, ['sync', '--issues']);
+      const remoteTip = git(fixture.origin, 'rev-parse', 'refs/heads/tbd-sync');
+      expect(remoteTip).not.toBe(initialTip);
+
+      const lock = git(
+        fixture.dir,
+        'rev-parse',
+        '--path-format=absolute',
+        '--git-path',
+        'refs/remotes/origin/tbd-sync.lock',
+      );
+      await writeFile(lock, '', { flag: 'wx' });
+      try {
+        const blocked = spawnTbd(fixture.dir, ['sync', '--issues']);
+        expect(blocked.status).not.toBe(0);
+        expect(blocked.stderr).toContain('Failed to fetch origin/tbd-sync');
+        expect(blocked.stdout).not.toContain('Already in sync');
+        expect(localTip()).toBe(initialTip);
+      } finally {
+        await rm(lock);
+      }
+
+      runTbd(fixture.dir, ['sync', '--issues']);
+      expect(localTip()).toBe(remoteTip);
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    'requires explicit publication when the remote branch was deleted and no push runs',
+    async () => {
+      const fixture = await initRepo();
+      const localTip = git(fixture.dir, 'rev-parse', 'refs/heads/tbd-sync');
+      git(fixture.origin, 'update-ref', '-d', 'refs/heads/tbd-sync');
+
+      const blocked = spawnTbd(fixture.dir, ['sync', '--issues']);
+      expect(blocked.status).not.toBe(0);
+      expect(blocked.stderr).toContain('Remote branch origin/tbd-sync does not exist');
+      expect(blocked.stderr).toContain('tbd sync --push');
+      expect(blocked.stdout).not.toContain('Already in sync');
+      expect(git(fixture.dir, 'rev-parse', 'refs/heads/tbd-sync')).toBe(localTip);
+      expect(git(fixture.dir, 'ls-remote', 'origin', 'refs/heads/tbd-sync')).toBe('');
+
+      runTbd(fixture.dir, ['sync', '--push']);
+      expect(git(fixture.origin, 'rev-parse', 'refs/heads/tbd-sync')).toBe(localTip);
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    'does not report in sync when the remote cannot be verified and no push runs',
+    async () => {
+      const fixture = await initRepo();
+      git(fixture.dir, 'remote', 'set-url', 'origin', join(fixture.dir, 'missing.git'));
+
+      const blocked = spawnTbd(fixture.dir, ['sync', '--issues']);
+      expect(blocked.status).not.toBe(0);
+      expect(blocked.stderr).toContain('Failed to fetch origin/tbd-sync');
+      expect(blocked.stdout).not.toContain('Already in sync');
+    },
+    TIMEOUT_MS,
+  );
+});
+
 /** Run the built CLI without waiting, so two can overlap. */
 function startTbd(
   cwd: string,

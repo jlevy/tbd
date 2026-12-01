@@ -3,16 +3,19 @@
 ## 0.12.0
 
 This release adds a bead review queue, an opt-in `pr-delivery` policy, and a Workmap
-view in `tbd web`. It also keeps doc refreshes from rewriting tracked configuration,
-makes sync previews read-only, and adds guidance for collaborators who claim beads at
-the same time. Existing projects can upgrade in place.
-The repository format remains `f08` and the generated agent integration format remains
-`f100`.
+view in `tbd web`. It also hardens agent hook startup, keeps doc refreshes from
+rewriting tracked configuration, and verifies concurrent fetch recovery before reporting
+sync success.
+The repository data format remains `f08`; generated agent integrations move
+to `f101`.
 
 ### Upgrade
 
-Once the release meets your package cool-off policy, install it and run setup from each
-project’s root to refresh its managed agent files and bundled guidelines.
+After 0.12.0 is published and meets your package cool-off policy, upgrade every client
+that writes agent surfaces before regenerating and committing `f101` files.
+Ordinary `f08` bead work remains compatible with older `f08` clients.
+Install the release, then run setup from each project’s root to refresh its managed
+agent files and bundled guidelines.
 
 ```bash
 npm install -g --ignore-scripts \
@@ -27,10 +30,23 @@ In a project with `github-editing: granted`, agents now ask once before opening 
 request did not ask for; `tbd policy grant pr-delivery` lets them deliver without
 asking.
 
-If teammates still run 0.11.0, their `tbd setup --auto` removes the `pr-delivery` rule
-from the `AGENTS.md` block, and 0.12.0’s `tbd doctor` then reports the block stale.
-0.11.0 keeps a recorded `pr-delivery` grant, lists it as an unknown policy, and writes
-the policy block in the same order as 0.12.0.
+Ordinary setup with the published 0.11.0 client refuses `f101` skills before rewriting
+hooks. The selective Codex exception and repair are described under Known Issues.
+
+Setup records the running release separately from its compatible fallback, which is
+pinned to the already-published, aged 0.11.0 release.
+Downstream setup checks for `f101` must compare `.tbd/config.yml`’s
+`tbd_fallback_version` with `config.tbdFallbackVersion` in the installed `get-tbd`
+package manifest. Checks for legacy `f100` setup output retain their installed-version
+comparison. When a hook uses a local or fallback CLI older than 0.12.0, it requests safe
+brief orientation to avoid that client’s mutating full docs refresh.
+Existing custom `.tbd/PRIME.md` text is preserved.
+Use 0.12.0 for full orientation and the review queue.
+
+Codex hooks now resolve the nearest Git root under its default project markers, and
+setup installs their wrappers there.
+Windows Codex hooks require Node and Bash on PATH. After setup changes an installed
+command, run `/hooks` to review the updated hooks before relying on them.
 
 Use 0.12.0 for review operations and for closing or reopening a bead with review
 history. Older `f08` clients preserve review fields on ordinary edits but do not
@@ -82,6 +98,24 @@ can now be false where 0.11.0 reported true.
 
 #### Fixes
 
+- **Hook startup and reminders**: session and closing scripts find their repository from
+  their installed location and report failures instead of silently skipping work.
+  Closing reminders recognize pushes with Git options and literal supported-shell
+  wrappers, including `git -C dir push` and `bash -c "git push"`.
+- **Node and PATH diagnosis**: hooks preserve the session’s PATH priority instead of
+  putting `/usr/local/bin` first, so an older Node there no longer shadows the selected
+  runtime. Unsupported runtimes get an explicit Node 22.12.0 requirement before a CLI
+  probe or registry fallback.
+- **Codex hook boundaries**: Git-root wrappers keep a nested directory without its own
+  Git repository from supplying the project’s hook script.
+  Setup refreshes recognized managed commands and removes duplicate managed handlers
+  while preserving unrelated hooks.
+- **Concurrent-fetch recovery**: after a failed fetch, full sync accepts a verified
+  matching remote tip or a successful push of queued local work.
+  If neither can be verified, it exits nonzero with a retry message instead of reporting
+  “Already in sync”. It also fails explicitly when the remote branch is known to be
+  absent and stale local tracking state would suppress a push.
+  Choose `tbd sync --push` only if you intend to republish the branch.
 - **Concurrent stale-lock recovery**: waiting commands retry when another process
   replaces a legacy lock owner file during recovery, instead of aborting with a
   filesystem type error.
@@ -132,8 +166,8 @@ can now be false where 0.11.0 reported true.
 #### Security
 
 - `pnpm-lock.yaml` is byte-identical to v0.11.0, so the resolved dependency tree is
-  unchanged. The production audit reports no known vulnerabilities, and all 31 dependency
-  pins pass the 14-day age check.
+  unchanged. The production audit reports no known vulnerabilities.
+  All 31 dependency pins and the reviewed 0.11.0 fallback pass the 14-day age check.
 - GitHub Actions pins were updated under a
   [documented 14-day cool-off exception](https://github.com/jlevy/tbd/pull/329#issuecomment-6934985136).
   CI now runs with a read-only token by default and does not persist checkout
@@ -161,13 +195,27 @@ can now be false where 0.11.0 reported true.
 - Requests to read or work on a named Linear issue route through
   `tbd integration sync --pull --external` and then `tbd show`, using a local linked
   bead without writing to the tracker.
+- Supply-chain guidance defines opt-in first-party age exemptions with explicit
+  maintainer approval, registry and publisher verification, and named package scope.
+  Third-party dependencies keep the default cool-off unless separately approved; exact
+  pins, disabled install scripts, provenance checks, and audits still apply.
+  Package-manager examples preserve the surrounding age policy, including explicit uv
+  configuration files.
+
+#### Documentation
+
+- **Plan-command proposal**: the design describes plan annotations, validation,
+  interrupted-import recovery, and reservations shared across worktrees.
+  These remain proposed commands and future implementation work.
 
 ### Known Issues
 
-- `tbd sync` can print “Already in sync” and stay one commit behind when another
-  process, such as a concurrent `tbd doctor` or `git fetch`, moves the remote-tracking
-  ref during its fetch.
-  This is present in 0.11.0 and tracked as `tbd-h3ou`. Run `tbd sync` again to catch up.
+- **Older selective Codex setup**: 0.10.0 and 0.11.0 run with `--surfaces=codex` alone
+  do not inspect a stamped skill or `AGENTS.md`, so they can restore older scripts and
+  duplicate managed handlers despite `f101` skills elsewhere in the repository.
+  Upgrade every setup writer before selective setup.
+  If a selective downgrade occurred, rerun current `tbd setup --auto`, then review any
+  updated Codex hooks in `/hooks`.
 
 [Full commit history](https://github.com/jlevy/tbd/compare/v0.11.0...v0.12.0)
 

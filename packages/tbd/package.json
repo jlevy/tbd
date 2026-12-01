@@ -97,5 +97,8 @@
     "tsdown": "^0.20.1",
     "tsx": "^4.21.0",
     "vitest": "^4.0.0"
+  },
+  "config": {
+    "tbdFallbackVersion": "0.11.0"
   }
 }

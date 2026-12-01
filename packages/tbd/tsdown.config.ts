@@ -8,14 +8,14 @@ import { getGitVersion } from './scripts/git-version.mjs';
 // Full git-describe version, used for display/diagnostics (e.g. `tbd --version`).
 const version = getGitVersion();
 
-// Clean published semver from package.json, recorded once in repository config for
-// pinned `get-tbd@<version>` fallbacks. Unlike `version`, this is never a dev/dirty
-// git-describe string, and generated scripts do not embed it.
+// Published, compatible fallback reviewed before this release and past the cool-off.
+// Keep it independent of the version being built, which may not yet be on npm.
+// The package-age gate checks this pin alongside dependencies.
 const pinnedVersion = (
   JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as {
-    version: string;
+    config: { tbdFallbackVersion: string };
   }
-).version;
+).config.tbdFallbackVersion;
 
 // Common options for ESM-only build
 const commonOptions = {
