@@ -244,9 +244,9 @@ Two job-design rules that are routinely missed:
 
 A gate whose correctness depends on cache state is not reproducible, and a poisoned
 cache turns into a mystery rather than a failure.
-A complete key selects compatible contents; it does not establish their trust.
-Before restoring, check every workflow and job that can write to the shared cache scope
-and the inputs those writers consume.
+A complete key selects compatible contents.
+Establish their trust before restoring by checking every workflow and job that can write
+to the shared cache scope and the inputs those writers consume.
 Keep lockfile and dependency-integrity verification enabled on cache hits too.
 
 - **Cache third-party dependencies and their build outputs only.** Leave out the
@@ -256,7 +256,7 @@ Keep lockfile and dependency-integrity verification enabled on cache hits too.
   Leave out tools and other executables the job runs: a restored binary skips the
   pinned, verified install that should have produced it.
   Exclude credentials, tokens, authentication configuration, and confidential data from
-  cache paths; eligible pull requests can read base-branch caches.
+  cache paths. Eligible pull requests can read base-branch caches.
 - **Key each cache by every input its build depends on.** Lockfile hash, operating
   system, architecture, toolchain, and feature set: every matrix value that changes the
   build. Cache entries are immutable, so legs that share a key race to save it, the first
@@ -278,15 +278,19 @@ Keep lockfile and dependency-integrity verification enabled on cache hits too.
   as required by `release-engineering-rules`. On GitHub, require effective
   `cache-mode: none` for release jobs, including artifact producers.
   Scoped cache tokens enforce access to GitHub Actions cache storage, including setup
-  actions that use it; check other cache backends separately.
+  actions that use it.
+  Check other cache backends separately.
 - **Enforce the effective configuration with an allowlist.** A workflow checker should
   resolve workflow defaults, job overrides, and reusable-workflow caller limits and
-  requested modes. A callee cannot request capabilities beyond an explicit caller limit;
-  `read` and `write-only` are distinct capabilities, not an ordered scale.
+  requested modes. Give low-trust reusable callers an explicit `cache-mode: read` or
+  `none` cap on the calling job.
+  Without an explicit cap, a callee can request writes despite the caller’s trigger
+  default. Compare read and write capabilities independently, including the disjoint
+  `read` and `write-only` modes.
   Check implicit caching in setup actions as well as explicit cache steps, paths, keys,
   and save conditions.
   Accept only known keys and values and fail on configuration the checker cannot
-  resolve; a test for a forbidden literal misses the same value written as an expression
+  resolve. A test for a forbidden literal misses the same value written as an expression
   (`${{ true }}`).
 
 This dependency-cache excerpt assumes `main` is the default branch and `DEPS_DIR`
@@ -449,7 +453,6 @@ Unless the workflow says otherwise, that run keeps going, and under a concurrent
 limit it delays the run people are waiting for.
 As an illustration, a cross-platform matrix with 12 minutes of runner work could take 64
 minutes from push to verdict when earlier, superseded runs occupy the runners.
-These figures illustrate queueing, not measurements from a project.
 
 Let the outer validation workflow own supersession.
 At workflow scope in `.github/workflows/ci.yml`, for validation only:
@@ -463,14 +466,14 @@ concurrency:
 
 - **Key by a unique workflow namespace and pull-request number.** GitHub’s groups are
   repository-wide and case-insensitive.
-  Use a different fixed namespace for each outer workflow file; display names
-  (`github.workflow`) need not be unique.
+  Use a different fixed namespace for each outer workflow file.
+  Display names (`github.workflow`) can collide.
   A branch-name key lets fork pull requests that share a name such as `patch-1` cancel
   each other. Use the same event predicate for grouping and cancellation: only
-  `pull_request` validation enters `pr-*`; every other event, including
+  `pull_request` validation enters `pr-*`. Every other event, including
   `pull_request_target`, enters the separate `run-*` namespace.
 - **Keep reusable callees out of the caller’s group.** A reusable workflow inherits the
-  caller’s `github.workflow`; repeating its concurrency key can cancel its own caller.
+  caller’s `github.workflow`. Repeating its concurrency key can cancel its own caller.
   Let the outer caller control supersession.
   Any independent concurrency control in a callee or job needs its own namespace,
   including distinct invocation or matrix identities where calls must run independently.
@@ -486,8 +489,8 @@ concurrency:
   per-run validation example to release orchestration.
   Attempts for the same resolved release identity must share a non-cancelling lock or
   group, separate from CI, as required by `release-engineering-rules`. Check
-  pending-queue behavior and recovery too; `cancel-in-progress: false` alone does not
-  preserve every pending attempt.
+  pending-queue behavior and recovery too.
+  `cancel-in-progress: false` alone does not preserve every pending attempt.
   A publish stopped partway can leave half a release on a registry, under a version
   number that cannot be reused.
 - **Push when a branch is ready to test.** Cancellation recovers what a superseded run
@@ -496,7 +499,8 @@ concurrency:
 - **Judge CI health by time from push to verdict and by the share of superseded runs.**
   Record the observation window and run count, and report queue time and time spent
   after supersession separately from job execution time.
-  Job durations measure the work; they do not show the queueing that delays a verdict.
+  Job durations measure the work.
+  Report queueing separately to explain verdict delays.
 
 See GitHub’s
 [concurrency reference](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
@@ -510,9 +514,10 @@ for six hours before anyone sees a failure.
 
 Give every runner-executed job a timeout derived from its recorded durations and record
 the derivation beside the value.
-A multiple of a high percentile over a stated window, rounded up, stops a hang without
-failing a slow but healthy run; give short jobs a floor, since their setup time varies
-more than their work.
+A multiple of a high percentile over a stated window, rounded up, gives measured
+headroom to reduce false timeouts on healthy runs.
+The finite bound limits time spent on a hang.
+Give short jobs a floor, since their setup time varies more than their work.
 
 ```yaml
 test:
@@ -528,17 +533,18 @@ test:
   toolchain, and matrix configuration for complete healthy jobs with caching disabled or
   confirmed misses. Keep different configurations separate and cover the slowest
   supported leg. Exclude queue time, cancelled or superseded jobs, hangs, and
-  infrastructure failures from the healthy-duration percentile; report those separately.
-  A timeout fitted to cache hits fails the gate when the cache misses, so cache state
-  decides the result.
+  infrastructure failures from the healthy-duration percentile.
+  Report those separately.
+  A cache miss can exceed a limit fitted to cache hits, making cache state affect the
+  result.
 - **Use a provisional bound for a new job.** Base it on cold-path trials or comparable
   jobs, label the evidence and uncertainty, and replace it once a representative sample
-  exists. A small sample’s p95 is not a reliable bound on rare healthy runs.
+  exists. A small sample leaves uncertainty about rare healthy runs.
 - **Check runner jobs inside reusable workflows.** GitHub does not accept
   `timeout-minutes` on a job that calls a reusable workflow with `uses`. The workflow
   checker must follow the pinned callee and require timeouts on its runner-executed
-  jobs, including nested calls; an external definition it cannot verify is an evidence
-  gap, not proof of coverage.
+  jobs, including nested calls.
+  Record an evidence gap for any external definition the checker cannot verify.
   See the
   [supported caller-job keywords](https://docs.github.com/en/actions/reference/workflows-and-actions/reusing-workflow-configurations#supported-keywords-for-jobs-that-call-a-reusable-workflow)
   and
