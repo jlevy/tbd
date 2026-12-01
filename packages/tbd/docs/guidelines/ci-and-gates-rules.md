@@ -1,6 +1,6 @@
 ---
 title: CI and Quality Gate Rules
-description: How to wire a quality gate that actually holds—one entry point in two modes, thin workflows backed by tested project-native programs, negative probes, platform and feature coverage, packaged-artifact evidence, and least-privilege job authority
+description: How to wire a quality gate that actually holds—one entry point in two modes, thin workflows backed by tested project-native programs, negative probes, platform and feature coverage, packaged-artifact evidence, performance-only caches, superseded-run cancellation, measured job timeouts, and least-privilege job authority
 author: Joshua Levy (github.com/jlevy) with LLM assistance
 category: general
 ---
@@ -240,9 +240,59 @@ Two job-design rules that are routinely missed:
   Pair it with a guard that asserts the boundary held—a dependency that reappears in a
   minimal build is the split silently coming undone.
 
-Make caches performance-only.
+## Make Caches Performance-Only
+
 A gate whose correctness depends on cache state is not reproducible, and a poisoned
 cache turns into a mystery rather than a failure.
+A cache is safe to restore when its key determines everything in it and none of it is
+the code under test.
+
+- **Cache third-party dependencies and their build outputs only.** Leave out the
+  workspace’s own crates or packages: they are stale by the next commit, so they cost
+  space and restore time for little gain, and a build tool that judges freshness by
+  timestamp can accept a restored output in place of the change under test.
+  Leave out tools and other executables the job runs: a restored binary skips the
+  pinned, verified install that should have produced it.
+- **Key each cache by every input its build depends on.** Lockfile hash, operating
+  system, architecture, toolchain, and feature set: every matrix value that changes the
+  build. Cache entries are immutable, so legs that share a key race to save it, the first
+  wins, and the others restore artifacts built for another configuration.
+- **Save from the default branch; pull requests only restore.** On GitHub a pull
+  request’s cache is visible only to that pull request, yet it counts against the
+  repository’s quota (10 GB by default, evicted least recently used first) and can push
+  out the default-branch entries every other run restores.
+  Gate the save on the trigger as well as the branch: the ref alone also matches
+  `pull_request_target` and `workflow_run` runs, which act for code from outside the
+  default branch, and GitHub’s read-only default for those runs ends wherever a workflow
+  declares `cache-mode: write`. Caching built into a setup action saves when its own
+  post step decides to; use separate restore and save steps where the save must be
+  gated.
+- **Never restore a cache in a release build.** A release runs rarely, so a cache saves
+  little, and the job holds publication credentials: whoever can write an entry the
+  release restores can run code with them.
+  On GitHub, declare `cache-mode: none` on the release workflow; the job’s cache token
+  enforces it, so it also covers caching built into setup actions.
+- **Enforce the shape with an allowlist.** A workflow checker should accept only known
+  keys and values on a cache step and fail on any step it cannot parse; a test for a
+  forbidden literal misses the same value written as an expression (`${{ true }}`).
+
+```yaml
+- id: deps
+  uses: actions/cache/restore@<40-hex> # v4
+  with:
+    path: ${{ env.DEPS_DIR }} # third-party builds only
+    key: deps-${{ runner.os }}-${{ matrix.toolchain }}-${{ matrix.features }}-${{ hashFiles('Cargo.lock') }}
+# ... build and test ...
+- if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+  uses: actions/cache/save@<40-hex> # v4
+  with:
+    path: ${{ env.DEPS_DIR }}
+    key: ${{ steps.deps.outputs.cache-primary-key }}
+```
+
+See GitHub’s
+[dependency caching reference](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching)
+for cache scopes and `cache-mode`.
 
 ## Treat Each Shipped Package as an Entry Point
 
@@ -373,12 +423,76 @@ Generalize the rule: any ambient variable that redirects a tool’s target—`GI
 `HOME`, registry and cache overrides, `NODE_OPTIONS`—is an input the gate must control
 rather than inherit.
 
-## Raise Gate Timeouts Only With a Recorded Measurement
+## Cancel Superseded Pull-Request Runs, Never Default-Branch or Release Runs
+
+A push to a pull request makes the previous push’s run obsolete: nobody acts on a
+verdict for a commit that is no longer the head.
+Unless the workflow says otherwise, that run keeps going, and under a concurrent-job
+limit it delays the run people are waiting for.
+In one project where quick pushes to stacked pull requests each started a full
+cross-platform matrix, 40% of pull-request runs were superseded before they finished,
+1,256 of 7,812 job-minutes were spent after supersession, and the 95th-percentile time
+from push to verdict was 64 minutes for about 12 minutes of work.
+
+Give each workflow one concurrency group per pull request, and cancel in progress only
+for pull-request events:
+
+```yaml
+concurrency:
+  # One group per pull request; every other run gets a group of its own.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+```
+
+- **Key by workflow and pull-request number.** GitHub’s groups are repository-wide, so a
+  key without the workflow name lets two workflows on one pull request cancel each
+  other, and a branch-name key lets fork pull requests that share a name such as
+  `patch-1` cancel each other.
+- **Never cancel or replace a default-branch run.** It is the only verdict its commit
+  gets, and release gates read it.
+  A shared group is unsafe even with `cancel-in-progress: false`: by default a group
+  holds one pending run, so each new run replaces the pending one, and a scheduled run
+  and a manual run displace each other.
+  A group per run (`github.run_id`) avoids both.
+- **Never cancel a release or publish run, and never share its group with CI.** A
+  publish stopped partway can leave half a release on a registry, under a version number
+  that cannot be reused.
+- **Push when a branch is ready to test.** Cancellation recovers what a superseded run
+  had left to do, not the runner time it already spent.
+  On a stack, batch the edits so each layer runs once per state worth testing.
+- **Judge CI health by time from push to verdict and by the share of superseded runs.**
+  Job durations measure the work; they do not show the queueing that turned 12 minutes
+  of work into a 64-minute wait.
+
+## Give Every Job a Measured Timeout
+
+A job without a timeout runs until the platform stops it: 360 minutes on GitHub Actions.
+A hung test or a stalled download then holds a runner, and the runs queued behind it,
+for six hours before anyone sees a failure; in the project above, one hung job did
+exactly that.
+
+Give every job a timeout derived from its recorded durations and record the derivation
+beside the value.
+A multiple of a high percentile over a stated window, rounded up, stops
+a hang in a fraction of the default without failing a slow but healthy run; give short
+jobs a floor, since their setup time varies more than their work.
+
+```yaml
+test:
+  # 3x the slowest leg's p95 (14 min over the 30 days to 2026-12-01, cache disabled),
+  # rounded up.
+  timeout-minutes: 45
+```
+
+- **Measure the cache-miss path.** A timeout fitted to cache hits fails the gate when
+  the cache misses, so cache state decides the result.
+- **Check it.** Have the workflow checker fail any job without a timeout, so a new job
+  lands with one.
 
 Raise a timeout only where it is genuinely tight, scope the raise to where it applies,
 and record the measurement that forced it.
 A global raise masks hangs everywhere else, which is the failure mode timeouts exist to
-catch. `general-testing-rules` carries the rule and a worked example.
+catch. `general-testing-rules` carries the rule for test timeouts and a worked example.
 
 ## Minimize Workflow Permissions and Pin Actions by Commit SHA
 
