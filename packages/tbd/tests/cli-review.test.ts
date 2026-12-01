@@ -465,8 +465,7 @@ it('reports successful upstream rejections and failed selected dependents withou
   tbd(['start', unrelatedDependent]);
   const downstreamBefore = show(downstream);
   const unrelatedBefore = show(unrelated);
-  const upstreamPath = await storedPath(upstream);
-  const upstreamInternal = upstreamPath.split('/').at(-1)!.replace(/\.md$/, '');
+  const upstreamInternal = resolveToInternalId(upstream, await loadIdMapping(storeDir()));
   const realWrite = storage.writeIssue;
   const init = vi.spyOn(errors, 'requireInit').mockResolvedValue(repo);
   const writes = vi
@@ -504,11 +503,17 @@ it('reports successful upstream rejections and failed selected dependents withou
   expect(show(unrelated)).toEqual(unrelatedBefore);
 });
 
-it('validates appended rejection notes for every target before previews or writes', () => {
+it('validates appended rejection notes for every target before previews or writes', async () => {
   const first = create('Notes preflight first');
   const second = create('Notes preflight second');
   tbd(['review', 'request', first, second]);
-  tbd(['update', second, '--notes', 'x'.repeat(50_000)]);
+  const notesPath = join(repo, 'preflight-notes.txt');
+  await writeFile(notesPath, 'x'.repeat(50_000));
+  try {
+    tbd(['update', second, '--notes-file', notesPath]);
+  } finally {
+    await rm(notesPath, { force: true });
+  }
   const before = [show(first), show(second)];
   for (const preview of [[], ['--dry-run']]) {
     expect(

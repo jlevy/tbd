@@ -1918,7 +1918,6 @@ import {
   WORKTREE_DIR_NAME,
   LEGACY_WORKTREE_DIR,
   TBD_DIR,
-  DATA_SYNC_DIR,
   DATA_SYNC_DIR_NAME,
   SYNC_BRANCH,
   resolveSharedTbdPaths,
@@ -2377,6 +2376,7 @@ export async function pushFreshOrphan(
   }
 }
 
+// Git tree paths and pathspecs always use forward slashes.
 const DATA_SYNC_RELATIVE_PATH = `${TBD_DIR}/${DATA_SYNC_DIR_NAME}`;
 const GIT_PATH_BATCH_SIZE = 128;
 
@@ -3050,7 +3050,7 @@ async function readBranchIssues(baseDir: string, ref: string): Promise<Issue[]> 
       '--name-only',
       ref,
       '--',
-      `${DATA_SYNC_DIR}/issues/`,
+      `${DATA_SYNC_RELATIVE_PATH}/issues/`,
     );
   } catch {
     return [];
@@ -3070,7 +3070,12 @@ async function readBranchIssues(baseDir: string, ref: string): Promise<Issue[]> 
 /** Read the ID mapping from a git ref's ids.yml (empty if absent). */
 async function readBranchMapping(baseDir: string, ref: string): Promise<IdMapping> {
   try {
-    const content = await git('-C', baseDir, 'show', `${ref}:${DATA_SYNC_DIR}/mappings/ids.yml`);
+    const content = await git(
+      '-C',
+      baseDir,
+      'show',
+      `${ref}:${DATA_SYNC_RELATIVE_PATH}/mappings/ids.yml`,
+    );
     return parseIdMappingFromYaml(content);
   } catch {
     return { shortToUlid: new Map(), ulidToShort: new Map() };
@@ -3100,7 +3105,7 @@ export async function mergeBeadAcrossRefs(
   oursRef: string,
   theirsRef: string,
 ): Promise<MergeResult | null> {
-  const path = `${DATA_SYNC_DIR}/issues/${issueId}.md`;
+  const path = `${DATA_SYNC_RELATIVE_PATH}/issues/${issueId}.md`;
 
   const ours = parseIssue(await git('-C', repoDir, 'show', `${oursRef}:${path}`));
 
@@ -3222,7 +3227,7 @@ export async function resolveBridgeConflicts(
     '--name-only',
     '--diff-filter=U',
     '--',
-    `${DATA_SYNC_DIR}/bridge`,
+    `${DATA_SYNC_RELATIVE_PATH}/bridge`,
   );
   const paths = conflictedList
     .split('\n')
@@ -3336,7 +3341,15 @@ export async function rescueUnrelatedHistory(
     // outside it is dirty, do not auto-commit foreign changes; refuse clearly.
     // Let git do the filtering (an exclude pathspec) rather than parse porcelain.
     const foreign = (
-      await git('-C', worktreePath, 'status', '--porcelain', '--', '.', `:!${DATA_SYNC_DIR}`)
+      await git(
+        '-C',
+        worktreePath,
+        'status',
+        '--porcelain',
+        '--',
+        '.',
+        `:!${DATA_SYNC_RELATIVE_PATH}`,
+      )
     ).trim();
     if (foreign) {
       throw new Error(
@@ -3462,7 +3475,7 @@ export async function countRemoteIssues(
 
     // Count issue files in the issues directory
     // Uses path constants to avoid hardcoded paths
-    const issuesDir = `${TBD_DIR}/${DATA_SYNC_DIR_NAME}/issues/`;
+    const issuesDir = `${DATA_SYNC_RELATIVE_PATH}/issues/`;
     const lines = output.split('\n').filter(Boolean);
     const issueCount = lines.filter(
       (line) => line.startsWith(issuesDir) && line.endsWith('.md'),
@@ -3767,7 +3780,7 @@ export async function migrateDataToWorktree(
           worktreePath,
           'ls-files',
           '--error-unmatch',
-          join(TBD_DIR, DATA_SYNC_DIR_NAME, 'issues', file),
+          `${DATA_SYNC_RELATIVE_PATH}/issues/${file}`,
         )
           .then(() => true)
           .catch(() => false);
