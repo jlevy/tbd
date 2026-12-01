@@ -1,5 +1,39 @@
 # get-tbd
 
+## 0.12.1
+
+This patch updates the bundled CI, release, and pull-request review guidance.
+Repository data uses format `f08`, and generated agent integrations use `f101`.
+
+### Upgrade
+
+After the release meets your package cool-off policy, upgrade tbd and run
+`tbd setup --auto` in each project to refresh its bundled guidelines and installed
+skill.
+
+### What’s Changed
+
+#### Guidelines and Content
+
+- `ci-and-gates-rules` scopes superseded-run cancellation to pull-request validation,
+  serializes publication by release identity, and checks who can write to dependency
+  caches and which jobs can restore them.
+  It also covers measured runner timeouts, reusable workflow jobs, and the bounded waits
+  in publication jobs.
+- The pnpm, Bun, Electron, and Tauri release examples disable GitHub Actions caches for
+  release artifacts and link to the guidance on separating build and publication
+  authority.
+- `review-and-merge-prs` checks overlapping changes against the current target tip and
+  PR head before each merge.
+
+#### Security
+
+- The dependency lockfile matches v0.12.0, and the production audit reported zero
+  advisories. The full audit added a moderate `minimatch` advisory in lint and coverage
+  tooling. [Advisory](https://github.com/advisories/GHSA-c859-jr93-m5j4)
+
+[Full commit history](https://github.com/jlevy/tbd/compare/v0.12.0...v0.12.1)
+
 ## 0.12.0
 
 This release adds a bead review queue, an opt-in `pr-delivery` policy, and a Workmap
