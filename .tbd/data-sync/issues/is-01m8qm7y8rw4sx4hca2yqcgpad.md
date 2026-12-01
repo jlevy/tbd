@@ -3,9 +3,9 @@ type: is
 id: is-01m8qm7y8rw4sx4hca2yqcgpad
 title: Prepare and validate the get-tbd v0.12.0 release candidate
 kind: task
-status: in_progress
+status: closed
 priority: 1
-version: 6
+version: 7
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -14,9 +14,14 @@ child_order_hints:
   - is-01m8qmm9c53r5yy4jy81wgqqfm
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-01T01:41:53.558Z
-updated_at: 2026-12-01T03:02:01.661Z
+updated_at: 2026-12-01T03:15:05.273Z
 started_at: 2026-12-01T01:41:54.158Z
+closed_at: 2026-12-01T03:15:05.272Z
+close_reason: "Prepared published release PR #341 at c0d6798c on integrated main 03d32742. Formal senior review and all exact-head CI passed (main 46560813720; candidate 46561484588), with all packed scenarios and downstream evidence recorded. The release PR is open for approval."
+resolution: null
+duplicate_of: null
 ---
 Refresh release PR #341 on main after the reviewed Phase 1 implementation in PR #347 and the doc-cache fix in PR #348. Review and explicitly triage remaining PRs and real release-blocking regressions. Update release notes and prove the packed upgrade gates for the candidate. PR: https://github.com/jlevy/tbd/pull/341. Integrated main: 03d32742cffe20ee84b970912c216bd2126195f0.
 
