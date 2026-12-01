@@ -3,9 +3,9 @@ type: is
 id: is-01m8qm7y8rw4sx4hca2yqcgpad
 title: Prepare and validate the get-tbd v0.12.0 release candidate
 kind: task
-status: closed
+status: in_progress
 priority: 1
-version: 7
+version: 9
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -16,10 +16,10 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-01T01:41:53.558Z
-updated_at: 2026-12-01T03:15:05.273Z
+updated_at: 2026-12-01T03:22:23.360Z
 started_at: 2026-12-01T01:41:54.158Z
-closed_at: 2026-12-01T03:15:05.272Z
-close_reason: "Prepared published release PR #341 at c0d6798c on integrated main 03d32742. Formal senior review and all exact-head CI passed (main 46560813720; candidate 46561484588), with all packed scenarios and downstream evidence recorded. The release PR is open for approval."
+closed_at: null
+close_reason: null
 resolution: null
 duplicate_of: null
 ---
