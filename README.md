@@ -110,6 +110,10 @@ prerequisites.
 ## Talking to Your Agent
 
 Your agent operates tbd on your behalf.
+By default it records key decisions that are likely to need your input or further
+review, even after implementation finishes.
+[Recording decisions and requesting review](packages/tbd/docs/tbd-docs.md#review).
+
 These examples show both small tasks and fuller workflows; the installed skill and
 [request vocabulary](packages/tbd/docs/shortcuts/standard/pr-review-workflows.md#request-vocabulary)
 provide the complete routing.
@@ -118,6 +122,7 @@ provide the complete routing.
 | --- | --- | --- |
 | “There’s a bug where …” | Creates a durable task | `tbd create "..." --type=bug` |
 | “Show my beads in a browser” | Starts the live, read-only viewer and keeps it running | `tbd web --open` |
+| “Build on your best guess; I’ll review that call later” | Records the outcome as pending review, so work that depends on it proceeds | `tbd review request <id>` |
 | “Plan a new feature” | Writes a spec before implementation | [`tbd shortcut new-plan-spec`](packages/tbd/docs/shortcuts/standard/new-plan-spec.md) |
 | “Review PR #N” | Publishes a review | [`tbd shortcut review-github-pr`](packages/tbd/docs/shortcuts/standard/review-github-pr.md) |
 | “Address the reviews on PR #N” | Fixes or dispositions the findings and verifies the result | [`tbd shortcut address-pr-review`](packages/tbd/docs/shortcuts/standard/address-pr-review.md) |
@@ -156,9 +161,10 @@ the repository’s default branch.
 `tbd policy show` explains the current settings.
 Without a grant, the agent asks when an action needs authorization.
 Unanswered merge policy means `confirm-every`; unanswered review requirements mean
-`standard`. `pr-delivery` is opt-in: with `autonomous`, work you ask for is delivered as
-a PR without a confirmation step, stacked when it builds on an unmerged PR and otherwise
-standalone; unanswered, the agent asks before opening a PR you did not request.
+`standard`. `pr-delivery` is opt-in: with `autonomous` and `github-editing` granted,
+work you ask for is delivered as a PR without a confirmation step, stacked when it
+builds on an unmerged PR and otherwise standalone; unanswered, the agent asks before
+opening a PR you did not request.
 
 Merge authorization and review requirements are separate: permission to merge does not
 waive review or validation.
@@ -327,6 +333,7 @@ tbd create "Fix login" --type=bug
 tbd show myapp-a1b2
 tbd start myapp-a1b2           # Claim work under the current agent identity
 tbd close myapp-a1b2 --reason="Fixed and verified"
+tbd review request myapp-c3d4  # Another outcome awaits sign-off; dependents may proceed
 tbd sync                      # Exchange bead state with the remote
 tbd web --open                # Live local viewer
 tbd status                    # Repository and installation status
@@ -383,7 +390,7 @@ Ask your agent to load a named document, or browse with `tbd shortcut --list`,
 
 <!-- BEGIN GENERATED shortcuts (regenerate: pnpm --filter get-tbd generate:readme) -->
 
-**Available shortcuts (43):**
+**Available shortcuts (44):**
 
 | Category | Shortcut | Purpose |
 | --- | --- | --- |
@@ -419,6 +426,7 @@ Ask your agent to load a named document, or browse with `tbd shortcut --list`,
 |  | [`code-cleanup-docstrings`](packages/tbd/docs/shortcuts/standard/code-cleanup-docstrings.md) | Review and add concise docstrings to major functions and types |
 |  | [`code-cleanup-tests`](packages/tbd/docs/shortcuts/standard/code-cleanup-tests.md) | Review and remove tests that do not add meaningful coverage |
 | **Session** | [`agent-handoff`](packages/tbd/docs/shortcuts/standard/agent-handoff.md) | Generate a concise handoff prompt for another coding agent to continue work |
+|  | [`coordinate-collaborators`](packages/tbd/docs/shortcuts/standard/coordinate-collaborators.md) | Opt-in claim protocol for several agents or people working in one clone or in separate clones |
 |  | [`delegate-to-subagents`](packages/tbd/docs/shortcuts/standard/delegate-to-subagents.md) | Delegate parts of any task to sub-agents on any platform. When to delegate and when not to, sizing, counts, and cost |
 |  | [`setup-github-cli`](packages/tbd/docs/shortcuts/standard/setup-github-cli.md) | Ensure GitHub CLI (gh) is installed and working |
 |  | [`setup-linear`](packages/tbd/docs/shortcuts/standard/setup-linear.md) | Set up the Linear integration end to end—the linear policy grant, first-time configuration for a repository with the epics selection as the default, or adding your own API key to a repository your team already configured |
@@ -441,7 +449,7 @@ Ask your agent to load a named document, or browse with `tbd shortcut --list`,
 | --- | --- | --- |
 | **General engineering** | [`general-eng-agent-principles`](packages/tbd/docs/guidelines/general-eng-agent-principles.md) | Core principles for AI agents acting as senior engineers |
 | **Cross-cutting engineering topics** | [`agent-model-tiers`](packages/tbd/docs/guidelines/agent-model-tiers.md) | Provider-neutral model tiers for delegated agent work |
-|  | [`agent-policy-grants`](packages/tbd/docs/guidelines/agent-policy-grants.md) | The single definition of the eight agent policies a project can grant (github-workflows, github-editing, github-merge, github-stacked-prs, subagents, pr-review-requirements, pr-delivery, linear) |
+|  | [`agent-policy-grants`](packages/tbd/docs/guidelines/agent-policy-grants.md) | The single definition of the eight agent policies a project can grant (github-workflows, github-editing, github-merge, github-stacked-prs, subagents, pr-review-requirements, linear, pr-delivery) |
 |  | [`agent-run-operations-rules`](packages/tbd/docs/guidelines/agent-run-operations-rules.md) | Launching, monitoring, and diagnosing long agent and batch runs |
 |  | [`backward-compatibility-rules`](packages/tbd/docs/guidelines/backward-compatibility-rules.md) | Guidelines for maintaining backward compatibility only for real consumers and data from released versions |
 |  | [`ci-and-gates-rules`](packages/tbd/docs/guidelines/ci-and-gates-rules.md) | How to wire a quality gate that actually holds |

@@ -120,6 +120,8 @@ const ISSUE_CHANGE_FIELD_ORDER = {
   deferred_until: true,
   hold: true,
   hold_until: true,
+  review: true,
+  review_changed_at: true,
   started_at: true,
   created_by: true,
   created_at: true,

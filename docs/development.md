@@ -127,6 +127,7 @@ pnpm --filter get-tbd exec vitest run \
 pnpm --filter get-tbd exec tryscript run tests/cli-web.tryscript.md
 pnpm --filter get-tbd qa:web-package
 pnpm --filter get-tbd qa:upgrade-package
+pnpm --filter get-tbd qa:web-workmap   # needs Chrome; set CHROME_PATH if not found
 ```
 
 The spawned-process acceptance test creates real writer and viewer clones, proves the
@@ -141,12 +142,25 @@ initialized repository and verifies that its self-contained page and APIs work w
 changing the source checkout.
 In a release job, `TBD_VERSION_OVERRIDE` also makes the proof require the packed CLI to
 report the exact package/tag version.
+The Workmap browser proof builds a disposable repository 50 beads past the 10,000-row
+served cap, serves it with the built CLI, and drives headless Chrome over the DevTools
+protocol. It checks keyboard expansion and focus, view and grouping round trips through
+the page address (including the default grouping under a filter), the page-window bound,
+and that a toggle or a one-bead live update rebuilds at most that card, and it prints
+the measured work for each step.
+It also checks the served-row notice, status words, literal group headings, text
+wrapping, the loading state of a Workmap link, expansion reset on a view change, the
+view chooser’s keyboard behavior, the fallback from a remembered grouping that no served
+bead states, and a second repository whose labels state over 200,000 distinct prefixes.
+Each navigation waits for the new document’s load event, so no check reads a page that
+is being replaced. It is a separate tier because it needs a local Chrome; run it after
+changing the Workmap.
 Design and implementation details are in
 [plan-2026-08-10-tbd-web-live-bead-view.md](project/specs/done/plan-2026-08-10-tbd-web-live-bead-view.md).
 
 ### Review and policy contracts across docs
 
-Like the `tbd web` interaction contract, three agent workflow contracts are stated in
+Like the `tbd web` interaction contract, four agent workflow contracts are stated in
 several packaged docs and must read the same everywhere.
 Each has one defining document; the others route to it or summarize it.
 Tests in `packages/tbd/tests/` pin them, and they need no build, so run them after any
@@ -183,18 +197,33 @@ pnpm --filter get-tbd exec vitest run \
   `stacked-prs`, both `create-or-update-pr` shortcuts, `setup-github-cli`, and the
   generated tbd block state the `github-stacked-prs` condition.
   The generated tbd block, both `create-or-update-pr` shortcuts, `stacked-prs`,
-  `delegate-to-subagents`, and every skill tier state the `pr-delivery: autonomous`
-  condition, and the guideline’s PR Delivery section states what it does not cover:
-  merging, review requirements, and repository settings, secrets, and workflows.
+  `delegate-to-subagents`, `setup-tbd`, and every skill tier state the
+  `pr-delivery: autonomous` condition, each time in a sentence that also requires
+  `github-editing` granted; where that sentence gives the stacked delivery shape, as in
+  the generated tbd block, both `create-or-update-pr` shortcuts, and `skill-baseline`,
+  it also names the `github-stacked-prs` condition; the README, CLI manual, and design
+  doc name `github-editing` wherever they summarize `autonomous`; and the guideline’s PR
+  Delivery section states what it does not cover: merging, review requirements, and
+  repository settings, secrets, and workflows.
   `tests/policy-grants-docs.test.ts` compares the guideline’s tables, custom-value
   examples, recommended set, and example block with the schema and renderer, and checks
-  those links, both conditions, the PR Delivery limits, and the setup questions in
-  `setup-tbd`. `setup-flows.test.ts` and `golden-output.test.ts` pin the route from
-  `tbd setup` output to `setup-tbd`. The README, CLI manual (`tbd-docs.md`), and design
-  doc (`tbd-design.md` §6.4.8–6.4.9) summarize the contract and link to the guideline.
+  those links, both conditions and the `github-editing` precondition, the PR Delivery
+  limits, and the setup questions in `setup-tbd`. `setup-flows.test.ts` and
+  `golden-output.test.ts` pin the route from `tbd setup` output to `setup-tbd`. The
+  README, CLI manual (`tbd-docs.md`), and design doc (`tbd-design.md` §6.4.8–6.4.9)
+  summarize the contract and link to the guideline.
   The design and CLI manual state that merge and review requirements are settable
   grants: the four `github-merge` values, and that no value weakens
   `pr-review-requirements`.
+- **Session closing and claims.** The Session Closing Protocol in `skill-baseline`
+  defines the session-end steps, including `tbd sync`, which no policy value stops.
+  Every skill tier, `tbd-prime`, and `tbd-closing` state them without a condition,
+  `agent-handoff` syncs before every handoff, and each tier, `tbd-prime`, and the
+  generated tbd block publish a claim with `tbd sync`. `coordinate-collaborators` is the
+  only document that says how claim visibility differs between linked worktrees and
+  separate clones; the tiers, `tbd-prime`, `agent-handoff`, and `delegate-to-subagents`
+  route to it. `tests/policy-grants-docs.test.ts` checks the sync step in each of those
+  docs, the claim sentence, the routes, and the shortcut’s clone rules.
 
 ### Developing external tracker integrations
 
@@ -297,7 +326,14 @@ git push --no-verify
 
 This repo enforces the **14-day package-age rule** documented in
 [`packages/tbd/docs/guidelines/pnpm-monorepo-patterns.md`](../packages/tbd/docs/guidelines/pnpm-monorepo-patterns.md#supply-chain-mitigation):
-do not install or upgrade to any package version less than 14 days old.
+do not install or upgrade to any package version less than 14 days old without a
+documented exception.
+A project may record a standing first-party exemption in `SUPPLY-CHAIN-SECURITY.md`,
+with the scope described in
+[First-Party Packages](../packages/tbd/docs/guidelines/supply-chain-hardening.md#first-party-packages).
+This repository’s package-age checker enforces the 14-day rule for declared direct
+dependencies. Adopting an exemption here also requires updating that checker to enforce
+the recorded scope.
 
 - `pnpm upgrade:check`, `pnpm upgrade`, and `pnpm upgrade:major` are wired to
   `ncu --cooldown 14`; they will refuse to bump to versions inside the window.

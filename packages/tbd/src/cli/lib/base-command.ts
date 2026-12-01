@@ -10,6 +10,7 @@ import type { CommandContext, OutputFormat } from './context.js';
 import { getCommandContext } from './context.js';
 import { OutputManager } from './output.js';
 import { CLIError } from './errors.js';
+import type { DocCacheLoadOptions } from '../../file/doc-cache.js';
 
 /**
  * Base class for all CLI command handlers.
@@ -22,6 +23,15 @@ export abstract class BaseCommand {
   constructor(command: Command) {
     this.ctx = getCommandContext(command);
     this.output = new OutputManager(this.ctx);
+  }
+
+  protected get docCacheOptions(): DocCacheLoadOptions {
+    return {
+      quiet: this.ctx.quiet,
+      onWarning: (message) => {
+        this.output.warn(message);
+      },
+    };
   }
 
   /**

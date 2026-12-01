@@ -6,50 +6,87 @@
  */
 
 import type { OutputManager } from './output.js';
-import type { SyncDocsResult } from '../../file/doc-sync.js';
+import {
+  displayDocSyncText,
+  formatUnbundledDocsWarning,
+  type SyncDocsResult,
+} from '../../file/doc-sync.js';
 import { FORK_DIR } from '../../lib/paths.js';
 import { readForkManifest } from '../../file/fork-manifest.js';
 import { computeForkDriftSummary } from '../../file/doc-fork.js';
+import { VERSION } from './version.js';
+
+/** The counts a docs-cache sync reports, and carries in `--json` output. */
+export interface DocSyncCounts {
+  added: number;
+  updated: number;
+  removed: number;
+  unbundled: number;
+}
+
+/** What a docs-cache sync would change, for a dry run. */
+export interface DocSyncPreview {
+  /** The dry-run line, such as `Would sync docs: +1 ~1 doc(s)`, or `Docs up to date`. */
+  action: string;
+  /** Whether a real sync would write anything. */
+  pending: boolean;
+  counts: DocSyncCounts;
+}
+
+export function docSyncCounts(result: SyncDocsResult): DocSyncCounts {
+  return {
+    added: result.added.length,
+    updated: result.updated.length,
+    removed: result.removed.length,
+    unbundled: result.unbundled.length,
+  };
+}
+
+/**
+ * The `+N ~N -N` doc counts, or `''` when no doc changes. One helper for the dry run
+ * and the real sync, so the preview reports the counts the real run prints.
+ */
+function docChangeSummary(result: SyncDocsResult): string {
+  const counts = [
+    ['+', result.added.length],
+    ['~', result.updated.length],
+    ['-', result.removed.length],
+  ] as const;
+  return counts
+    .filter(([, count]) => count > 0)
+    .map(([sign, count]) => `${sign}${count}`)
+    .join(' ');
+}
+
+function printUnbundledDocsWarning(output: OutputManager, result: SyncDocsResult): void {
+  if (result.unbundled.length > 0) {
+    output.warn(formatUnbundledDocsWarning(result.unbundled, VERSION));
+  }
+}
+
+export function printDocSyncWarnings(output: OutputManager, result: SyncDocsResult): void {
+  printUnbundledDocsWarning(output, result);
+  for (const err of result.errors) {
+    output.warn(
+      `Doc sync error: ${displayDocSyncText(err.path)}: ${displayDocSyncText(err.error)}`,
+    );
+  }
+}
 
 /** Print the result of a docs-cache sync (writes applied). */
 export function printDocSyncResult(output: OutputManager, result: SyncDocsResult): void {
-  const hasChanges =
-    result.added.length > 0 ||
-    result.updated.length > 0 ||
-    result.removed.length > 0 ||
-    result.pruned.length > 0;
-
-  if (!hasChanges) {
+  const summary = docChangeSummary(result);
+  if (summary) {
+    output.success(`Synced docs: ${summary} doc(s)`);
+  } else if (result.errors.length === 0 && result.unbundled.length === 0) {
     output.success('Docs up to date');
-    return;
   }
-
-  const parts: string[] = [];
-  if (result.added.length > 0) {
-    parts.push(`+${result.added.length}`);
-  }
-  if (result.updated.length > 0) {
-    parts.push(`~${result.updated.length}`);
-  }
-  if (result.removed.length > 0) {
-    parts.push(`-${result.removed.length}`);
-  }
-
-  if (parts.length > 0) {
-    output.success(`Synced docs: ${parts.join(' ')} doc(s)`);
-  }
-
-  if (result.pruned.length > 0) {
-    output.info(`Removed ${result.pruned.length} stale config entry/entries`);
-  }
-
-  for (const err of result.errors) {
-    output.warn(`Doc sync error: ${err.path}: ${err.error}`);
-  }
+  printDocSyncWarnings(output, result);
 }
 
 /** Print what a docs-cache sync would change (dry-run / status view). */
 export function printDocSyncStatus(output: OutputManager, result: SyncDocsResult): void {
+  printDocSyncWarnings(output, result);
   // This renderer writes a raw multi-line block to stdout, which under --json would
   // corrupt the machine-readable stream with a human banner whenever the docs cache
   // is stale (tbd-q5c7). The JSON document carries the sync state; the banner is
@@ -59,13 +96,12 @@ export function printDocSyncStatus(output: OutputManager, result: SyncDocsResult
   }
   const colors = output.getColors();
   const hasChanges =
-    result.added.length > 0 ||
-    result.updated.length > 0 ||
-    result.removed.length > 0 ||
-    result.pruned.length > 0;
+    result.added.length > 0 || result.updated.length > 0 || result.removed.length > 0;
 
   if (!hasChanges) {
-    output.success('Docs up to date');
+    if (result.errors.length === 0 && result.unbundled.length === 0) {
+      output.success('Docs up to date');
+    }
     return;
   }
 
@@ -79,9 +115,38 @@ export function printDocSyncStatus(output: OutputManager, result: SyncDocsResult
   if (result.removed.length > 0) {
     console.log(`  ${colors.error(`-${result.removed.length}`)} doc(s) to remove`);
   }
-  if (result.pruned.length > 0) {
-    console.log(`  ${colors.dim(`${result.pruned.length}`)} stale config entry/entries`);
+}
+
+/** What a docs-cache sync would write, as `printDocSyncResult` would then report it. */
+export function previewDocSync(result: SyncDocsResult): DocSyncPreview {
+  const summary = docChangeSummary(result);
+  const unchanged =
+    result.errors.length > 0 || result.unbundled.length > 0
+      ? 'No doc writes pending. Some docs could not be refreshed.'
+      : 'Docs up to date';
+  return {
+    action: summary ? `Would sync docs: ${summary} doc(s)` : unchanged,
+    pending: Boolean(summary),
+    counts: docSyncCounts(result),
+  };
+}
+
+/**
+ * Print a docs-cache dry run and return its preview. Text mode prints the preview line.
+ * Under `--json` nothing goes to stdout, so the caller can put the counts in its one
+ * result document. Errors go to stderr in both modes.
+ */
+export function printDocSyncDryRun(output: OutputManager, result: SyncDocsResult): DocSyncPreview {
+  const preview = previewDocSync(result);
+  if (!output.isJson) {
+    if (preview.pending) {
+      output.dryRun(preview.action, preview.counts);
+    } else {
+      output.success(preview.action);
+    }
   }
+  printDocSyncWarnings(output, result);
+  return preview;
 }
 
 /**

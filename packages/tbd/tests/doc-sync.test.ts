@@ -13,7 +13,7 @@ import {
   isDocsStale,
   mergeDocCacheConfig,
   internalDocExists,
-  pruneStaleInternals,
+  partitionUnbundledInternals,
 } from '../src/file/doc-sync.js';
 
 describe('doc-sync', () => {
@@ -261,30 +261,31 @@ describe('doc-sync', () => {
     });
   });
 
-  describe('pruneStaleInternals', () => {
+  describe('partitionUnbundledInternals', () => {
     it('keeps entries with existing internal sources', async () => {
       const config = {
         'shortcuts/standard/code-review-and-commit.md':
           'internal:shortcuts/standard/code-review-and-commit.md',
       };
 
-      const result = await pruneStaleInternals(config);
+      const result = await partitionUnbundledInternals(config);
 
-      expect(result.config['shortcuts/standard/code-review-and-commit.md']).toBe(
+      expect(result.files['shortcuts/standard/code-review-and-commit.md']).toBe(
         'internal:shortcuts/standard/code-review-and-commit.md',
       );
-      expect(result.pruned).toEqual([]);
+      expect(result.unbundled).toEqual([]);
     });
 
-    it('removes entries with non-existent internal sources', async () => {
+    it('sets aside unavailable internal sources without mutating the input', async () => {
       const config = {
         'stale/doc.md': 'internal:nonexistent/fake-doc.md',
       };
 
-      const result = await pruneStaleInternals(config);
+      const result = await partitionUnbundledInternals(config);
 
-      expect(result.config['stale/doc.md']).toBeUndefined();
-      expect(result.pruned).toContain('stale/doc.md');
+      expect(result.files['stale/doc.md']).toBeUndefined();
+      expect(result.unbundled).toEqual(['stale/doc.md']);
+      expect(config['stale/doc.md']).toBe('internal:nonexistent/fake-doc.md');
     });
 
     it('preserves URL sources without checking', async () => {
@@ -292,10 +293,10 @@ describe('doc-sync', () => {
         'external/doc.md': 'https://example.com/doc.md',
       };
 
-      const result = await pruneStaleInternals(config);
+      const result = await partitionUnbundledInternals(config);
 
-      expect(result.config['external/doc.md']).toBe('https://example.com/doc.md');
-      expect(result.pruned).toEqual([]);
+      expect(result.files['external/doc.md']).toBe('https://example.com/doc.md');
+      expect(result.unbundled).toEqual([]);
     });
 
     it('handles mixed configs correctly', async () => {
@@ -306,28 +307,14 @@ describe('doc-sync', () => {
         'external/doc.md': 'https://example.com/doc.md', // URL, always kept
       };
 
-      const result = await pruneStaleInternals(config);
+      const result = await partitionUnbundledInternals(config);
 
-      // Existing internal kept
-      expect(result.config['shortcuts/standard/code-review-and-commit.md']).toBe(
-        'internal:shortcuts/standard/code-review-and-commit.md',
-      );
-      // Non-existent internal pruned
-      expect(result.config['stale/doc.md']).toBeUndefined();
-      // URL preserved
-      expect(result.config['external/doc.md']).toBe('https://example.com/doc.md');
-      // Only stale entry in pruned list
-      expect(result.pruned).toEqual(['stale/doc.md']);
-    });
-
-    it('returns empty pruned list when nothing to prune', async () => {
-      const config = {
+      expect(result.files).toEqual({
+        'shortcuts/standard/code-review-and-commit.md':
+          'internal:shortcuts/standard/code-review-and-commit.md',
         'external/doc.md': 'https://example.com/doc.md',
-      };
-
-      const result = await pruneStaleInternals(config);
-
-      expect(result.pruned).toEqual([]);
+      });
+      expect(result.unbundled).toEqual(['stale/doc.md']);
     });
   });
 });

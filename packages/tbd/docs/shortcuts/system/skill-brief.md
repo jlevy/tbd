@@ -45,6 +45,8 @@ identity, and finally `<harness>@<host>`; inspect it with `tbd whoami`. Top-leve
 `sync --pull` updates issue Git only.
 Plain `tbd sync` also runs trackers according to `integrations.on_tbd_sync`; use
 `tbd integration status` for tracker health.
+When several collaborators may claim beads in parallel, follow
+`tbd shortcut coordinate-collaborators`.
 
 ## Quick Actions
 
@@ -55,6 +57,7 @@ Plain `tbd sync` also runs trackers according to `integrations.on_tbd_sync`; use
 | “Set up tbd” (also after upgrading tbd) | `tbd shortcut setup-tbd` |
 | Plan a feature | `tbd shortcut new-plan-spec` |
 | Set up Linear / add my Linear key | `tbd shortcut setup-linear` |
+| Read a Linear issue the user names or links | `tbd integration sync --pull --external <key or URL>`, then `tbd show <bead>` |
 | Commit code | `tbd shortcut code-review-and-commit` |
 | Create a PR | `tbd shortcut create-or-update-pr-simple` |
 | Stack dependent PRs | `tbd shortcut stacked-prs` |
@@ -73,17 +76,25 @@ Chained branch bases alone are not a formal GitHub stack; link and verify the PR
 `tbd shortcut stacked-prs` before creating a PR.
 
 Before a GitHub mutation, a merge, or a delegation, check grants with `tbd policy show`
-(rules: `tbd guidelines agent-policy-grants`). With `pr-delivery: autonomous`, deliver
-requested work as a PR without asking first, stacked or standalone by those rules.
+(rules: `tbd guidelines agent-policy-grants`). With `pr-delivery: autonomous` and
+`github-editing` granted, deliver requested work as a PR without asking first, stacked
+or standalone by those rules; without `github-editing`, ask before the first push.
 
 ## Session Protocol
+
+Record key decisions in beads by default when operator input or further review is likely
+to matter, even after implementation finishes.
+Keep each decision open when it needs an answer or approval before use.
+Use `tbd review request <id>` when the answer is ready for sign-off and the user has
+authorized provisional use by all dependents.
+See `review` in `tbd docs manual commands`.
 
 **Before ending ANY session:**
 
 1. Commit and push as separate commands: `git add <files>`, `git commit`, `git push`
 2. Watch CI: `gh pr checks <PR> --watch 2>&1`
-3. Update beads: `tbd close <id1> <id2> … --reason="..."` (bulk per shared reason, not a
-   loop)
+3. Update beads and close those ready to finalize with
+   `tbd close <id1> <id2> … --reason="..."` (one bulk call per shared reason)
 4. Sync: `tbd sync`
 5. Confirm CI passed before declaring “done”
 

@@ -16,6 +16,7 @@ import { parse as parseYaml } from 'yaml';
 import { sortKeys, stringifyYaml } from '../utils/yaml-utils.js';
 import { now } from '../utils/time-utils.js';
 import { git } from './git.js';
+import { assertRealDirectories, writeRegularFileAtomically } from './bounded-file.js';
 import type { Config, LocalState } from '../lib/types.js';
 import {
   ConfigSchema,
@@ -245,14 +246,15 @@ export async function writeConfig(baseDir: string, config: Config): Promise<void
   if (config.docs_cache && Object.keys(config.docs_cache).length > 0) {
     const docsCacheComment = `# Documentation cache: the docs tbd serves (guidelines, shortcuts, templates), synced
 # into the gitignored .tbd/docs/ cache. Managed with \`tbd docs\` (run \`tbd docs --help\`).
-# files: destination path (under .tbd/docs/) -> source docref. Common source forms:
+# files: additions and overrides for bundled docs, as destination -> source docref.
+# Destinations are relative to .tbd/docs/. Common source forms:
 #   - internal:<path>                          bundled with tbd (e.g. internal:guidelines/typescript-rules.md)
 #   - github:owner/repo@ref//path/to/file.md   a file in a git repo (gitlab: too; @ref optional)
 #   - https://host/path/file.md                a plain URL, kept verbatim
 #   Full docref grammar: \`tbd docs show docref-format\`.
 # lookup_path: doc lookup search order, like shell $PATH (earlier paths win).
-# Refresh the cache with \`tbd docs sync\`; it also auto-syncs when stale
-# (settings.doc_auto_sync_hours, default 24; 0 disables).
+# \`tbd docs sync\` and auto-sync (settings.doc_auto_sync_hours, default 24; 0 disables)
+# refresh the local cache without rewriting this config.
 `;
     content = content.replace('docs_cache:', docsCacheComment + 'docs_cache:');
   }
@@ -390,21 +392,15 @@ export async function readLocalState(baseDir: string): Promise<LocalState> {
 /**
  * Write local state to .tbd/state.yml
  *
- * Uses `atomically` for safe writes (atomic rename, auto parent-dir creation).
- * However, we intentionally guard against .tbd/ not existing: `atomically`
- * would auto-create it, which is wrong if baseDir is a subdirectory rather
- * than the true tbd root. Only `tbd init` (via initConfig) should create .tbd/.
+ * Requires a real .tbd directory and publishes without following a final link.
+ * Only `tbd init` (via initConfig) should create .tbd/.
  */
 export async function writeLocalState(baseDir: string, state: LocalState): Promise<void> {
-  // Guard: refuse to write if .tbd/ directory doesn't exist.
-  // Without this, `atomically` would auto-create .tbd/ in subdirectories,
-  // producing spurious directories that confuse findTbdRoot().
-  const tbdDir = join(baseDir, '.tbd');
   try {
-    await access(tbdDir);
+    await assertRealDirectories(baseDir, ['.tbd']);
   } catch {
     throw new Error(
-      `Cannot write state: .tbd/ directory does not exist at ${baseDir}. ` +
+      `Cannot write state: .tbd/ directory does not exist or is not a real directory at ${baseDir}. ` +
         `Run 'tbd init' first or ensure the correct tbd root is being used.`,
     );
   }
@@ -416,7 +412,7 @@ export async function writeLocalState(baseDir: string, state: LocalState): Promi
   const sorted = sortKeys(state as unknown as Record<string, unknown>, LOCAL_STATE_FIELD_ORDER);
   const yaml = stringifyYaml(sorted, { lineWidth: 0, sortMapEntries: false });
 
-  await writeFile(statePath, yaml);
+  await writeRegularFileAtomically(statePath, yaml);
 }
 
 /**

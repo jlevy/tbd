@@ -227,9 +227,20 @@ async function readLockOwner(lockPath: string): Promise<string | null> {
     }
     throw error;
   }
-  return readBoundedOwnerRecord(
-    ownerStat.isDirectory() ? join(ownerPath, LOCK_OWNER_RECORD_FILE) : ownerPath,
-  );
+  const ownerIsDirectory = ownerStat.isDirectory();
+  try {
+    return await readBoundedOwnerRecord(
+      ownerIsDirectory ? join(ownerPath, LOCK_OWNER_RECORD_FILE) : ownerPath,
+    );
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    // Another waiter can replace the lock generation between stat and read.
+    // A changed owner layout is not a stable observation for stale recovery.
+    if (ownerIsDirectory ? code === 'ENOTDIR' : code === 'EISDIR') {
+      return null;
+    }
+    throw error;
+  }
 }
 
 function createLockOwner(): LockOwnerRecord {

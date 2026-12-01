@@ -118,6 +118,7 @@ tbd start proj-1847                          # Claim under the resolved agent id
 ```bash
 tbd close proj-1847 --reason="Fixed in auth.ts, added retry logic"
 tbd close proj-1847 proj-1848 --reason="Both fixed"   # Several at once — never loop
+tbd review request proj-1849                 # Another outcome awaits sign-off
 tbd sync                                   # Push to remote
 ```
 
@@ -156,9 +157,16 @@ tbd sync                    # End of session
 
 ```
 open → in_progress → closed
-  ↓
-blocked/deferred
+            ↓          ↑ accept
+       review: pending
+            ↓ reject
+          open
+
+open or in_progress work can also be held (blocked, paused) or deferred.
 ```
+
+`review: pending` keeps the bead open while releasing the work it blocks; see
+[review](#review).
 
 ## Commands
 
@@ -190,8 +198,8 @@ Options:
 - `--policies <set>` - Record agent policy grants in `AGENTS.md`; implies `--auto`. The
   only set is `recommended`: the recommended value of each unanswered policy, as
   `tbd guidelines agent-policy-grants` defines it.
-  Answered policies keep their recorded values, and `linear`, which is outside the
-  recommended set, stays unanswered
+  Answered policies keep their recorded values, and `linear` and `pr-delivery`, which
+  are outside the recommended set, stay unanswered
 
 `--surfaces` controls only generated agent integration files.
 Setup still initializes or migrates configuration, refreshes the docs cache, and cleans
@@ -302,6 +310,7 @@ tbd list --label=urgent                     # With 'urgent' label
 tbd list --label=backend --label=api        # Multiple labels (AND)
 tbd list --parent=proj-x1y2                   # Children of an epic
 tbd list --spec=plan-2026-01-26-feature.md  # Linked to spec (gradual matching)
+tbd list --review=pending                   # Outcomes awaiting sign-off
 tbd list --sort=created                     # Sort by creation date
 tbd list --sort=updated                     # Sort by last update
 tbd list --limit=10                         # Limit results
@@ -325,6 +334,8 @@ Options:
 - `--spec <path>` - Filter by spec path (supports gradual matching: filename, partial
   path, or full path)
 - `--deferred` - Show only deferred issues
+- `--review <state>` - Filter by review state: `pending`. A misspelled value is an error
+  rather than an empty list
 - `--defer-before <date>` - Deferred strictly before this date.
   Beads with no `deferred_until` are excluded, since they are not deferred before
   anything
@@ -420,6 +431,8 @@ Options:
 - `--delegate <name>` - Set who is acting; this administrative write bypasses the
   `start` collision check
 - `--hold <state>` - Set `blocked`, `paused`, or `none`
+- `--review <state>` - Set `pending` or `none`. Sets only the field;
+  `tbd review request` also moves the work to `in_progress`
 - `--description <text>` - Set description
 - `--notes <text>` - Set working notes
 - `--notes-file <path>` - Set notes from file
@@ -468,6 +481,8 @@ Options:
 - `--duplicate-of <id>` - Required with `--as duplicate`
 - `--ignore-missing` - Skip unknown IDs instead of failing the batch
 
+Closing clears `review`: closing is the sign-off.
+
 ### reopen
 
 Reopen one or more closed issues — see **Bulk operations and the output contract**
@@ -502,10 +517,70 @@ Both commands accept multiple IDs and `--ignore-missing`; closed beads are repor
 skipped. Passing `hold_until` does not automatically clear a pause, so resume remains
 explicit.
 
+### review
+
+Record that work has an outcome awaiting sign-off, then accept or reject it:
+
+```bash
+tbd review request proj-a7k2                         # Dependents may proceed
+tbd review accept proj-a7k2                          # Sign off: close as completed
+tbd review reject proj-a7k2 --reason="Use option B"  # Reopen and list work at risk
+tbd list --review=pending                            # The review queue
+```
+
+- **request:** Sets `review: pending` and `status: in_progress`, and records
+  `started_at` if it is unset.
+  A blocker in review releases its outgoing `blocks` edges.
+  `tbd ready` offers each dependent when it meets the other readiness conditions.
+  The bead itself joins the sign-off queue.
+- **accept:** Clears `review` and closes the bead as completed.
+  `--reason` sets `close_reason`.
+- **reject:** Requires `--reason`. Clears `review`, reopens the bead with the reason
+  appended to `notes`, and so blocks its dependents again.
+  It also lists every dependent reachable through `blocks` edges that is already
+  `in_progress` or `closed`, since that work may have built on the rejected outcome
+  (`at_risk` in `--json` output).
+
+All three accept multiple IDs and `--ignore-missing`. A bead in the wrong state for the
+verb (closed, already pending, or not pending) is reported and skipped.
+Review operations check the selected issue file and bound records to 8 MiB each.
+Before rejecting an outcome, the command reads the records reachable through that bead’s
+outgoing `blocks` edges.
+Repair missing or unreadable records on that path before retrying.
+A leaf rejection needs only the selected record.
+
+Record key decisions in task beads by default when operator input or further review is
+likely to matter, even when implementation is complete.
+A public interface or a costly migration may need that record.
+Routine local choices can stay in the implementation bead’s notes.
+Record the question, what is at stake, the recommended or tentative answer, its
+rationale, and the reviewer when known.
+Link any work that needs the answer.
+
+Keep the decision open when it still needs an answer or approval before use.
+Use `tbd review request` when a tentative answer is ready for sign-off and the user has
+authorized provisional use by all dependents.
+The decision stays in the sign-off queue.
+Dependents may proceed once their other blockers clear.
+A decision with no dependents can enter review as soon as its answer is ready for
+sign-off. A task that requires final sign-off keeps a separate open approval blocker if
+other work may proceed provisionally.
+GitHub PR review uses `tbd shortcut pr-review-workflows`.
+
+Older f08 clients preserve the field on ordinary edits without understanding review.
+Use a review-aware client to close or reopen a bead with review history.
+A review-aware client reads a record closed by an older client as closed with no review.
+If an older client does both operations, the pending flag can survive the reopen.
+Sync orders competing review transitions by their own timestamps.
+Later unrelated edits leave the original sign-off order intact.
+When an offline workspace contains conflicting review outcomes without enough evidence
+to order them, sync keeps dependent work blocked and lists the conflict in the attic.
+
 ### Bulk operations and the output contract
 
-`close`, `reopen`, and `update` accept multiple IDs and process them together under a
-single lock. The output is designed so agents never need `2>&1 | tail -1`:
+`close`, `reopen`, `update`, `pause`, `resume`, and `review` accept multiple IDs and
+process them together under a single lock.
+The output is designed so agents never need `2>&1 | tail -1`:
 
 - **One summary line** on success, e.g. `✓ Closed 3, skipped 1 (already closed): …`,
   followed by a visible `• Unsynced changes — run tbd sync to publish.` hint.
@@ -518,8 +593,8 @@ single lock. The output is designed so agents never need `2>&1 | tail -1`:
   the IDs were given. `--dry-run` previews after resolution, reads, and state checks, so
   it shows exactly what a real run would write.
 
-- **Single-ID behavior is unchanged**: one ID behaves exactly as before (idempotent
-  close; reopening an already-open issue still errors).
+- **Single ID**: `close` and `reopen` given one ID keep a one-line result (closing a
+  closed issue succeeds; reopening an open issue is an error).
   The “already-done is a skip” rule applies only to multi-ID batches.
 
 - **`--quiet`** is silent on success and also suppresses incidental notices (worktree
@@ -549,13 +624,13 @@ shell.
 
 **Sync is stage-then-publish.** Every write lands in the local `tbd-sync` worktree
 immediately; nothing reaches the remote until you run `tbd sync`. There is no
-per-command auto-sync, and the legacy no-op `--no-sync` flag has been removed.
+per-command auto-sync.
 
 ### ready
 
 List issues ready to work on: `status` is open, no `delegate` or `hold` is set, any
-`deferred_until` has elapsed, and no non-closed blocker targets the bead.
-`assignee` records accountability and does not affect readiness.
+`deferred_until` has elapsed, and every blocker targeting the bead is closed or has
+`review: pending`. `assignee` records accountability and does not affect readiness.
 
 ```bash
 tbd ready                                   # All ready issues
@@ -571,7 +646,8 @@ Options:
 
 ### blocked
 
-List issues that are blocked by dependencies.
+List open work that has the explicit `blocked` status or a blocker that is neither
+closed nor pending review.
 
 ```bash
 tbd blocked                                 # All blocked issues
@@ -619,11 +695,10 @@ Subcommands:
 
 Manage issue dependencies.
 
-**Semantics:** `tbd dep add A B` means “A depends on B” (B must complete before A can
-start).
+`tbd dep add A B` makes A depend on B. B releases A when B closes or enters review.
 
 ```bash
-# proj-b3m9 depends on proj-a7k2 (a7k2 must be done first)
+# proj-b3m9 depends on the outcome of proj-a7k2.
 tbd dep add proj-b3m9 proj-a7k2
 # Output: ✓ proj-b3m9 now depends on proj-a7k2
 
@@ -667,6 +742,11 @@ Options:
 - `--push` - Push local issue changes only unless `--integrations` is also explicit
 - `--pull` - Pull remote issue changes only unless `--integrations` is also explicit
 - `--status` - Show docs and issue sync status without syncing.
+  It changes no tbd state: it takes no lock and prepares nothing, so a missing worktree
+  or a config that needs migrating stays as it is.
+  It reads the remote sync tip without writing a ref or `FETCH_HEAD`, and says when it
+  could not read the remote or could not fetch the tip’s commits, instead of reporting
+  the repository in sync.
   It never runs or checks external trackers; use `tbd integration status` for those
 - `--force` - Accepted for compatibility but currently has no effect; it does not
   overwrite conflicts (`tbd-s18s` tracks implementing or removing it)
@@ -680,6 +760,25 @@ Any `--push` or `--pull` selects issues and excludes trackers unless `--integrat
 also present. Direction flags cannot be combined with `--docs`.
 `tbd sync --integrations --status` currently selects no status surface, so use the
 standalone integration status command instead.
+
+`tbd sync --status --json` prints one document for the issue surface:
+- `synced` - True only when the remote’s tip was compared and nothing differs: no local
+  changes, and nothing to push or pull
+- `localChanges`, `remoteChanges` - Uncommitted changes in the sync worktree, and up to
+  ten commits waiting on the remote
+- `ahead`, `behind` - Commits to push and to pull
+- `remoteChecked` - Whether the remote answered with its sync branch tip, or that it has
+  no such branch
+- `remoteTip` - The tip that was read, or `null` when none was
+- `fetched` - Whether `ahead` and `behind` compare with that tip; with `fetched: false`
+  they compare with the last fetched remote-tracking ref, if there is one
+- `worktree` - The sync worktree’s health (`valid`, `missing`, `prunable`, or
+  `corrupted`); local changes are listed only when it is `valid`
+
+When the remote could not be read, or its tip’s commits could not be fetched, stderr
+also carries one JSON line with `remoteChecked`, `reason` (git’s message, on one line),
+and, for an unfetched tip, `remoteTip` and `fetched: false`.
+
 The global `--dry-run` also suppresses the folded tracker run; preview tracker work with
 `tbd --dry-run integration sync`.
 
@@ -797,8 +896,8 @@ Serve a live, read-only view of the bead graph in a local browser.
 The page uses the same local bead state, filter semantics, readiness rules, hierarchy,
 and statistics as the CLI, and displays the equivalent `tbd list` or `tbd ready` command
 for the current view.
-The Ready checkbox is the exact `tbd ready` predicate—open, without a delegate or hold,
-with no non-closed blocker, and not deferred into the future.
+The Ready checkbox is the exact `tbd ready` predicate: open, without a delegate or hold,
+every blocker closed or pending review, and not deferred into the future.
 `assignee` records accountability and does not affect readiness.
 A quiet unboxed row marker exposes that derived state while scanning; it is
 intentionally distinct from user labels.
@@ -836,6 +935,7 @@ tbd web                         # Serve on the first free port in 7777-7786
 tbd web --open                  # Open the page after it is HTTP-ready
 tbd web ../another-repo --open  # View a repository from another directory
 tbd web --port 9000             # Bind exactly 127.0.0.1:9000
+tbd web --group-prefix area:    # Link the page to the Workmap grouped by area:
 tbd --json web                  # Print the machine-readable startup descriptor
 tbd --dry-run web               # Resolve the repo and port without binding
 ```
@@ -851,6 +951,40 @@ Options:
 
 - `--open` - Open the default browser after the page passes an HTTP readiness check.
   The default is not to launch a browser, which is safe for agents and CI.
+
+- `--view <name>` - Open on the `list` (default) or `workmap` view.
+
+- `--group-prefix <prefix>` - Group Workmap cards by the value of labels with this
+  prefix, such as `area:` for `area:caching`. It implies `--view workmap` unless
+  `--view` says otherwise.
+  A blank prefix is a usage error.
+
+The view options change only the page link: the startup output prints it as `Page:`,
+`--open` opens it, and the `--json` descriptor reports it as `pageUrl`. The descriptor’s
+`url` is always the server’s base URL (`http://127.0.0.1:<port>`), the root that API
+callers build on.
+
+The Workmap shows the same filtered and sorted rows as the list, as cards grouped by the
+value each bead’s labels state under a prefix your labels already use.
+Cards in each group follow the column sort, also with Pretty on, where the list instead
+keeps each child under its parent.
+tbd assigns no meaning to any prefix; the page offers only the prefixes your labels
+contain. Each group is headed by its literal label, such as `area:caching`. A bead with
+two values under the prefix appears in the `conflicting` bucket with its literal labels,
+and a bead with none appears in `ungrouped`. Each card’s disclosure button expands it by
+pointer or keyboard.
+Like the list, the Workmap mounts at most 5,000 cards per page.
+When a query matches more beads than the server returns (10,000), the Workmap shows the
+list’s notice above its groups, and each group count, which then covers only the
+returned beads, is marked as a lower bound (`950+`) whose tooltip repeats the notice.
+Until you choose a grouping, the Workmap uses the prefix most common among the beads it
+first shows, and keeps it while filters or live updates change which prefix is most
+common. Choosing a view or grouping in the page, or that first default, rewrites its
+address (for example `?view=workmap&group=area%3A`), so reloading or sharing the address
+reproduces what the page shows; an address wins over the choice the browser remembers.
+The browser remembers one grouping for every repository served on the same port, so a
+remembered grouping that none of the shown beads uses gives way to the default, and the
+address names a remembered grouping only once the shown beads confirm it.
 
 The command stays in the foreground; press Ctrl+C to stop it.
 An initialized repository with zero beads is valid and renders the ordinary empty board.
@@ -959,8 +1093,8 @@ An unknown `--bead` ID is an error rather than a silent wait.
 Label, spec, and status selections report a bead that matched *before or after*, so both
 entering and leaving the set count.
 `--ready` is edge-triggered: it reports only beads that were not ready before and are
-now, using the same definition as `tbd ready` (open, without a delegate or hold, no
-non-closed blockers, and not deferred into the future).
+now, using the same definition as `tbd ready` (open, without a delegate or hold, every
+blocker closed or pending review, and not deferred into the future).
 `assignee` does not affect readiness.
 A deferral that merely elapses does not wake the watcher: readiness is evaluated at one
 instant per comparison, so a bead becomes ready here only when an edit changes it.
@@ -1003,7 +1137,9 @@ tbd stats                                   # Show statistics
 tbd stats --json                            # JSON output
 ```
 
-Displays: issue counts by status, type, priority, and label.
+Displays issue counts by status, type, and priority, and the number of beads pending
+review when there are any (`pendingReview` in `--json` output).
+The `prime` summary line reports the same count.
 
 ### doctor
 
@@ -1111,7 +1247,8 @@ asks once before opening a PR the request did not ask for, and `autonomous` (wha
 `grant` records) delivers requested work as a PR without asking, as a layer on a
 GitHub-native stack when it builds on an unmerged PR and otherwise standalone.
 It needs `github-editing: granted`, authorizes no merge, and changes no review
-requirement.
+requirement. When a write leaves `autonomous` without that grant, `grant`, `revoke`, and
+`set` print the warning `tbd doctor` reports.
 
 ```bash
 tbd policy                                  # Same as `tbd policy show`
@@ -1418,9 +1555,9 @@ Four update surfaces stay deliberately separate:
 | Command | Scope | Touches | Modifies tracked files? |
 | --- | --- | --- | --- |
 | `tbd sync` | project data (issues/beads) | sync worktree and `tbd-sync` branch; also refreshes the doc cache and *reports* fork drift | never |
-| `tbd setup --auto` | installation and integrations | skills, hooks, settings, `AGENTS.md`; invokes a docs-cache sync | only generated integration files |
-| `tbd docs sync` | doc cache | gitignored `.tbd/docs/` only | never |
-| `tbd docs update` | your forked docs | fork dir, bases, and manifest (offline, against the cache) | **yes, the only doc command that does** |
+| `tbd setup --auto` | installation and integrations | setup metadata, skills, hooks, settings, `AGENTS.md`; invokes a docs-cache sync | yes, for setup |
+| `tbd docs sync` | doc cache | gitignored `.tbd/docs/` and `.tbd/state.yml` | never |
+| `tbd docs update` | your forked docs | fork dir, bases, and manifest (offline, against the cache) | yes, for forked docs |
 
 Disambiguation worth stating once: `tbd update <id>` is an issue operation,
 `tbd docs update` a doc operation; the noun scope always disambiguates.
@@ -1543,6 +1680,9 @@ tbd ready --json                            # Find available work
 tbd start proj-xxxx                          # Guarded local advisory claim
 # ... do the work ...
 tbd close proj-xxxx --reason="Fixed in commit abc123"
+# Record key decisions separately. Leave proposals that need approval before use open.
+# Request review on a tentative answer when the user has authorized all dependents to use it:
+tbd review request proj-choice
 # Finished several beads? Close them in ONE call — never a shell loop:
 tbd close proj-a1 proj-b2 proj-c3 --reason="Sprint work"
 tbd sync                                    # Push changes
@@ -1593,10 +1733,10 @@ It can also install the GitHub CLI helper unless `--no-gh-cli` is given.
 The `claude-agents` surface adds the tier agent definitions in `.claude/agents/` (see
 “Tier agent definitions” under setup surfaces).
 
-### Bulk Close, Update, and Reopen
+### Bulk Lifecycle Commands
 
-`close`, `reopen`, and `update` all take multiple IDs — one call, one lock, one summary
-line:
+`close`, `reopen`, `update`, `pause`, `resume`, and `review` all take multiple IDs: one
+call, one lock, one summary line.
 
 ```bash
 tbd close proj-a1 proj-b2 proj-c3 --reason="Sprint complete"
@@ -1832,9 +1972,8 @@ sync:
   remote: origin             # Remote name
   auto_sync: false           # Reserved; issue writes stage locally — run `tbd sync` to publish
 
-docs_cache:
-  files:                     # Docs synced into the cache: destination -> docref
-    guidelines/python-rules.md: internal:guidelines/python-rules.md
+docs_cache:                  # Optional. Bundled docs are included automatically.
+  files:                     # Additions and overrides: destination -> docref
     guidelines/my-team-rules.md: github:my-org/docs@main//rules.md
   lookup_path:               # Search paths for doc lookup (earlier wins)
     - .tbd/docs/shortcuts/system
@@ -1846,6 +1985,15 @@ docs_cache:
 anchored local paths, URLs, `github:owner/repo@ref//path`). For the full grammar see
 `tbd docs show docref-format`; for the docmap structure that doc listings and their
 `--json` output follow, see `tbd docs show docmap-format`.
+
+Each refresh uses the running tbd’s bundle and overlays the configured files.
+It writes only the local cache and sync timestamp, preserving `.tbd/config.yml`. An
+`internal:` source that this version lacks is skipped with a warning.
+The entry stays in config and any cached copy remains available.
+The inventory uses the cache path when the source is unknown.
+Forking or updating a fork requires a cache refresh that verifies the source, including
+when the cache was created by an older tbd that did not record provenance.
+`tbd docs add` explicitly records a source in `docs_cache.files`.
 
 Two further `docs_cache` keys:
 
@@ -2215,6 +2363,14 @@ tbd integration sync --pull      # Inbound only: writes nothing to the tracker
 tbd integration sync --pull --external FIN-123 # Create one bead, regardless of policy
 tbd integration sync --yes       # Affirm a run over the bulk thresholds
 ```
+
+`--pull --external` prints the tracker key and public bead ID for each successful import
+or existing link. Use that bead ID with `tbd show <bead>`. With `--json`, each provider
+report includes `selectedInbound` entries containing `externalId`, optional
+`externalKey`, `beadId`, and `disposition` (`imported` or `existing`). `importedInbound`
+continues to list only new imports.
+A dry run reports existing links but leaves new candidates in `importable` without
+allocating bead IDs.
 
 Within `tbd integration sync`, **bare is both directions, `--push` is outbound only, and
 `--pull` is inbound only**. `--pull` performs **no external writes at all**, including

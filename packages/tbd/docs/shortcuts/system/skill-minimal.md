@@ -80,6 +80,15 @@ identity, and finally `<harness>@<host>`; inspect it with `tbd whoami`. Top-leve
 `sync --pull` updates issue Git only.
 Plain `tbd sync` also runs trackers according to `integrations.on_tbd_sync`; use
 `tbd integration status` for tracker health.
+When several collaborators may claim beads in parallel, follow
+`tbd shortcut coordinate-collaborators`.
+
+Record key decisions in beads by default when operator input or further review is likely
+to matter, even after implementation finishes.
+Keep each decision open when it needs an answer or approval before use.
+Use `tbd review request <id>` when the answer is ready for sign-off and the user has
+authorized provisional use by all dependents.
+See `review` in `tbd docs manual commands`.
 
 ## Key Shortcuts
 
@@ -90,6 +99,7 @@ Plain `tbd sync` also runs trackers according to `integrations.on_tbd_sync`; use
 | `tbd shortcut stacked-prs` | Create or maintain stacked PRs |
 | `tbd shortcut new-plan-spec` | Plan a new feature |
 | `tbd shortcut setup-linear` | Set up Linear or add a personal Linear key |
+| `tbd integration sync --pull --external <key or URL>` | Read a Linear issue the user names or links, as a linked bead |
 | `tbd shortcut review-code` | Comprehensive code review |
 | `tbd shortcut review-github-pr` | “Review PR #N” |
 | `tbd shortcut address-pr-review` | “Address the reviews on PR #N” |
@@ -111,8 +121,9 @@ Chained branch bases alone are not a formal GitHub stack; link and verify the PR
 `tbd shortcut stacked-prs` before creating a PR.
 
 Before a GitHub mutation, a merge, or a delegation, check grants with `tbd policy show`
-(rules: `tbd guidelines agent-policy-grants`). With `pr-delivery: autonomous`, deliver
-requested work as a PR without asking first, stacked or standalone by those rules.
+(rules: `tbd guidelines agent-policy-grants`). With `pr-delivery: autonomous` and
+`github-editing` granted, deliver requested work as a PR without asking first, stacked
+or standalone by those rules; without `github-editing`, ask before the first push.
 
 ## Key Guidelines
 

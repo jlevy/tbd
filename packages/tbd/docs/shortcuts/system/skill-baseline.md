@@ -148,12 +148,14 @@ or want help → run `tbd shortcut welcome-user`
 | **External Trackers** |  |
 | “Set up Linear” / “Connect this repo to Linear” | `tbd shortcut setup-linear` |
 | “My Linear sync isn’t working” / “Add my Linear key” | `tbd shortcut setup-linear` |
+| “Look at FIN-123” / *(a pasted tracker issue URL)* / “Work on this Linear issue” | `tbd integration sync --pull --external <key or URL>`, then `tbd show <bead>`; never call the tracker API or open the tracker in a browser |
 | **Cleanup & Maintenance** |  |
 | “Clean up this code” / “Remove dead code” | `tbd shortcut code-cleanup-all` |
 | “Fix repository problems” | `tbd doctor --fix` |
 | **Sessions & Handoffs** |  |
 | “Hand off to another agent” | `tbd shortcut agent-handoff` |
 | “You can use sub-agents” / *(delegating any work)* | `tbd shortcut delegate-to-subagents` |
+| “Coordinate several collaborators on beads” | `tbd shortcut coordinate-collaborators` |
 | “Check out this library’s source” | `tbd shortcut checkout-third-party-repo` |
 | *(your choice whenever appropriate)* | `tbd list`, `tbd dep add`, `tbd close`, `tbd sync`, etc. |
 
@@ -227,11 +229,13 @@ actions.
   that task needs its own confirmation), or `autonomous`. No value of it relaxes
   `pr-review-requirements`. `github-stacked-prs` and `subagents` cover stacked PRs and
   delegation. `pr-delivery` is opt-in.
-  Under `pr-delivery: autonomous`, a request for a change is also the request for its
-  PR, delivered without asking, stacked when it builds on an unmerged PR and otherwise
-  standalone; under `ask`, the unanswered value, ask once before opening a PR the
-  request did not ask for.
-  For values, coverage, and recording grants, run `tbd guidelines agent-policy-grants`.
+  Under `pr-delivery: autonomous` with `github-editing` granted, a request for a change
+  is also the request for its PR, delivered without asking, stacked when it builds on an
+  unmerged PR and `github-stacked-prs` is granted (or the user asked for a stack), and
+  otherwise standalone; without `github-editing`, ask before the first push.
+  Under `ask`, the unanswered value, ask once before opening a PR the request did not
+  ask for. For values, coverage, and recording grants, run
+  `tbd guidelines agent-policy-grants`.
 - **Without the grant an action needs,** ask once, before the first action it covers.
 - **A tool-permission allow rule grants only the operations it allows.** An allow rule
   for read-only `gh` commands does not authorize pushes or PR edits.
@@ -257,18 +261,24 @@ actions.
 [ ] 1. git add + git commit
 [ ] 2. git push
 [ ] 3. gh pr checks <PR> --watch 2>&1 (IMPORTANT: WAIT for final summary, do NOT tell user it is done until you confirm it passes CI!)
-[ ] 4. tbd close <id1> <id2> ... --reason "..." — one bulk call per group of beads sharing a reason (never a per-ID loop)
+[ ] 4. Close beads authorized to finalize with tbd close <id1> <id2> ... --reason "..." — one bulk call per shared reason
 [ ] 5. tbd sync
 [ ] 6. CONFIRM CI passed (if failed: fix, run tests, re-push, restart from step 3)
 ```
 
 **Work is not done until pushed, CI passes, and tbd is synced.**
 
+Before closing implementation, check for key decisions that still need operator input or
+further review.
+Follow [Record Key Decisions](#record-key-decisions) and sync their state
+with the other work.
+
 Step 2 is a GitHub action: `git push` needs `github-editing`. Without that grant, ask
 once before the first push rather than treating the checklist as the authorization, and
 say what is waiting on the answer.
-Opening a new PR for the work follows `pr-delivery`: under `autonomous` it needs no
-question, so never end a session on a finished change waiting for one.
+Opening a new PR for the work follows `pr-delivery`: under `autonomous` with
+`github-editing` granted it needs no question, so never end a session on a finished
+change waiting for one.
 Step 5 is not: `tbd sync` needs no grant, ever, and no permission to ask for.
 No policy value stops it, so it is never the step you pause on.
 It pushes only tbd’s own data-sync branch (`tbd-sync` unless the project configures
@@ -306,11 +316,12 @@ concluding gh is unavailable.
 
 | Command | Purpose |
 | --- | --- |
-| `tbd ready` | Beads ready to work (open; no delegate, hold, future deferral, or non-closed blocker) |
+| `tbd ready` | Beads ready to work (open; no delegate, hold, future deferral, or blocker that is neither closed nor pending review) |
 | `tbd list --status open` | All open beads |
 | `tbd list --status in_progress` | All in-progress work |
 | `tbd list --spec <path>` | Beads tracking a spec (filename or suffix is enough) |
 | `tbd list --sort updated --limit 10` | Recent activity; `--count` for totals |
+| `tbd list --review pending` | Outcomes awaiting sign-off |
 | `tbd show <id1> [<id2> …]` | Bead details with dependencies (bulk: delimited per issue; `--max-lines <n>` caps each) |
 
 ### Creating & Updating
@@ -322,6 +333,7 @@ concluding gh is unavailable.
 | `tbd start <id>` | Claim work |
 | `tbd close <id> [--reason "..."]` | Mark complete |
 | `tbd close <id1> <id2> <id3> --reason "..."` | Close several at once (always preferred over one-at-a-time) |
+| `tbd review request <id>` | Outcome awaits someone’s sign-off; work it blocks may proceed. Settle with `tbd review accept <id>` or `tbd review reject <id> --reason "..."` |
 | `tbd update <id1> <id2> <id3> --priority 1` | Bulk-update shared fields on several beads |
 
 `tbd update --notes` replaces the entire notes body; it does not append.
@@ -339,16 +351,39 @@ The acting name resolves from `start --as`, then `TBD_AGENT`, then the machine-l
 session identity, and finally a derived `<harness>@<host>` fallback.
 Use `tbd whoami` to inspect it; setup hooks call `tbd whoami --ensure-id` idempotently
 to persist a local ID and friendly name.
+When several collaborators may claim beads in parallel, follow
+`tbd shortcut coordinate-collaborators`.
+
+### Record Key Decisions
+
+By default, record a decision in a bead when operator input or further review is likely
+to matter, even if the analysis or implementation can finish first.
+Use a task bead for the decision.
+Record the question, what is at stake, the recommendation or tentative answer and
+rationale, and who should decide when known.
+Link any work that needs the answer.
+Record routine implementation choices in the work’s existing notes when useful.
+
+Keep unanswered decisions and proposals that require prior approval open.
+When the answer is ready for sign-off, run `tbd review request <id>`. If other work
+depends on the decision, first verify that the user has authorized provisional use by
+all dependents. The decision stays in the sign-off queue.
+Dependents may proceed once their other blockers clear.
+Close completed implementation separately when its own acceptance criteria are met.
+Use `tbd list --review pending` for the sign-off queue.
+When rejecting an outcome, inspect the reported dependents and record any rework they
+need.
 
 **IMPORTANT: if you are about to shell-loop or pipe around tbd, stop; the bulk or filter
-form exists.** `show`, `close`, `reopen`, and `update` take multiple IDs;
-`guidelines`/`shortcut`/`template`/`docs show` take multiple names; `dep add` takes
-multiple blockers; list/search/show have `--limit`/`--count`/`--max-lines`. NEVER
-`for id in …; do tbd close $id; done` (one call gives one lock, one summary, `--json`,
-and `--ignore-missing`), NEVER `tbd show X | head` (use `--max-lines`), NEVER
-`tbd list | grep <id>` (use `tbd search <partial-id>`). A bulk call shares one reason
-(and, for `update`, one set of field changes), so group the beads that share the same
-mutation and make one call per group.
+form exists.** `show`, `close`, `reopen`, `update`, `pause`, `resume`, and `review` take
+multiple IDs; `guidelines`/`shortcut`/`template`/`docs show` take multiple names;
+`dep add` takes multiple blockers; list/search/show have
+`--limit`/`--count`/`--max-lines`. NEVER `for id in …; do tbd close $id; done` (one call
+gives one lock, one summary, `--json`, and `--ignore-missing`), NEVER
+`tbd show X | head` (use `--max-lines`), NEVER `tbd list | grep <id>` (use
+`tbd search <partial-id>`). A bulk call shares one reason (and, for `update`, one set of
+field changes), so group the beads that share the same mutation and make one call per
+group.
 
 ### Dependencies & Sync
 
@@ -380,7 +415,7 @@ mutation and make one call per group.
 | `tbd --dry-run integration sync --push` | Preview which beads would go outward |
 | `tbd integration sync --push` | Outbound only: create/update tracker issues (idempotent) |
 | `tbd integration sync --pull` | Inbound only: tracker changes into beads, no external writes |
-| `tbd integration sync --pull --external <ref...>` | Create beads from exactly named tracker items, independent of policy |
+| `tbd integration sync --pull --external <ref...>` | Read or start work on named tracker issues (`FIN-123`, `linear:FIN-123`, or an issue URL): imports each as a linked bead, independent of policy, with no tracker writes |
 | `tbd integration sync` | Both directions; converges to `nothing to do` |
 | `tbd integration link/unlink <bead> [ref]` | Bind or sever a bead and an existing tracker item; unlink safely cancels pending writes for that pair before clearing the link |
 | `tbd integration comment <bead> "text"` | Author a provider comment offline; attempted on next `tbd integration sync` |
@@ -399,9 +434,11 @@ dry-run preview, plain `tbd sync` first pulls the team’s current bead state an
 reconciles Linear). Run `tbd integration status --offline` first in every case.
 Full details: the External Tracker Integrations section of `tbd docs`. Bulk runs over 20
 creates / 40 updates refuse without `--yes`. Never echo credentials into output or
-commits.
-`--pull` never replays or performs provider writes; deferred claims and conflict
-notices remain journaled until the next full sync.
+commits. Use the key only through tbd: to read a tracker issue the user names or links,
+import it with `--pull --external` rather than calling the tracker’s API with the key or
+opening the issue in a browser.
+`--pull` never replays or performs provider writes; deferred claims and conflict notices
+remain journaled until the next full sync.
 Link/inbound creation refuse a remote `tbd://bead/…` claim unless `--force` is explicit
 and the old claim was verified stale.
 Configured `project` scopes both creates and automatic inbound scans; an explicit
@@ -454,3 +491,7 @@ for tracker health.
 - **Status**: open, in_progress, blocked, deferred, closed
 - **JSON output**: Data-oriented commands honor `--json`; raw document commands such as
   `readme`, `prime`, `skill`, and `closing` remain text
+
+<!-- This document follows common-doc-guidelines.md.
+See github.com/jlevy/practical-prose and review guidelines before editing.
+-->
