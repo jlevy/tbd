@@ -290,7 +290,7 @@ export async function saveToWorkspace(
       if (sourceTime !== targetTime) {
         // Different timestamps - clear ordering, use older as base
         const older = sourceTime > targetTime ? targetIssue : sourceIssue;
-        result = mergeIssues(older, sourceIssue, targetIssue);
+        result = mergeIssues(older, sourceIssue, targetIssue, { baseIsApproximate: true });
       } else {
         // Equal timestamps - concurrent edits
         // Create synthetic base to force field-by-field comparison
@@ -299,7 +299,7 @@ export async function saveToWorkspace(
           version: 0,
           updated_at: '1970-01-01T00:00:00.000Z',
         } as Issue;
-        result = mergeIssues(syntheticBase, sourceIssue, targetIssue);
+        result = mergeIssues(syntheticBase, sourceIssue, targetIssue, { baseIsApproximate: true });
       }
 
       // Save merged issue
@@ -414,7 +414,7 @@ export async function importFromWorkspace(
       if (sourceTime !== targetTime) {
         // Different timestamps - clear ordering, use older as base
         const older = sourceTime > targetTime ? targetIssue : sourceIssue;
-        result = mergeIssues(older, sourceIssue, targetIssue);
+        result = mergeIssues(older, sourceIssue, targetIssue, { baseIsApproximate: true });
       } else {
         // Equal timestamps - concurrent edits
         // Create synthetic base to force field-by-field comparison
@@ -423,7 +423,7 @@ export async function importFromWorkspace(
           version: 0,
           updated_at: '1970-01-01T00:00:00.000Z',
         } as Issue;
-        result = mergeIssues(syntheticBase, sourceIssue, targetIssue);
+        result = mergeIssues(syntheticBase, sourceIssue, targetIssue, { baseIsApproximate: true });
       }
 
       // Save merged issue

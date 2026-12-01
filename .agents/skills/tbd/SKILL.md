@@ -269,12 +269,17 @@ actions.
 [ ] 1. git add + git commit
 [ ] 2. git push
 [ ] 3. gh pr checks <PR> --watch 2>&1 (IMPORTANT: WAIT for final summary, do NOT tell user it is done until you confirm it passes CI!)
-[ ] 4. tbd close <id1> <id2> ... --reason "..." — one bulk call per group of beads sharing a reason (never a per-ID loop)
+[ ] 4. Close beads authorized to finalize with tbd close <id1> <id2> ... --reason "..." — one bulk call per shared reason
 [ ] 5. tbd sync
 [ ] 6. CONFIRM CI passed (if failed: fix, run tests, re-push, restart from step 3)
 ```
 
 **Work is not done until pushed, CI passes, and tbd is synced.**
+
+Before closing implementation, check for key decisions that still need operator input or
+further review.
+Follow [Record Key Decisions](#record-key-decisions) and sync their state
+with the other work.
 
 Step 2 is a GitHub action: `git push` needs `github-editing`. Without that grant, ask
 once before the first push rather than treating the checklist as the authorization, and
@@ -319,11 +324,12 @@ concluding gh is unavailable.
 
 | Command | Purpose |
 | --- | --- |
-| `tbd ready` | Beads ready to work (open; no delegate, hold, future deferral, or non-closed blocker) |
+| `tbd ready` | Beads ready to work (open; no delegate, hold, future deferral, or blocker that is neither closed nor pending review) |
 | `tbd list --status open` | All open beads |
 | `tbd list --status in_progress` | All in-progress work |
 | `tbd list --spec <path>` | Beads tracking a spec (filename or suffix is enough) |
 | `tbd list --sort updated --limit 10` | Recent activity; `--count` for totals |
+| `tbd list --review pending` | Outcomes awaiting sign-off |
 | `tbd show <id1> [<id2> …]` | Bead details with dependencies (bulk: delimited per issue; `--max-lines <n>` caps each) |
 
 ### Creating & Updating
@@ -335,6 +341,7 @@ concluding gh is unavailable.
 | `tbd start <id>` | Claim work |
 | `tbd close <id> [--reason "..."]` | Mark complete |
 | `tbd close <id1> <id2> <id3> --reason "..."` | Close several at once (always preferred over one-at-a-time) |
+| `tbd review request <id>` | Outcome awaits someone’s sign-off; work it blocks may proceed. Settle with `tbd review accept <id>` or `tbd review reject <id> --reason "..."` |
 | `tbd update <id1> <id2> <id3> --priority 1` | Bulk-update shared fields on several beads |
 
 `tbd update --notes` replaces the entire notes body; it does not append.
@@ -355,15 +362,36 @@ to persist a local ID and friendly name.
 When several collaborators may claim beads in parallel, follow
 `tbd shortcut coordinate-collaborators`.
 
+### Record Key Decisions
+
+By default, record a decision in a bead when operator input or further review is likely
+to matter, even if the analysis or implementation can finish first.
+Use a task bead for the decision.
+Record the question, what is at stake, the recommendation or tentative answer and
+rationale, and who should decide when known.
+Link any work that needs the answer.
+Record routine implementation choices in the work’s existing notes when useful.
+
+Keep unanswered decisions and proposals that require prior approval open.
+When the answer is ready for sign-off, run `tbd review request <id>`. If other work
+depends on the decision, first verify that the user has authorized provisional use by
+all dependents. The decision stays in the sign-off queue.
+Dependents may proceed once their other blockers clear.
+Close completed implementation separately when its own acceptance criteria are met.
+Use `tbd list --review pending` for the sign-off queue.
+When rejecting an outcome, inspect the reported dependents and record any rework they
+need.
+
 **IMPORTANT: if you are about to shell-loop or pipe around tbd, stop; the bulk or filter
-form exists.** `show`, `close`, `reopen`, and `update` take multiple IDs;
-`guidelines`/`shortcut`/`template`/`docs show` take multiple names; `dep add` takes
-multiple blockers; list/search/show have `--limit`/`--count`/`--max-lines`. NEVER
-`for id in …; do tbd close $id; done` (one call gives one lock, one summary, `--json`,
-and `--ignore-missing`), NEVER `tbd show X | head` (use `--max-lines`), NEVER
-`tbd list | grep <id>` (use `tbd search <partial-id>`). A bulk call shares one reason
-(and, for `update`, one set of field changes), so group the beads that share the same
-mutation and make one call per group.
+form exists.** `show`, `close`, `reopen`, `update`, `pause`, `resume`, and `review` take
+multiple IDs; `guidelines`/`shortcut`/`template`/`docs show` take multiple names;
+`dep add` takes multiple blockers; list/search/show have
+`--limit`/`--count`/`--max-lines`. NEVER `for id in …; do tbd close $id; done` (one call
+gives one lock, one summary, `--json`, and `--ignore-missing`), NEVER
+`tbd show X | head` (use `--max-lines`), NEVER `tbd list | grep <id>` (use
+`tbd search <partial-id>`). A bulk call shares one reason (and, for `update`, one set of
+field changes), so group the beads that share the same mutation and make one call per
+group.
 
 ### Dependencies & Sync
 
@@ -471,6 +499,10 @@ for tracker health.
 - **Status**: open, in_progress, blocked, deferred, closed
 - **JSON output**: Data-oriented commands honor `--json`; raw document commands such as
   `readme`, `prime`, `skill`, and `closing` remain text
+
+<!-- This document follows common-doc-guidelines.md.
+See github.com/jlevy/practical-prose and review guidelines before editing.
+-->
 
 <!-- BEGIN SHORTCUT DIRECTORY -->
 ## Available Shortcuts

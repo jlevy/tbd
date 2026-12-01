@@ -107,8 +107,6 @@ These block the migration and are fixed before it:
   generated directory between `BEGIN SHORTCUT DIRECTORY` markers.
   A guideline added without regenerating them is invisible to agents; `tbd-o732`
   recorded exactly this failure on an earlier guideline addition.
-- **New names need `docs_cache.files` entries** in `.tbd/config.yml`, or `tbd docs sync`
-  does not serve them.
 
 ## Design
 
@@ -240,8 +238,9 @@ Extraction only works if an agent still lands on the right document.
 | Wiring or debugging a quality gate | `ci-and-gates-rules`, plus the language floor document |
 
 Enforced by `globs` frontmatter, generated-skill routing, a `**Related**:` block under
-each H1, `description` text that makes `tbd guidelines --list` self-routing, and
-`docs_cache.files` entries so every new name is served.
+each H1, and `description` text that makes `tbd guidelines --list` self-routing.
+Cache refreshes automatically discover new bundled names; `docs_cache.files` is only
+needed for project-specific sources or overrides.
 
 ### Conversion Checklist
 

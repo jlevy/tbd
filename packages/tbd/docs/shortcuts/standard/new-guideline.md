@@ -90,10 +90,8 @@ Create a to-do list with the following items then perform all of them:
      Duplicate always-load metadata can contradict that routing.
    - Clear introduction explaining scope, and actionable rules with examples.
 
-6. **Register the guideline** (official guidelines only—without this, `tbd docs sync`
-   does not serve it and no user receives it):
-   - Add `guidelines/<name>.md: internal:guidelines/<name>.md` to `docs_cache.files` in
-     `.tbd/config.yml`.
+6. **Group the guideline** (official guidelines only).
+   `tbd docs sync` discovers guidelines from the bundle automatically.
    - If the name does not start with a language-group prefix (`typescript-`, `python-`,
      `rust-`, `convex-`, `electron-`) or end with `monorepo-patterns`, add it to the
      right explicit name set in `GUIDELINE_GROUPS`
@@ -141,7 +139,6 @@ Create a to-do list with the following items then perform all of them:
 - [ ] Description with a colon-space (or other YAML punctuation) is quoted
 - [ ] `**Related**:` block under the H1, and no trailing duplicate list
 - [ ] Language-specific docs have `globs`; no document-local `alwaysApply`
-- [ ] Registered in `.tbd/config.yml` `docs_cache.files`
 - [ ] Grouped correctly (prefix match, or added to an explicit name set)
 - [ ] Introduction explains when to use the guideline
 - [ ] Rules are actionable (not vague principles)

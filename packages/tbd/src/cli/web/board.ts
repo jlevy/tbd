@@ -29,6 +29,7 @@ import {
 } from '../../lib/issue-query.js';
 import type { IssueQuery, IssueSort } from '../../lib/issue-query.js';
 import { readyIssueIds } from '../../lib/issue-selection.js';
+import { KNOWN_KINDS } from '../../lib/kinds.js';
 import { computeIssueStats } from '../../lib/issue-stats.js';
 import type { IssueStats } from '../../lib/issue-stats.js';
 import { parsePriority } from '../../lib/priority.js';
@@ -52,10 +53,9 @@ const MAX_LOCAL_HUNK_LINE_CHARS = 500;
 // and hyphen. Requiring the leading prefix letter still rejects option-shaped input.
 const PUBLIC_ID = /^[A-Za-z][A-Za-z0-9._]{0,19}-[0-9a-z._-]+$/u;
 const STATUS_VALUES = ['open', 'in_progress', 'blocked', 'deferred', 'closed'] as const;
-const KIND_VALUES = ['bug', 'feature', 'task', 'epic', 'chore'] as const;
 const PRIORITY_VALUES = [0, 1, 2, 3, 4] as const;
 const STATUSES = new Set<IssueStatusType>(STATUS_VALUES);
-const KINDS = new Set<IssueKindType>(KIND_VALUES);
+const KINDS = new Set<IssueKindType>(KNOWN_KINDS);
 const SORTS = new Set<IssueSort>(['priority', 'created', 'updated']);
 const BOARD_SORT_KEYS = new Set<BoardSortKey>([
   'id',
@@ -773,7 +773,7 @@ export class BoardState {
       matched: limited.length,
       closedHidden,
       statusFacets: this.buildValueFacets(statusFacetPool, STATUS_VALUES, (issue) => issue.status),
-      kindFacets: this.buildValueFacets(kindFacetPool, KIND_VALUES, (issue) => issue.kind),
+      kindFacets: this.buildValueFacets(kindFacetPool, KNOWN_KINDS, (issue) => issue.kind),
       priorityFacets: this.buildValueFacets(
         priorityFacetPool,
         PRIORITY_VALUES,

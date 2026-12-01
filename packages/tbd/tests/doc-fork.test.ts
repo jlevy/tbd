@@ -19,6 +19,7 @@ import {
   ForkConflictError,
 } from '../src/file/doc-fork.js';
 import { emptyManifest, findFork, readBaseContent } from '../src/file/fork-manifest.js';
+import { verifyDocSource } from '../src/file/doc-cache-source.js';
 
 import { FORK_DIR } from '../src/lib/paths.js';
 const UPSTREAM = '# Python Rules\n\nUpstream content.\n';
@@ -334,7 +335,9 @@ describe('drift helpers (local files, summary, README index)', () => {
     expect(s).toMatchObject({ forks: 1, stale: 0, missing: 0, local: 0 });
 
     // Upstream (cache) moves: stale.
-    await writeFile(join(root, '.tbd', 'docs', 'guidelines', 'python-rules.md'), UPSTREAM + 'v2\n');
+    const cachePath = join(root, '.tbd', 'docs', 'guidelines', 'python-rules.md');
+    await writeFile(cachePath, UPSTREAM + 'v2\n');
+    await verifyDocSource(cachePath, 'internal:guidelines/python-rules.md', UPSTREAM + 'v2\n');
     s = await computeForkDriftSummary(root, FORK_DIR, manifest);
     expect(s.stale).toBe(1);
 

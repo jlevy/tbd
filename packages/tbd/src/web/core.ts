@@ -1,9 +1,10 @@
 /** Pure browser-state orchestration. Owns no DOM and no global EventSource/fetch. */
 
 import { truncateMiddle } from '../lib/truncate.js';
+import type { KnownKind } from '../lib/kinds.js';
 
 export type IssueStatusView = 'open' | 'in_progress' | 'blocked' | 'deferred' | 'closed';
-export type IssueKindView = 'bug' | 'feature' | 'task' | 'epic' | 'chore';
+export type IssueKindView = KnownKind;
 export type ObservationPhaseView = 'starting' | 'watching' | 'error' | 'stopped';
 export type ObservationModeView = 'native+reconcile' | 'native' | 'reconcile' | 'unavailable';
 export type BoardSortKeyView =

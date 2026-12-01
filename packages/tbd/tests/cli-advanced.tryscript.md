@@ -151,6 +151,7 @@ $ tbd stats --json
   "total": 5,
   "active": 5,
   "closed": 0,
+  "pendingReview": 0,
   "byStatus": {
     "open": 5,
     "in_progress": 0,

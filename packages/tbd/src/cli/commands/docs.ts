@@ -150,7 +150,6 @@ class DocsOverviewHandler extends BaseCommand {
         return;
       }
       const manifest = await readForkManifest(tbdRoot);
-      const drift = await computeForkDriftSummary(tbdRoot, FORK_DIR, manifest);
 
       const { files, localDirs } = await loadServeContext(tbdRoot);
       let total = 0;
@@ -158,7 +157,7 @@ class DocsOverviewHandler extends BaseCommand {
       const seenLocal = new Set<string>();
       for (const kind of RESOLVABLE_KINDS) {
         const cache = new DocCache(effectiveServePaths(kind, localDirs), tbdRoot);
-        await cache.load({ quiet: true });
+        await cache.load(this.docCacheOptions);
         for (const doc of cache.list()) {
           // local_dirs serve every kind; inventory counts each local doc once.
           if (localDirs.includes(doc.sourceDir)) {
@@ -181,6 +180,7 @@ class DocsOverviewHandler extends BaseCommand {
         return;
       }
 
+      const drift = await computeForkDriftSummary(tbdRoot, FORK_DIR, manifest);
       const colors = this.output.getColors();
       console.log(`${colors.bold('tbd docs')}: managed documentation`);
       console.log('');
@@ -304,7 +304,7 @@ class DocsShowHandler extends BaseCommand {
       const caches = new Map<ForkKind, DocCache>();
       for (const kind of kinds) {
         const cache = new DocCache(effectiveServePaths(kind, serveCtx.localDirs), tbdRoot);
-        await cache.load({ quiet: true });
+        await cache.load(this.docCacheOptions);
         caches.set(kind, cache);
       }
 
@@ -314,6 +314,7 @@ class DocsShowHandler extends BaseCommand {
         kind?: ForkKind;
         sourceDir: string;
         path: string;
+        cacheSource?: string | null;
       }
       const resolvedDocs: ResolvedManagedDoc[] = [];
       const misses: string[] = [];
@@ -335,6 +336,7 @@ class DocsShowHandler extends BaseCommand {
               content: hit.doc.content,
               sourceDir: hit.doc.sourceDir,
               path: hit.doc.path,
+              cacheSource: hit.doc.cacheSource,
             });
           }
         }
@@ -385,7 +387,7 @@ class DocsShowHandler extends BaseCommand {
             const { entry } = servedEntryFor(
               tbdRoot,
               m.kind,
-              { name: m.name, content: m.content, sourceDir: m.sourceDir, path: m.path },
+              m,
               serveCtx.manifest,
               serveCtx.files,
               serveCtx.localDirs,
@@ -448,10 +450,16 @@ class DocsShowHandler extends BaseCommand {
           files: showFiles,
           localDirs,
         } = await loadServeContext(tbdRoot);
-        const matches: { kind: ForkKind; content: string; sourceDir: string; path: string }[] = [];
+        const matches: {
+          kind: ForkKind;
+          content: string;
+          sourceDir: string;
+          path: string;
+          cacheSource?: string | null;
+        }[] = [];
         for (const kind of kinds) {
           const cache = new DocCache(effectiveServePaths(kind, localDirs), tbdRoot);
-          await cache.load({ quiet: true });
+          await cache.load(this.docCacheOptions);
           const hit = cache.get(name);
           if (hit) {
             matches.push({
@@ -459,6 +467,7 @@ class DocsShowHandler extends BaseCommand {
               content: hit.doc.content,
               sourceDir: hit.doc.sourceDir,
               path: hit.doc.path,
+              cacheSource: hit.doc.cacheSource,
             });
           }
         }
@@ -487,7 +496,7 @@ class DocsShowHandler extends BaseCommand {
             const { entry } = servedEntryFor(
               tbdRoot,
               match.kind,
-              { name, content, sourceDir: match.sourceDir, path: match.path },
+              { ...match, name },
               showManifest,
               showFiles,
               localDirs,

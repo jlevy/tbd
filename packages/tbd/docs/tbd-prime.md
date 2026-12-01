@@ -12,7 +12,7 @@
 [ ] 1. Stage and commit: git add + git commit
 [ ] 2. Push to remote: git push
 [ ] 3. Start CI watch (BLOCKS until done): gh pr checks <PR> --watch 2>&1
-[ ] 4. While CI runs: tbd close <id1> <id2> ... --reason "..." — one bulk call per group sharing a reason (never a per-ID loop)
+[ ] 4. Close beads authorized to finalize with tbd close <id1> <id2> ... --reason "..." — one bulk call per shared reason
 [ ] 5. While CI runs: tbd sync
 [ ] 6. Return to step 3 and CONFIRM CI passed
 [ ] 7. If CI failed: fix, re-push, restart from step 3
@@ -29,7 +29,13 @@ all checks passed.
 ### tbd: Update issues and sync
 
 Every session must end with tbd in a clean state:
-- Close/update **every issue** you worked on
+- Update **every issue** you worked on.
+  Close those authorized to finalize.
+  Record key decisions in beads by default when operator input or further review is
+  likely to matter, even after implementation finishes.
+  Keep each decision open when it needs an answer or approval before use.
+  Use `tbd review request <id>` when the answer is ready for sign-off and the user has
+  authorized provisional use by all dependents.
 - Run `tbd sync` and confirm it completed
 
 **Work is not done until pushed, CI passes, and tbd is synced.**
@@ -58,7 +64,7 @@ Every session must end with tbd in a clean state:
 ### Finding Work
 
 - `tbd ready` - Show issues ready to work (open; no delegate, hold, future deferral, or
-  non-closed blocker)
+  blocker that is neither closed nor pending review)
 - `tbd list --status open` - All open issues
 - `tbd list --status in_progress` - All in-progress work
 - `tbd show <id1> [<id2> …]` - Detailed issue view with dependencies (several in one
@@ -75,9 +81,14 @@ Every session must end with tbd in a clean state:
 - `tbd close <id>` - Mark complete
 - `tbd close <id> --reason "explanation"` - Close with reason
 - `tbd close <id1> <id2> <id3> --reason "..."` - Close several at once (preferred)
+- `tbd review request <id>` - Record an outcome awaiting sign-off when dependent work is
+  authorized to proceed.
+  All of the bead’s outgoing blockers release.
+  See the queue with `tbd list --review pending`. Settle with `tbd review accept <id>`
+  or `tbd review reject <id> --reason "..."`
 - `tbd update <id1> <id2> <id3> --priority 1` - Bulk-update shared fields
-- **IMPORTANT**: `show`, `close`, `reopen`, and `update` take multiple IDs, and
-  `guidelines`/`shortcut`/`template` take multiple names.
+- **IMPORTANT**: `show`, `close`, `reopen`, `update`, `pause`, `resume`, and `review`
+  take multiple IDs, and `guidelines`/`shortcut`/`template` take multiple names.
   Never shell-loop over single-target calls (`for id in …; do tbd close $id; done`) and
   never pipe to `head` (`tbd show --max-lines <n>`) or `grep` for IDs
   (`tbd search <partial-id>`). A bulk call shares one reason/field-set, so group beads

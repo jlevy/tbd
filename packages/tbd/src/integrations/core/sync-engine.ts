@@ -23,6 +23,7 @@
  * intents.ts) plus the caller committing after the run.
  */
 
+import { recordReviewTransition } from '../../lib/issue-review.js';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -293,6 +294,9 @@ function pulledFieldsOf(issue: Issue) {
     resolution: issue.resolution ?? null,
     duplicate_of: issue.duplicate_of ?? null,
     hold: issue.hold ?? null,
+    hold_until: issue.hold_until ?? null,
+    review: issue.review ?? null,
+    review_changed_at: issue.review_changed_at ?? null,
   };
 }
 
@@ -306,7 +310,11 @@ function pulledFieldsOf(issue: Issue) {
  * wins every later conflict by default. So the write, and the `pulled` line that
  * reports it, are gated on a real difference; the base still advances either way.
  */
-function applyBeadPatch(stored: Issue, patch: BeadPatch): { issue: Issue; changed: boolean } {
+function applyBeadPatch(
+  stored: Issue,
+  patch: BeadPatch,
+  changedAt: string,
+): { issue: Issue; changed: boolean } {
   if (Object.keys(patch).length === 0) {
     return { issue: stored, changed: false };
   }
@@ -325,6 +333,14 @@ function applyBeadPatch(stored: Issue, patch: BeadPatch): { issue: Issue; change
   if (issue.resolution !== 'duplicate') {
     issue.duplicate_of = null;
   }
+  if (patch.status === 'closed') {
+    // Completion in the tracker signs off pending work just like a local close. These
+    // local-only modifiers must go together before the caller reaches strict storage.
+    issue.review = null;
+    issue.hold = null;
+    issue.hold_until = null;
+  }
+  recordReviewTransition(stored, issue, changedAt);
   return { issue, changed: !isDeepStrictEqual(pulledFieldsOf(stored), pulledFieldsOf(issue)) };
 }
 
@@ -1261,7 +1277,7 @@ export async function runSync(options: SyncEngineOptions): Promise<SyncRunReport
     (pair) => Object.keys(pair.result.externalPatch).length > 0 || managedBlocks.has(pair.bead.id),
   ).length;
   const beadUpdates = synchronizablePairs.filter(
-    (pair) => applyBeadPatch(pair.bead, pair.result.beadPatch).changed,
+    (pair) => applyBeadPatch(pair.bead, pair.result.beadPatch, options.now()).changed,
   ).length;
   const creates =
     outboundNew.length + (effectiveInboundMode === 'auto' ? importPlan.ordered.length : 0);
@@ -1279,7 +1295,7 @@ export async function runSync(options: SyncEngineOptions): Promise<SyncRunReport
         // push that an inbound-only run would never perform.
         (inboundOnly ? report.suppressedPushes : report.pushed).push(id);
       }
-      if (applyBeadPatch(pair.bead, pair.result.beadPatch).changed) {
+      if (applyBeadPatch(pair.bead, pair.result.beadPatch, options.now()).changed) {
         report.pulled.push(id);
       }
       for (const conflict of pair.result.conflicts) {
@@ -1648,7 +1664,8 @@ export async function runSync(options: SyncEngineOptions): Promise<SyncRunReport
       // Bead-side changes ride the normal write path via the caller.
       let stored = await callbacks.readBead(pair.bead.id);
       let dirty = false;
-      const patched = applyBeadPatch(stored, pair.result.beadPatch);
+      const pulledAt = options.now();
+      const patched = applyBeadPatch(stored, pair.result.beadPatch, pulledAt);
       if (patched.changed) {
         stored = patched.issue;
         dirty = true;
@@ -1680,7 +1697,7 @@ export async function runSync(options: SyncEngineOptions): Promise<SyncRunReport
 
       if (dirty) {
         stored.version += 1;
-        stored.updated_at = options.now();
+        stored.updated_at = pulledAt;
         await callbacks.writeBead(stored);
       }
 

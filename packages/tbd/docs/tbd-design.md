@@ -1588,6 +1588,7 @@ const IssueDeclaredShape = BaseEntity.extend({
   deferred_until: Timestamp.nullable().optional(),
   hold: IssueHold.nullable().optional(),
   hold_until: Timestamp.nullable().optional(),
+  review: IssueReview.nullable().optional(), // 'pending'
 
   // Provenance and lifecycle
   created_by: z.string().nullable().optional(),
@@ -1602,13 +1603,14 @@ const IssueSchema = IssueDeclaredShape.superRefine((issue, ctx) => {
   // resolution is valid only on closed work
   // duplicate requires duplicate_of, and duplicate_of requires duplicate
   // hold is invalid on closed work
+  // review is invalid on closed work
   // hold_until is valid only with hold: paused
 });
 
 type Issue = z.infer<typeof IssueSchema>;
 ```
 
-The source schema’s `superRefine` contains the four stated lifecycle checks and produces
+The source schema’s `superRefine` contains the stated lifecycle checks and produces
 field-specific validation errors.
 The abbreviated body above omits only that repetitive error construction.
 `.passthrough()` is load-bearing in f08: it preserves fields from a newer compatible
@@ -1621,7 +1623,10 @@ than dropping them.
 
 - `kind`: Matches Beads types (bug, feature, task, epic, chore).
   Note: CLI uses `--type` flag for Beads compatibility, which maps to the `kind` field
-  internally.
+  internally. The list lives once, in `KNOWN_KINDS` (`lib/kinds.ts`); the schema enum,
+  stats, CLI help, and web board derive from it.
+  Kind classifies work and does not switch behavior: status, holds, review, `blocks`
+  edges, parents, and `spec_path` work the same for every kind.
 
 - `priority`: 0 (highest/critical) to 4 (lowest), matching Beads
 
@@ -1639,6 +1644,21 @@ than dropping them.
   lifecycle position from why nonterminal work is waiting, when work first began, and
   why terminal work ended.
   The schema rejects contradictory combinations.
+
+- `review`: `pending` means the work has an outcome (a tentative decision, a change
+  awaiting review) that nobody with authority has accepted.
+  The bead stays open, so `closed` keeps meaning final, but it releases the work it
+  blocks (see Ready, §4.4). Valid only on work that is not closed; it may coexist with a
+  hold, which describes the bead’s own activity rather than whether dependents may
+  proceed. `tbd close` and `tbd review accept` clear it; `tbd review reject` clears it
+  and reopens the bead.
+  Review-aware readers clear a stale `pending` flag in memory on closed records written
+  by older f08 clients.
+  New writes must satisfy the terminal-state invariant.
+  `review_changed_at` records changes between provisional release, final closure, and a
+  blocked outcome for a bead that enters review.
+  Later closes and reopens on that bead advance the clock.
+  Unrelated edits leave it untouched.
 
 - `spec_path`: Optional path to related specification/documentation file (relative to
   repo root). Supports gradual path matching for flexible lookups - queries can match by
@@ -1976,21 +1996,21 @@ dependencies:
 
 | Type | Affects Ready? | Use Case |
 | --- | --- | --- |
-| `blocks` | **Yes** | “This issue must close before target can proceed” |
+| `blocks` | **Yes** | Target needs the outcome of this bead |
 | `related` | No | Soft link: “See also” references (future) |
 | `discovered-from` | No | Provenance: “Found while working on X” (future) |
 
 **Commands:**
 
 ```bash
-# Add blocking dependency: A blocks B (B can't proceed until A closes)
-tbd dep add proj-a1b2 proj-c3d4
+# proj-c3d4 depends on proj-a1b2.
+tbd dep add proj-c3d4 proj-a1b2
 
 # List what an issue blocks / is blocked by
 tbd dep list proj-a1b2
 
-# Remove dependency
-tbd dep remove proj-a1b2 proj-c3d4
+# Remove that same dependency.
+tbd dep remove proj-c3d4 proj-a1b2
 ```
 
 #### 2.8.4 Visualization Commands
@@ -2002,7 +2022,7 @@ Each relationship type has dedicated visualization:
 | `tbd list --pretty` | Parent-child hierarchy tree | `parent_id` field |
 | `tbd list --parent <id>` | Children of a specific issue | `parent_id` field |
 | `tbd blocked` | Issues blocked + their blockers | `dependencies[].type: blocks` |
-| `tbd ready` | Open, unheld, undelegated work whose deferral elapsed | Excludes work with a non-closed blocker |
+| `tbd ready` | Open, unheld, undelegated work whose deferral elapsed | Excludes work with a blocker that is neither closed nor pending review |
 | `tbd dep tree <id>` | Blocking dependency chain | `dependencies[].type: blocks` (future) |
 | `tbd list --format dot` | Full graph (Graphviz) | All relationships |
 
@@ -2188,12 +2208,19 @@ See the spec’s Alternatives.)
 | Flow | Reads | Writes | Tracked files touched |
 | --- | --- | --- | --- |
 | npm upgrade | — | bundle | none |
-| Doc sync (`tbd sync --docs`, auto-sync, setup) | bundle + URL sources | cache | none |
+| Doc sync (`tbd docs sync`, `tbd sync`, auto-sync, the cache refresh in setup) | bundle, config, configured sources | cache, local sync timestamp | none |
+| `tbd docs add` | config, configured source | cache, config | yes (explicit) |
 | `tbd docs fork` | cache | fork file, base, manifest, fork-dir README | yes (explicit) |
 | `tbd docs update` | cache, base, fork file | fork file and/or base, manifest, README | yes (explicit) |
 | `tbd docs unfork` | base, fork file | removes fork artifacts, README | yes (explicit) |
 | User/agent edits | — | fork dir (any way they like) | yes (theirs) |
 | git operations | — | any tracked artifact | yes (theirs) |
+
+Each refresh computes its doc set in memory by overlaying `docs_cache.files` on the
+running tbd’s bundled defaults.
+A configured `internal:` source that this version lacks is skipped with a warning.
+Its configuration entry and any cached copy are preserved so different tbd versions can
+share the same config.
 
 Staleness appears exactly when doc sync moves the cache past a fork’s base; awareness
 surfaces (`tbd docs status`, the one-line `tbd sync` drift notice) report it, and only
@@ -2848,6 +2875,7 @@ const issueMergeRules: MergeRules<Issue> = {
   deferred_until: { strategy: 'lww' },
   hold: { strategy: 'lww' },
   hold_until: { strategy: 'lww' },
+  review: { strategy: 'lww' },
   created_by: { strategy: 'immutable' },
   started_at: { strategy: 'min_timestamp' },
   closed_at: { strategy: 'lww' },
@@ -2866,11 +2894,27 @@ substantively different from the highest-version input, `version` becomes
 `max(local, remote) + 1` and `updated_at` becomes the merge time.
 Otherwise the highest-version input is returned unchanged to avoid a gratuitous edit.
 
-**Lifecycle-field interaction:** `status`, `closed_at`, `close_reason`, `resolution`,
-and `duplicate_of` each use LWW in the merge engine.
-The `close` and `reopen` commands write coherent tuples, and schema validation rejects a
-`resolution` on non-closed work or a mismatched `duplicate_of`; the merge layer does not
-invent or clear timestamps as a separate repair step.
+**Lifecycle-field interaction.** When a merge involves review, keep `status`, `review`,
+`review_changed_at`, and the closure fields from the same transition.
+A concurrent close wins over a new request from a common non-pending base.
+Competing dispositions use `review_changed_at`, so an unrelated edit cannot give an old
+acceptance priority.
+When the ordering of conflicting transitions is unknown, choose a result that keeps
+dependent work blocked.
+
+Workspace import and save can lack a genuine common ancestor.
+They reconcile review using transition evidence instead of treating the older issue
+snapshot as a known baseline.
+A stamped close or review request can replace an unstamped open baseline.
+A deliberate outcome also replaces an unstamped legacy release when the whole legacy
+record predates that decision.
+When two legacy releases are ambiguous, reconciliation keeps the bead open and carries
+forward the latest observed timestamp as a limit against stale copies.
+That timestamp records the reblock and carries no approval.
+
+Archive discarded review outcomes and any hold that cannot survive a terminal result.
+The attic displays a conservative reblock as a synthesized outcome.
+Other lifecycle merges retain the field rules above.
 
 **Extensions Namespace Merge:**
 
@@ -3206,7 +3250,7 @@ tbd list [options]
 Options:
   --status <status>         Filter: open, in_progress, blocked, deferred, closed
   --all                     Include closed issues (default: excludes closed)
-  --type <type>             Filter: bug, feature, task, epic
+  --type <type>             Filter: bug, feature, task, epic, chore
   --priority <0-4>          Filter by priority
   --assignee <name>         Filter by assignee
   --label <label>           Filter by label (repeatable)
@@ -3214,6 +3258,7 @@ Options:
   --deferred                Show only deferred issues
   --defer-before <date>     Deferred strictly before this date (beads with no
                             deferred_until are excluded)
+  --review <state>          Filter by review state: pending
   --sort <field>            Sort by: priority, created, updated (default: priority)
                             (created/updated are shorthand for created_at/updated_at)
                             Tiebreaker: internal ULID (chronological creation order)
@@ -3479,6 +3524,7 @@ Options:
   --assignee <name>         Set assignee: who is accountable
   --delegate <name>         Set delegate: who is acting
   --hold <state>            Set hold: blocked, paused, or none
+  --review <state>          Set review: pending or none
   --description <text>      Set description ("-" reads stdin; single ID)
   --notes <text>            Set working notes ("-" reads stdin; single ID)
   --notes-file <path>       Set notes from file ("-" reads stdin; single ID)
@@ -3493,8 +3539,8 @@ Options:
 ```
 
 With two or more IDs, only shared fields apply (`--type`, `--priority`, `--assignee`,
-`--delegate`, `--hold`, `--add-label`, `--remove-label`, `--due`, `--defer`); per-ID and
-lifecycle flags are rejected.
+`--delegate`, `--hold`, `--review`, `--add-label`, `--remove-label`, `--due`,
+`--defer`); per-ID and lifecycle flags are rejected.
 Use `tbd start` for guarded claiming and `tbd close`/`tbd reopen` for terminal lifecycle
 changes.
 
@@ -3549,6 +3595,8 @@ tbd close proj-a1b2 --reason "Fixed in commit abc123"
 tbd close proj-a1b2 proj-c3d4 proj-e5f6 --reason "Sprint complete"  # bulk, one lock
 ```
 
+Closing clears `review`, since closing is the sign-off.
+
 #### Reopen
 
 ```bash
@@ -3576,6 +3624,33 @@ Both skip closed work.
 A passing `hold_until` does not clear the stored hold automatically, so an explicit
 resume remains necessary.
 
+#### Review
+
+```bash
+tbd review request <ids...> [--ignore-missing]
+tbd review accept <ids...> [--reason <text>] [--ignore-missing]
+tbd review reject <ids...> --reason <text> [--ignore-missing]
+```
+
+- `request` sets `review: pending` and `status: in_progress`, recording `started_at`
+  once. It skips closed work and work already pending.
+- `accept` clears `review` and closes the bead as completed, with `--reason` as
+  `close_reason`. Signing off ends the work, so it also clears any hold.
+- `reject` clears `review`, sets `status: open`, and appends `Review rejected: <reason>`
+  to `notes`. The output (and `at_risk` in `--json`) lists dependents reachable through
+  `blocks` edges, transitively, that are `in_progress` or `closed`: work that may have
+  built on the rejected outcome.
+  The list is computed from existing edges; no record of which outcome each dependent
+  assumed is stored.
+
+`accept` and `reject` skip beads that are not pending review.
+The [CLI manual](tbd-docs.md#review) explains which decisions to record and when to
+request review. The
+[decision-bead plan](../../../docs/project/specs/active/plan-2026-11-30-decision-beads-and-review-state.md)
+describes the planned decision kind.
+The separate review axis lets the scheduler release a provisional outcome and retain the
+outstanding approval.
+
 #### Ready
 
 List issues ready to work on:
@@ -3600,7 +3675,9 @@ Options:
 
 - `deferred_until` is absent or has elapsed
 
-- Every bead with a `blocks` dependency targeting it is closed
+- Every bead with a `blocks` dependency targeting it is closed or has `review: pending`
+  (`blockerReleases` in `lib/issue-selection.ts`, which `tbd blocked` and the prime
+  summary also use)
 
 > **Performance note:** No query index is implemented.
 > `tbd ready` currently loads and scans all issues, builds the blocking-target set in
@@ -4580,10 +4657,10 @@ Matching rules:
 
 - **`--ready`.** A bead is reported only when it matches after and did not match before.
   Ready means open, without a delegate or hold, past any `deferred_until`, and free of
-  non-closed blockers, the same predicate `tbd ready` uses (§4.4). `assignee` records
-  accountability and does not affect readiness.
-  Both endpoint snapshots use one evaluation instant, which prevents a deferral from
-  expiring between the two predicate calls.
+  unreleased blockers (neither closed nor pending review), the same predicate
+  `tbd ready` uses (§4.4). `assignee` records accountability and does not affect
+  readiness. Both endpoint snapshots use one evaluation instant, which prevents a
+  deferral from expiring between the two predicate calls.
   That instant is selected anew for each command invocation, so fixed commits alone do
   not currently reproduce ready-edge membership across retries.
   This edge trigger does not return beads already ready at the baseline, and the passage
@@ -4690,7 +4767,7 @@ Board queries run against one in-memory snapshot and call the shared `selectIssu
 Responses include the equivalent CLI invocation and carry light rows only; descriptions
 and notes are fetched per bead when expanded.
 Ready retains one definition on every surface: open, without a delegate or hold, past
-any `deferred_until`, and without a non-closed blocker.
+any `deferred_until`, and without a blocker that is neither closed nor pending review.
 `assignee` does not affect it.
 The checkbox selects that exact `tbd ready` set.
 Rows expose the derived state as quiet unboxed text after their real labels; it is
