@@ -1,76 +1,225 @@
 # get-tbd
 
-## Unreleased
+## 0.12.0
 
-### Features
+This release adds a bead review queue, an opt-in `pr-delivery` policy, and a Workmap
+view in `tbd web`. It also hardens agent hook startup, keeps doc refreshes from
+rewriting tracked configuration, and verifies concurrent fetch recovery before reporting
+sync success.
+The repository data format remains `f08`; generated agent integrations move
+to `f101`.
 
-- **Opt-in PR delivery policy**: a new agent policy grant, `pr-delivery`, records
-  whether agents deliver the work you ask for as a pull request without asking first.
-  `tbd policy grant pr-delivery` records `autonomous`: a request for a change is also
-  the request for its PR, opened on a GitHub-native stack when the work builds on an
-  unmerged PR and otherwise standalone, following the `stacked-prs` and PR shortcut
-  rules. `ask`, the value an unanswered or revoked policy takes, asks once before opening
-  a PR the request did not ask for.
-  The policy is outside the recommended set, and `setup-tbd` asks about it separately.
-  It acts only with `github-editing: granted`; without that grant agents still ask
-  before the first push, and `tbd doctor`, `tbd policy show`, `tbd prime`, and
-  `tbd policy grant`, `revoke`, and `set` warn about the combination.
-  It authorizes no merge and changes no review requirement: those stay under
-  `github-merge` and `pr-review-requirements`. Its grant line follows `linear`, so tbd
-  0.11.0 and this release write the policy block in the same order.
-  Run `tbd setup --auto` after upgrading to refresh the `AGENTS.md` block, which now
-  states the rule.
+### Upgrade
 
-### Fixes
+After 0.12.0 is published and meets your package cool-off policy, upgrade every client
+that writes agent surfaces before regenerating and committing `f101` files.
+Ordinary `f08` bead work remains compatible with older `f08` clients.
+Install the release, then run setup from each project’s root to refresh its managed
+agent files and bundled guidelines.
 
+```bash
+npm install -g --ignore-scripts \
+  --before="$(node -p 'new Date(Date.now() - 14 * 86400000).toISOString()')" \
+  get-tbd@0.12.0
+tbd setup --auto
+```
+
+Setup adds the `pr-delivery` rule to the managed `AGENTS.md` block; until you run it,
+`tbd doctor` reports the block stale.
+In a project with `github-editing: granted`, agents now ask once before opening a PR the
+request did not ask for; `tbd policy grant pr-delivery` lets them deliver without
+asking.
+
+Ordinary setup with the published 0.11.0 client refuses `f101` skills before rewriting
+hooks. The selective Codex exception and repair are described under Known Issues.
+
+Setup records the running release separately from its compatible fallback, which is
+pinned to the already-published, aged 0.11.0 release.
+Downstream setup checks for `f101` must compare `.tbd/config.yml`’s
+`tbd_fallback_version` with `config.tbdFallbackVersion` in the installed `get-tbd`
+package manifest. Checks for legacy `f100` setup output retain their installed-version
+comparison. When a hook uses a local or fallback CLI older than 0.12.0, it requests safe
+brief orientation to avoid that client’s mutating full docs refresh.
+Existing custom `.tbd/PRIME.md` text is preserved.
+Use 0.12.0 for full orientation and the review queue.
+
+Codex hooks now resolve the nearest Git root under its default project markers, and
+setup installs their wrappers there.
+Windows Codex hooks require Node and Bash on PATH. After setup changes an installed
+command, run `/hooks` to review the updated hooks before relying on them.
+
+Use 0.12.0 for review operations and for closing or reopening a bead with review
+history. Older `f08` clients preserve review fields on ordinary edits but do not
+understand the review queue or release dependents while a blocker awaits review.
+An older client that closes and then reopens a pending bead can retain its stale review
+flag; use a review-aware client for both operations.
+
+Scripts that read `tbd sync --status` should check the `synced` change under Fixes: it
+can now be false where 0.11.0 reported true.
+
+### What’s Changed
+
+#### Features
+
+- **Bead review queue**: `tbd review request <id>` puts the bead in the review queue
+  with `status: in_progress` and `review: pending`; sign-off is still due.
+  Its dependents become eligible once their other blockers clear and remaining readiness
+  conditions hold. `tbd review accept <id>` closes it as completed;
+  `tbd review reject <id> --reason "…"` reopens it and lists dependent work already in
+  progress or closed that may be at risk.
+  - The commands accept several IDs.
+    `tbd list --review pending` shows the queue, and `tbd stats` and `tbd prime` report
+    its size. `tbd ready`, `blocked`, `watch --ready`, and the web viewer apply the same
+    dependency rule.
+  - Sync preserves whole review transitions and orders competing outcomes by their own
+    timestamps. When conflicting offline outcomes cannot be ordered, dependents stay
+    blocked and the discarded outcomes appear in the attic.
+- **Opt-in PR delivery policy**: `tbd policy grant pr-delivery` records `autonomous`,
+  under which a request for a change is also the request for its PR: a layer on a
+  GitHub-native stack when the work builds on an unmerged PR and `github-stacked-prs` is
+  granted (or a stack was requested), and otherwise a standalone PR. `ask`, the
+  unanswered and revoked value, asks once before opening a PR the request did not ask
+  for.
+  - It acts only with `github-editing: granted`. `tbd doctor`, `tbd policy show`
+    (`inert` in `--json`), `tbd prime`, and `tbd policy grant`, `revoke`, and `set` warn
+    when it cannot take effect.
+  - It authorizes no merge and changes no review requirement, which stay under
+    `github-merge` and `pr-review-requirements`. It is outside the recommended set, and
+    `setup-tbd` asks about it separately.
+- **Workmap view in `tbd web`**: a `list | workmap` chooser shows the board’s filtered
+  and sorted rows as cards grouped by the value of a label prefix your labels already
+  use, such as `area:`, with `conflicting` and `ungrouped` buckets.
+  - `tbd web --view workmap` and `--group-prefix <prefix>` set the page link (`Page:` in
+    the startup output, `pageUrl` in `--json`). Choices made in the page are written to
+    its address, so a link reproduces the view.
+    Cards expand by keyboard or pointer.
+  - `tbd web --open` opens only http and https URLs, and on Windows escapes the URL so
+    `cmd.exe` reads it literally.
+
+#### Fixes
+
+- **Hook startup and reminders**: session and closing scripts find their repository from
+  their installed location and report failures instead of silently skipping work.
+  Closing reminders recognize pushes with Git options and literal supported-shell
+  wrappers, including `git -C dir push` and `bash -c "git push"`.
+- **Node and PATH diagnosis**: hooks preserve the session’s PATH priority instead of
+  putting `/usr/local/bin` first, so an older Node there no longer shadows the selected
+  runtime. Unsupported runtimes get an explicit Node 22.12.0 requirement before a CLI
+  probe or registry fallback.
+- **Codex hook boundaries**: Git-root wrappers keep a nested directory without its own
+  Git repository from supplying the project’s hook script.
+  Setup refreshes recognized managed commands and removes duplicate managed handlers
+  while preserving unrelated hooks.
+- **Concurrent-fetch recovery**: after a failed fetch, full sync accepts a verified
+  matching remote tip or a successful push of queued local work.
+  If neither can be verified, it exits nonzero with a retry message instead of reporting
+  “Already in sync”. It also fails explicitly when the remote branch is known to be
+  absent and stale local tracking state would suppress a push.
+  Choose `tbd sync --push` only if you intend to republish the branch.
+- **Concurrent stale-lock recovery**: waiting commands retry when another process
+  replaces a legacy lock owner file during recovery, instead of aborting with a
+  filesystem type error.
+- **Explicit Linear imports identify their local beads**:
+  `tbd integration sync --pull --external <key or URL>` prints the tracker key and
+  usable public bead ID for both new imports and existing links, ready for `tbd show`.
+  `--json` adds `selectedInbound` entries with `imported` or `existing` dispositions;
+  failed imports are not reported as successful selections.
 - **`tbd sync --dry-run` writes nothing**: a dry run refreshed the docs cache and
-  `.tbd/config.yml` while printing “Synced docs”, and its issue step took the sync lock,
-  which could re-create a missing tbd-sync worktree or migrate the config.
-  It now prints `[DRY-RUN] Would sync docs: …` and `[DRY-RUN] Would sync repository`,
-  says when a real run would first prepare the data-sync state, and changes no files.
-  It stops with the real run’s error where the real run would stop before doing any
-  work: a data-sync worktree that only `tbd doctor --fix` can repair, or shared lock
-  state whose file permissions deny this process the write.
-  A sandbox that denies the write by policy, or a read-only mount, is still reported
-  only by the real run.
-  Under `--json` it prints one document, as before, which keeps the `action`,
-  `syncBranch`, and `remote` keys and adds `prepareDataSyncState`, the `docs` counts,
-  and whether an external tracker would run.
-  `tbd docs sync --dry-run` reports pending doc changes the same way.
-- **`tbd sync --status` takes no lock and prepares nothing**: it took the sync lock, so
-  every call advanced the data-sync epoch, and it could re-create a missing worktree or
-  migrate the config. It now changes no tbd state and says when the worktree is missing.
+  `.tbd/config.yml`, and could re-create a missing tbd-sync worktree or migrate the
+  config. It now changes no files and prints `[DRY-RUN] Would sync docs: …` and
+  `[DRY-RUN] Would sync repository`.
+  - It stops with the real run’s error where the real run would stop before doing any
+    work: a worktree that only `tbd doctor --fix` can repair, or shared lock state whose
+    file permissions deny this process the write.
+    A policy sandbox or read-only mount is still reported only by the real run.
+  - `--json` prints one document that keeps `action`, `syncBranch`, and `remote` and
+    adds `prepareDataSyncState`, `docs`, and `integrations`. `tbd docs sync --dry-run`
+    reports pending doc changes the same way.
+- **`tbd sync --status` is read-only**: it took the sync lock, advancing the data-sync
+  epoch on every call, and could re-create a missing worktree or migrate the config.
+  It now changes no tbd state and reports a missing worktree.
   It reads the remote tip without moving the remote-tracking ref or writing
-  `FETCH_HEAD`, as `tbd watch` does, so it cannot race a concurrent `tbd sync` or a
-  second status. When it cannot read the remote, or reads the tip but cannot fetch its
-  commits, it says so.
-  It also listed the first changed file without its first character (`tbd/data-sync/…`
-  for `.tbd/data-sync/…`).
+  `FETCH_HEAD`, so it cannot race a concurrent `tbd sync`. It no longer drops the first
+  character of the first changed path (`tbd/data-sync/…` for `.tbd/data-sync/…`).
 - **`tbd sync --status` reports in sync only after comparing the remote’s tip**: 0.11.0
   also reported `synced: true` where nothing had been compared.
-  `synced` is now false with an unreadable remote or no sync remote, with a remote that
-  lacks the sync branch (every local commit counts as ahead), in a fresh clone before
-  the first data command creates the local branch (every remote commit counts as
-  behind), and when the tip was read but its commits could not be fetched.
-  The exit status is still 0, and every key 0.11.0 printed keeps its name and type.
-  `--json` adds `remoteChecked`, `remoteTip`, `fetched`, and `worktree`, and explains an
-  unread or unfetched remote in one JSON line on stderr.
-- **Doc sync output strips control characters**: doc paths and error text, which come
-  from `.tbd/config.yml` and the doc sources, are printed without control and format
-  characters, so they cannot clear the screen, retitle the terminal, or reorder the
-  line.
-- **`tbd docs list` shows the `docmap-format` reference’s title and description**: in
-  0.11.0 its frontmatter did not parse, so it was listed with neither.
-  A test now parses every bundled doc’s frontmatter.
+  - `synced` is now false with an unreadable remote or no sync remote, with a remote
+    that lacks the sync branch (every local commit counts as ahead), in a fresh clone
+    before the first data command creates the local branch (every remote commit counts
+    as behind), and when the tip was read but its commits could not be fetched.
+  - The exit status is still 0, and every key 0.11.0 printed keeps its name and type.
+    `--json` adds `remoteChecked`, `remoteTip`, `fetched`, and `worktree`, and explains
+    an unread or unfetched remote in one JSON line on stderr.
+- **Doc refreshes preserve tracked configuration**: the doc cache refresh performed
+  during `tbd sync`, `tbd docs sync`, and automatic refreshes leaves `.tbd/config.yml`
+  unchanged. Bundled docs are discovered in memory and configured sources override them.
+  An `internal:` source absent from the running version produces a warning while its
+  config entry and cached copy are retained for teammates using another version.
+  Forking or updating a fork requires verified cached source provenance, and unsafe
+  cache or state paths are rejected before writing.
+- **Doc sync output strips control characters**: doc paths and error text from
+  `.tbd/config.yml` and the doc sources can no longer clear the screen, retitle the
+  terminal, or reorder the line.
+- **`tbd docs list` shows the `docmap-format` reference’s title and description**: its
+  frontmatter did not parse in 0.11.0.
 
-### Guidelines and Content
+#### Security
 
+- `pnpm-lock.yaml` is byte-identical to v0.11.0, so the resolved dependency tree is
+  unchanged. The production audit reports no known vulnerabilities.
+  All 31 dependency pins and the reviewed 0.11.0 fallback pass the 14-day age check.
+- GitHub Actions pins were updated under a
+  [documented 14-day cool-off exception](https://github.com/jlevy/tbd/pull/329#issuecomment-6934985136).
+  CI now runs with a read-only token by default and does not persist checkout
+  credentials, and Dependabot waits 14 days before proposing an action update.
+
+#### Guidelines and Content
+
+- Generated Claude tier-agent Markdown ends with the Common Documentation Guidelines
+  footer.
 - A new opt-in shortcut, `coordinate-collaborators`, covers several agents or people
   claiming beads at the same time: distinct acting names, checking the
   `tbd start --json` result rather than the exit code, how claims reach linked worktrees
   and separate clones, and explicit takeover.
   The skill, `tbd prime`, `agent-handoff`, and `delegate-to-subagents` route to it; the
   session closing protocol is unchanged.
+- `agent-policy-grants` gains a PR Delivery section, and `setup-tbd`, `stacked-prs`,
+  both `create-or-update-pr` shortcuts, `delegate-to-subagents`, and the skill state the
+  `pr-delivery` rule.
+- Planning and implementation guidance records decisions in task beads and distinguishes
+  approval required before use from a tentative outcome authorized for provisional use
+  while awaiting sign-off.
+- Python guidance requires pytest to retain failed tests’ temporary directories, covers
+  its setup and teardown limitations, and explains how hooks and fixed `--basetemp`
+  paths avoid losing diagnostics or accumulating old runs.
+- `new-guideline` uses automatic bundled-doc discovery rather than asking authors to
+  register every guideline in `.tbd/config.yml`.
+- Requests to read or work on a named Linear issue route through
+  `tbd integration sync --pull --external` and then `tbd show`, using a local linked
+  bead without writing to the tracker.
+- Supply-chain guidance defines opt-in first-party age exemptions with explicit
+  maintainer approval, registry and publisher verification, and named package scope.
+  Third-party dependencies keep the default cool-off unless separately approved; exact
+  pins, disabled install scripts, provenance checks, and audits still apply.
+  Package-manager examples preserve the surrounding age policy, including explicit uv
+  configuration files.
+
+#### Documentation
+
+- **Plan-command proposal**: the design describes plan annotations, validation,
+  interrupted-import recovery, and reservations shared across worktrees.
+  These remain proposed commands and future implementation work.
+
+### Known Issues
+
+- **Older selective Codex setup**: 0.10.0 and 0.11.0 run with `--surfaces=codex` alone
+  do not inspect a stamped skill or `AGENTS.md`, so they can restore older scripts and
+  duplicate managed handlers despite `f101` skills elsewhere in the repository.
+  Upgrade every setup writer before selective setup.
+  If a selective downgrade occurred, rerun current `tbd setup --auto`, then review any
+  updated Codex hooks in `/hooks`.
+
+[Full commit history](https://github.com/jlevy/tbd/compare/v0.11.0...v0.12.0)
 
 ## 0.11.0
 
@@ -99,9 +248,9 @@ additional validation instead of string-only methods such as `.min()`. It accept
 timestamps with or without seconds.
 See the [Zod 4 migration guide](https://zod.dev/v4/changelog).
 
-## What’s Changed
+### What’s Changed
 
-### Security
+#### Security
 
 - Markdown frontmatter is restricted to YAML even when the file starts with a byte-order
   mark. Explicit JavaScript frontmatter is rejected before it can execute.
@@ -110,7 +259,7 @@ See the [Zod 4 migration guide](https://zod.dev/v4/changelog).
   The runtime audit reported zero advisories and all dependency pins passed the 14-day
   age check. [Zod advisory](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5)
 
-### Fixes
+#### Fixes
 
 - Running setup after a Markdown formatter no longer rewrites an equivalent managed
   `AGENTS.md` block or its policy grants.
@@ -119,7 +268,7 @@ See the [Zod 4 migration guide](https://zod.dev/v4/changelog).
 - Upgrade messages name the version recorded by the project when available and provide
   an install command that observes the package cool-off period.
 
-### Guidelines and Content
+#### Guidelines and Content
 
 - New guides cover native macOS WebKit shells and Python runtimes for desktop apps,
   including local process startup and shutdown, packaging, and code signing.
@@ -166,9 +315,9 @@ npm install -g get-tbd@0.10.0
 tbd setup --auto
 ```
 
-## What’s Changed
+### What’s Changed
 
-### Features
+#### Features
 
 - **Project policy grants:** `tbd policy show`, `grant`, `revoke`, `set`, and `refresh`
   manage seven policies in `AGENTS.md`: GitHub actions, editing, merging, stacks,
@@ -198,7 +347,7 @@ tbd setup --auto
 - **Dependency-cycle diagnosis:** `tbd doctor` reports directed dependency cycles and
   identifies the participating beads for manual repair.
 
-### Fixes
+#### Fixes
 
 - **Orphaned dependencies:** `tbd doctor --fix` now removes references to missing issues
   instead of only suggesting a repair.
@@ -223,7 +372,7 @@ tbd setup --auto
 - **Stack-tool installation:** generated GitHub setup scripts verify the pinned
   `gh-stack` release digest and installed extension identity before enabling it.
 
-### Guidelines and content
+#### Guidelines and content
 
 - **One PR review lifecycle:** five requests distinguish review, addressing findings,
   review-and-fix, merge readiness, and merge.
@@ -245,13 +394,13 @@ tbd setup --auto
   General engineering guidance explains reviewable PR units, real stack membership, and
   when a hash check provides evidence.
 
-### Documentation
+#### Documentation
 
 - **README:** a shorter guide to first use, gradual adoption, customization, and current
   workflows, with generated reference catalogs in a collapsible appendix.
   The capability descriptions agree with the design and installed skills.
 
-### Security
+#### Security
 
 The dependency lockfile is unchanged since v0.9.0. The release-preparation runtime audit
 reports no advisories.
@@ -286,9 +435,9 @@ npm install -g get-tbd@0.9.0
 tbd setup --auto
 ```
 
-## What’s Changed
+### What’s Changed
 
-### Features
+#### Features
 
 - **Linear convergence and diagnosis**: Exact workflow slots now round-trip instead of
   collapsing to broad status bands.
@@ -307,7 +456,7 @@ tbd setup --auto
   and ships a `stacked-prs` workflow alongside updated PR creation, review, and recovery
   shortcuts.
 
-### Fixes
+#### Fixes
 
 - **Mirror state stability**: Blocked and future-deferred work no longer alternates
   between Todo and Backlog; `In Review` remains in place; Paused and duplicate state
@@ -324,7 +473,7 @@ tbd setup --auto
   grouped `identity.agent_map` values survive setup and are validated by their full
   config key; invalid mappings fail before a network call.
 
-### Guidelines and content
+#### Guidelines and content
 
 - **Agent-run operations**: A new `agent-run-operations-rules` guideline covers
   authorization boundaries, evidence, external side effects, recovery, and handoff for
@@ -333,7 +482,7 @@ tbd setup --auto
   category, and generated skills include the updated claim, setup, sync-recovery, and
   GitHub collaboration procedures.
 
-### Security
+#### Security
 
 - **YAML parser hardening**: Resolution overrides update `js-yaml` to patched releases
   for CVE-2026-84375. `pnpm audit --prod` reports no runtime advisories, and the package

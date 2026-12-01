@@ -1,6 +1,6 @@
 ---
 title: Agent Policy Grants
-description: The single definition of the eight agent policies a project can grant (github-workflows, github-editing, github-merge, github-stacked-prs, subagents, pr-review-requirements, linear, pr-delivery)—each policy's values, recommendation, and coverage; delivering requested work as a PR without asking; the grammar for custom values; the recommended set; answered versus unanswered policies; where grants come from and which source wins; the exact policy block in AGENTS.md; how grants are recorded; and the questions the setup process asks. Load before a GitHub mutation, opening a PR for requested work, a merge, a delegation to sub-agents, a Linear sync, or the setup process.
+description: The single definition of the eight agent policies a project can grant (github-workflows, github-editing, github-merge, github-stacked-prs, subagents, pr-review-requirements, linear, pr-delivery)—each policy’s values, recommendation, and coverage; delivering requested work as a PR without asking; the grammar for custom values; the recommended set; answered versus unanswered policies; where grants come from and which source wins; the exact policy block in AGENTS.md; how grants are recorded; and the questions the setup process asks. Load before a GitHub mutation, opening a PR for requested work, a merge, a delegation to sub-agents, a Linear sync, or the setup process.
 author: Joshua Levy (github.com/jlevy) with LLM assistance
 category: general
 ---
