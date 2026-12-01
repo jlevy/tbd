@@ -1110,10 +1110,11 @@ became `uploadUpdaterJson`, `includeRelease`, `includeDebug`, and
 `.app.tar.gz` and `.sig` names now include the version, the `latest.json` download URLs
 changed form, and Tauri v1 and v2 prereleases are no longer supported.
 
+This publishing excerpt requires workflow-level `cache-mode: none`, effective in every
+release job. Follow [`release-engineering-rules`](release-engineering-rules.md) to
+separate normal validation and artifact production from publication authority.
+
 ```yaml
-- uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-  with:
-    workspaces: src-tauri
 - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
   env:
     GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -1398,8 +1399,10 @@ Status on 2026-11-08, from crates.io, the `v3` branch, and the
   Reload, Back, Forward, zoom, Find, and the Edit items.
 - [ ] Re-measure Chromium-derived performance limits in WebKit before shipping on macOS.
 - [ ] Pin `ubuntu-22.04` in CI for WebKit compatibility.
-- [ ] Pin actions by commit SHA, cache Rust builds with `Swatinem/rust-cache`, and
-  expect notarization to stay uncached.
+- [ ] Pin actions by commit SHA. Cache Rust dependencies only in validation CI with
+  trusted default-branch saves, following
+  [`ci-and-gates-rules`](ci-and-gates-rules.md#make-caches-performance-only).
+  Keep release artifact builds and notarization uncached.
 - [ ] Test on real Linux hardware early if Linux matters.
 
 * * *

@@ -474,6 +474,10 @@ Several PRs when the request names more than one):
 - **Overlapping files.** When the request’s PRs touch the same files, each reviewer’s
   brief says so, and the PRs merge in dependency order with the later one re-addressed
   after the earlier merges.
+  Before each merge, refresh the target branch and PR head.
+  Set `BASE_TIP_SHA` to the current target-branch tip and `HEAD_SHA` to the current PR
+  head. Run `git merge-tree --write-tree "$BASE_TIP_SHA" "$HEAD_SHA"` and stop on
+  conflicts. A clean result is valid only for that pair of SHAs.
 
 - **Remove each worktree** when its PR is done, as in Clean Up in
   `delegate-to-subagents`.

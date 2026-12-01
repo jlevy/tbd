@@ -253,8 +253,12 @@ Keep lockfile and dependency-integrity verification enabled on cache hits too.
   workspace’s own crates or packages: they are stale by the next commit, so they cost
   space and restore time for little gain, and a build tool that judges freshness by
   timestamp can accept a restored output in place of the change under test.
-  Leave out tools and other executables the job runs: a restored binary skips the
-  pinned, verified install that should have produced it.
+  Leave out installed tools.
+  A restored tool binary skips the pinned, verified install that should have produced
+  it. Compiled dependency outputs can themselves execute as build scripts, compiler
+  plugins, or native addons.
+  Their trust depends on every run that writes them and the inputs it consumes, which is
+  why saves belong to trusted default-branch runs.
   Exclude credentials, tokens, authentication configuration, and confidential data from
   cache paths. Eligible pull requests can read base-branch caches.
 - **Key each cache by every input its build depends on.** Lockfile hash, operating
@@ -280,8 +284,11 @@ Keep lockfile and dependency-integrity verification enabled on cache hits too.
   Scoped cache tokens enforce access to GitHub Actions cache storage, including setup
   actions that use it.
   Check other cache backends separately.
-- **Enforce the effective configuration with an allowlist.** A workflow checker should
-  resolve workflow defaults, job overrides, and reusable-workflow caller limits and
+- **Enforce the effective configuration with an allowlist.** Parse YAML event
+  declarations in scalar, sequence, and mapping forms.
+  Follow local composite actions and nested reusable workflows to discover every
+  relevant step and job.
+  Resolve workflow defaults, job overrides, and reusable-workflow caller limits and
   requested modes. Give low-trust reusable callers an explicit `cache-mode: read` or
   `none` cap on the calling job.
   Without an explicit cap, a callee can request writes despite the caller’s trigger
@@ -455,9 +462,17 @@ As an illustration, a cross-platform matrix with 12 minutes of runner work could
 minutes from push to verdict when earlier, superseded runs occupy the runners.
 
 Let the outer validation workflow own supersession.
-At workflow scope in `.github/workflows/ci.yml`, for validation only:
+When validation also runs on `pull_request`, restrict `push` to the default branch and
+any explicitly needed refs.
+Otherwise a push to a PR branch starts a separate, uncancelled push run alongside its PR
+validation run. At workflow scope in `.github/workflows/ci.yml`, for validation only:
 
 ```yaml
+on:
+  pull_request:
+  push:
+    branches: [main]
+
 concurrency:
   # Give each outer workflow file its own fixed namespace.
   group: ci-yml-validation-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
@@ -488,9 +503,14 @@ concurrency:
 - **Serialize publication separately by immutable release identity.** Do not apply the
   per-run validation example to release orchestration.
   Attempts for the same resolved release identity must share a non-cancelling lock or
-  group, separate from CI, as required by `release-engineering-rules`. Check
-  pending-queue behavior and recovery too.
-  `cancel-in-progress: false` alone does not preserve every pending attempt.
+  group, separate from CI, as required by
+  [`release-engineering-rules`](release-engineering-rules.md).
+  On GitHub, use `cancel-in-progress: false` with `queue: max` so pending attempts wait
+  instead of replacing one another.
+  Apply that queue policy to groups spanning release identities too, such as one group
+  per registry. The queue holds at most 100 pending runs or jobs and cancels excess
+  arrivals. When every attempt must survive that capacity limit, use a durable release
+  queue or reconciliation from persisted release plans and observed publication state.
   A publish stopped partway can leave half a release on a registry, under a version
   number that cannot be reused.
 - **Push when a branch is ready to test.** Cancellation recovers what a superseded run
@@ -537,6 +557,12 @@ test:
   Report those separately.
   A cache miss can exceed a limit fitted to cache hits, making cache state affect the
   result.
+- **Budget publication and deployment waits explicitly.** A publish or deploy cap must
+  cover the cumulative worst-case budget of bounded external waits, including retries
+  and backoff, plus measured healthy work and headroom.
+  Verify that every internal wait is bounded and that their cumulative budget fits
+  within the job cap. History-derived limits apply directly to validation jobs before
+  publication.
 - **Use a provisional bound for a new job.** Base it on cold-path trials or comparable
   jobs, label the evidence and uncertainty, and replace it once a representative sample
   exists. A small sample leaves uncertainty about rare healthy runs.
@@ -545,6 +571,9 @@ test:
   checker must follow the pinned callee and require timeouts on its runner-executed
   jobs, including nested calls.
   Record an evidence gap for any external definition the checker cannot verify.
+  Read parsed job maps regardless of indentation and fail on zero discovered runner jobs
+  where validation expects them, following
+  [Prevent Gates From Passing Without Running Their Checks](#prevent-gates-from-passing-without-running-their-checks).
   See the
   [supported caller-job keywords](https://docs.github.com/en/actions/reference/workflows-and-actions/reusing-workflow-configurations#supported-keywords-for-jobs-that-call-a-reusable-workflow)
   and
