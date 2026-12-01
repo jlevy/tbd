@@ -5,7 +5,7 @@ title: "PR #351 C2: Distinguish installed tools from executable dependencies"
 kind: bug
 status: in_progress
 priority: 2
-version: 2
+version: 3
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -13,7 +13,13 @@ parent_id: is-01m8s3842jx082jd6qk5fqr7nw
 hold: null
 hold_until: null
 created_at: 2026-12-01T18:25:30.095Z
-updated_at: 2026-12-01T18:25:40.267Z
+updated_at: 2026-12-01T18:56:17.093Z
 started_at: 2026-12-01T18:25:40.264Z
 ---
 PR #351 review C. ci-and-gates-rules.md:250. Keep installed tools outside caches. Explain that compiled third-party dependency outputs may execute and inherit writer/input trust. https://github.com/jlevy/tbd/pull/351#issuecomment-7320317843
+
+## Notes
+
+fixed in `f970295b`. Installed tools remain outside caches. Compiled dependencies may execute, and their trust depends on writers and their inputs. Confirmed by source review and the existing documentation/skill checks. Tracked as tbd-f0vi.
+
+Published corrected head b80633f5c0064e782de76890d7ebb0ce2711b218, tree cc34781284b18ce61777356d4cb46cfc8dc871dc. Normal merge preserves f970295bb997e139fe3e227690221ad78ee421de and independent 3410652e3eb53eb4a07bcb3706ae10a00f2ec264. Sequential build and ci:quality passed. All nine focused files passed together: 156 tests, 68.73 seconds, one worker, unchanged limits. Both scratch validators passed all changed examples and defensive cases. Normal commit hooks passed. Final push retained check/build; only test excluded under the coordinator-approved loaded-host exception. Historical stalled/full/serial logs are retained. Exact hosted CI run 46719358870 and coordinator Astra follow-up are pending. Durable evidence: /Volumes/spud-ext2/agent-evidence/tbd-pr351-01a22e6b/final-addressing-evidence.md. Coordinator owns C disposition publication, sync, and parent tbd-cze2. No sync run by addressing agent.

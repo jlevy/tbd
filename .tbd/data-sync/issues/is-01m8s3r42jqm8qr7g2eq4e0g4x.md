@@ -5,7 +5,7 @@ title: "PR #351 B3: Apply release cache isolation to artifact producers"
 kind: bug
 status: in_progress
 priority: 2
-version: 3
+version: 4
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -13,7 +13,7 @@ parent_id: is-01m8s3842jx082jd6qk5fqr7nw
 hold: null
 hold_until: null
 created_at: 2026-12-01T15:32:06.859Z
-updated_at: 2026-12-01T15:44:55.681Z
+updated_at: 2026-12-01T18:56:15.268Z
 started_at: 2026-12-01T15:32:16.179Z
 ---
 packages/tbd/docs/guidelines/ci-and-gates-rules.md:270. Include upstream and reusable artifact producers, explain promoted-artifact integrity, and preserve credential separation. Review B: https://github.com/jlevy/tbd/pull/351#pullrequestreview-6134405977
@@ -22,4 +22,4 @@ packages/tbd/docs/guidelines/ci-and-gates-rules.md:270. Include upstream and reu
 
 Applied cache isolation to release artifact producers, including upstream and reusable jobs, because dependencies affect promoted bytes. Retained separate publication credentials per release-engineering-rules.
 
-Committed at head 1b90d7fc54ee2f2ca662d55c303e8cda04272875 (fix commits f40af270b892206419cb82bf1f871953a5f03a80 and 1b90d7fc54ee2f2ca662d55c303e8cda04272875). Existing focused doc/skill drift/routing/review-policy suite: 9 files, 156 tests passed. Pinned formatting, build, ci:quality, publint, diff/skill equality and scratch YAML checks passed. Full normal pre-push suite is running; hosted CI and disposition publication pending. Coordinator owns sync and parent tbd-cze2.
+Published corrected head b80633f5c0064e782de76890d7ebb0ce2711b218, tree cc34781284b18ce61777356d4cb46cfc8dc871dc. Normal merge preserves f970295bb997e139fe3e227690221ad78ee421de and independent 3410652e3eb53eb4a07bcb3706ae10a00f2ec264. Sequential build and ci:quality passed. All nine focused files passed together: 156 tests, 68.73 seconds, one worker, unchanged limits. Both scratch validators passed all changed examples and defensive cases. Normal commit hooks passed. Final push retained check/build; only test excluded under the coordinator-approved loaded-host exception. Historical stalled/full/serial logs are retained. Exact hosted CI run 46719358870 and coordinator Astra follow-up are pending. Durable evidence: /Volumes/spud-ext2/agent-evidence/tbd-pr351-01a22e6b/final-addressing-evidence.md. Coordinator owns C disposition publication, sync, and parent tbd-cze2. No sync run by addressing agent.
