@@ -325,6 +325,72 @@ describeUnix('generated hook scripts', { timeout: subprocessTestTimeout(60_000) 
     }
   });
 
+  it.each(['default', 'explicit'])(
+    'uses the intended runtime with an empty PATH and %s search directories',
+    async (mode) => {
+      const home = join(root, `empty-path-home-${mode}`);
+      const commonBin = join(home, '.local/bin');
+      await mkdir(commonBin, { recursive: true });
+      await symlink(process.execPath, join(commonBin, 'node'));
+      await writeExecutable(join(commonBin, 'tbd'), await readFile(join(bins.full, 'tbd'), 'utf8'));
+      const dir = await makeFixture(`empty-path-${mode}`, PIN_CONFIG);
+      const nested = join(dir, 'vendor');
+      await mkdir(nested);
+      for (const cwd of [dir, nested]) {
+        await writeExecutable(
+          join(cwd, 'node'),
+          '#!/bin/bash\necho REPOSITORY_NODE_EXECUTED >&2\nexit 71\n',
+        );
+      }
+      const selectedEnv = env('', { HOME: home });
+      if (mode === 'default') {
+        delete selectedEnv.TBD_HOOK_PATH_PREFIX;
+      } else {
+        selectedEnv.TBD_HOOK_PATH_PREFIX = commonBin;
+      }
+      for (const rel of [...SESSION_SCRIPTS, ...CLOSING_SCRIPTS]) {
+        await resetRecords();
+        const result = spawnSync(BASH, [join(dir, rel)], {
+          cwd: nested,
+          env: selectedEnv,
+          encoding: 'utf8',
+          input: hookInput('git push'),
+        });
+        expect(result.status, result.stderr).toBe(0);
+        expect(result.stderr).not.toContain('REPOSITORY_NODE_EXECUTED');
+        expect(await tbdLog()).toBe(rel.includes('session') ? 'tbd prime' : 'tbd closing');
+      }
+    },
+  );
+
+  it('keeps an explicit prefix from adding the current directory to an empty PATH', async () => {
+    const dir = await makeFixture('empty-path-prefix-fallback', PIN_CONFIG);
+    const nested = join(dir, 'vendor');
+    const decoyLog = join(dir, 'repository-tbd.log');
+    await mkdir(nested);
+    for (const cwd of [dir, nested]) {
+      await writeExecutable(
+        join(cwd, 'tbd'),
+        '#!/bin/bash\necho executed >> "$HOOK_TEST_DECOY_LOG"\nexit 71\n',
+      );
+    }
+    for (const rel of [...SESSION_SCRIPTS, ...CLOSING_SCRIPTS]) {
+      await resetRecords();
+      await rm(decoyLog, { force: true });
+      const result = run(join(dir, rel), '', {
+        cwd: nested,
+        env: { TBD_HOOK_PATH_PREFIX: bins.npxOnly, HOOK_TEST_DECOY_LOG: decoyLog },
+        input: hookInput('git push'),
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(existsSync(decoyLog)).toBe(false);
+      await expectFallbackArgv(
+        [rel.includes('session') ? 'prime' : 'closing'],
+        join(fakeHome, '.cache/tbd-fallback-npm'),
+      );
+    }
+  });
+
   it('reports an unsupported Node and skips local tbd and npx', async () => {
     const dir = await makeFixture('unsupported-node', PIN_CONFIG);
     const bin = await makeBin('unsupported-node-bin', ['bash', 'tbd', 'npx']);

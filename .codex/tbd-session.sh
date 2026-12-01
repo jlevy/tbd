@@ -11,10 +11,10 @@
 # An explicit TBD_HOOK_PATH_PREFIX intentionally overrides that search order.
 if [ "${TBD_HOOK_PATH_PREFIX+x}" = x ]; then
   if [ -n "$TBD_HOOK_PATH_PREFIX" ]; then
-    export PATH="$TBD_HOOK_PATH_PREFIX:$PATH"
+    export PATH="$TBD_HOOK_PATH_PREFIX${PATH:+:$PATH}"
   fi
 else
-  export PATH="$PATH:$HOME/.local/bin:$HOME/bin:/usr/local/bin"
+  export PATH="${PATH:+$PATH:}$HOME/.local/bin:$HOME/bin:/usr/local/bin"
 fi
 
 # Resolve the repository from this script's fixed install location (.claude/scripts/ or

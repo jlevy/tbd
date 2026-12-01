@@ -309,6 +309,47 @@ async function ghStackManifestMatches(overrides: ManifestOverrides = {}): Promis
 }
 
 describe('ensure-gh-cli.sh', () => {
+  it.skipIf(process.platform === 'win32')(
+    'uses a common install directory without searching the current directory for an empty PATH',
+    async () => {
+      const root = await mkdtemp(join(tmpdir(), 'tbd-gh-empty-path-'));
+      try {
+        const localBin = join(root, 'home/.local/bin');
+        const marker = join(root, 'decoy.log');
+        await mkdir(localBin, { recursive: true });
+        const awk = spawnSync(BASH, ['-c', 'command -v awk'], { encoding: 'utf8' });
+        expect(awk.status, awk.stderr).toBe(0);
+        await symlink(awk.stdout.trim(), join(localBin, 'awk'));
+        await writeFile(
+          join(localBin, 'gh'),
+          '#!/bin/bash\nif [ "$1" = --version ]; then echo "gh version 2.97.0"; fi\nexit 0\n',
+        );
+        await chmod(join(localBin, 'gh'), 0o755);
+        await writeFile(
+          join(root, 'gh'),
+          '#!/bin/bash\necho executed >> "$DECOY_LOG"\necho "gh version 2.97.0"\nexit 0\n',
+        );
+        await chmod(join(root, 'gh'), 0o755);
+        const bash = spawnSync(BASH, ['-c', 'command -v bash'], { encoding: 'utf8' });
+        expect(bash.status, bash.stderr).toBe(0);
+        const result = spawnSync(bash.stdout.trim(), [SCRIPT], {
+          cwd: root,
+          encoding: 'utf8',
+          env: {
+            HOME: join(root, 'home'),
+            PATH: '',
+            DECOY_LOG: marker,
+          },
+        });
+        expect(result.status, result.stderr).toBe(0);
+        expect(await readFile(marker, 'utf8').catch(() => null)).toBeNull();
+        expect(result.stdout).toContain(`CLI found at ${join(localBin, 'gh')}`);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   describe('version_ge', () => {
     /** Runs `version_ge have want` and reports whether it returned success. */
     async function versionGe(have: string, want: string): Promise<boolean> {

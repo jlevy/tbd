@@ -5680,13 +5680,13 @@ in any environment (local dev, Claude Code Cloud, etc.).
     "SessionStart": [
       {
         "matcher": "",
-        "hooks": [{ "type": "command", "command": "bash .claude/scripts/tbd-session.sh" }]
+        "hooks": [{ "type": "command", "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/scripts/tbd-session.sh" }]
       }
     ],
     "PreCompact": [
       {
         "matcher": "",
-        "hooks": [{ "type": "command", "command": "bash .claude/scripts/tbd-session.sh --brief" }]
+        "hooks": [{ "type": "command", "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/scripts/tbd-session.sh --brief" }]
       }
     ],
     "PostToolUse": [

@@ -125,7 +125,15 @@ async function main() {
           console.warn(`? ${rel}: ${name}@${version} — registry has no time for this version`);
           continue;
         }
-        const ageMs = now - new Date(publishedAt).getTime();
+        const publishedTime = typeof publishedAt === 'string' ? Date.parse(publishedAt) : NaN;
+        if (!Number.isFinite(publishedTime)) {
+          console.error(
+            `✗ ${rel}: ${name}@${version} — registry returned an invalid publication time`,
+          );
+          violations++;
+          continue;
+        }
+        const ageMs = now - publishedTime;
         const ageDays = ageMs / 86_400_000;
         if (ageMs < COOLDOWN_MS) {
           console.error(

@@ -32,7 +32,7 @@ cleanup() {
 }
 
 # Add common binary locations to PATH
-export PATH="$PATH:$HOME/.local/bin:$HOME/bin:/usr/local/bin"
+export PATH="${PATH:+$PATH:}$HOME/.local/bin:$HOME/bin:/usr/local/bin"
 
 # Stacked-PR tooling is opt-in. SessionStart runs this script with no arguments, so the
 # default path stays exactly as fast and quiet as before for users who never stack.
