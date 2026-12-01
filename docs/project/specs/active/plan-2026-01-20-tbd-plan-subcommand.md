@@ -211,10 +211,17 @@ Its supported guarantee is recoverable completion after process interruption, wi
 partially created beads reported explicitly.
 
 Before publishing any mapping, bead, or annotation, persist a versioned journal under
-`$GIT_COMMON_DIR/tbd/plan-operations/<operation-id>.json`. The journal records the
-canonical worktree and source paths, initial source bytes and content fingerprint, plan
-root, reserved internal and public IDs, initial issue records, hierarchy, and intended
-annotated output. It also records the validated set of acknowledged removed task IDs.
+`$GIT_COMMON_DIR/tbd/plan-operations/<operation-id>.json`. The journal records a logical
+plan key consisting of the canonical Git common directory and the normalized
+repository-relative source path.
+Normalize path separators and dot components, reject root escapes, and coalesce
+spellings that the repository filesystem treats as aliases.
+This key identifies an unbound plan across linked worktrees before its root bead exists.
+
+Record the canonical worktree and source paths separately to authorize recovery writes.
+The journal also records initial source bytes and content fingerprint, plan root,
+reserved internal and public IDs, initial issue records, hierarchy, intended annotated
+output, and the validated set of acknowledged removed task IDs.
 Source snapshots are needed to recover a failed final write and to detect intervening
 edits.
 
@@ -235,11 +242,18 @@ evidence.
 
 Hold the existing shared data-sync writer lock through validation, journal publication,
 issue publication, and plan publication.
-An existing incomplete operation for that plan must resume or report its conflict before
-a new operation can allocate IDs.
+Before allocating IDs, derive the logical plan key and inspect all pending journals in
+the common directory for that key and any known plan root.
+A match reserves the plan for its existing operation, including an unbound source with
+no mappings or root bead yet.
+Resume only after validating the recorded original worktree and source, or report the
+operation ID and recovery path.
+The lookup key alone cannot authorize writing to the invoking worktree’s copy.
 
-1. Validate source and store, reconcile the owned task inventory and removal
-   acknowledgments, allocate all identities once, and persist the journal.
+1. Validate source and store, reserve admission under the shared lock through the
+   pending-operation check, and reconcile the owned task inventory and removal
+   acknowledgments. Allocate all identities once and persist the complete journal, which
+   durably reserves the logical key before any data write.
 2. Merge reserved mappings into the latest mapping store and persist them before issue
    files. Each internal ID keeps its identity.
    A public-ID collision discovered on replay is resolved with the existing mapping
@@ -280,8 +294,16 @@ Unknown or mismatched references block the whole write.
 ### Writer Boundaries
 
 The shared lock serializes cooperating tbd processes in linked worktrees.
-Pending journals are inspected across those worktrees, keyed by plan identity and
-source, so another checkout cannot start a conflicting operation on the same bound plan.
+Admission uses the same logical key for the same repository-relative path in every
+linked worktree, including the first import of an unbound plan.
+Different branches or source bytes at that key still conflict with a pending operation.
+A conservative path-alias collision also blocks admission and reports the existing
+operation.
+These cases require completing or explicitly repairing that operation before a
+new import can proceed.
+Recovery uses the recorded canonical paths and fingerprint, and preserves the other
+worktree’s source. Bound plans additionally check the root identity so a path change
+cannot evade an incomplete operation.
 
 An editor or a tool that ignores the lock can still race the final filesystem rename.
 The source fingerprint detects completed intervening edits, and operators must avoid
@@ -350,6 +372,8 @@ This specification itself adds no package dependency or repository-format change
 | Intentionally remove one task and add another | Creation requires the exact removed ID acknowledgment, preserves the removed bead, and creates only the new task. Later additions require acknowledgment again while removed tasks remain absent. |
 | Omit a removed ID or acknowledge an unrelated ID | Validation fails before allocating IDs or publishing a journal. |
 | Crash before durable journal publication | No mappings, beads, or annotations published. |
+| Crash immediately after durable journal publication, before the first mapping or root write, then create from a second linked worktree | The second worktree reports the first operation and recovery path, allocates no IDs, publishes no data, and preserves both source files. Test both matching and different source bytes at the same relative path. |
+| Pending path with an equivalent normalized spelling or a different bound root | Admission reports the existing operation before allocation and preserves its recovery evidence. |
 | Crash after any mapping, issue, ordering, or source write | Replay finishes with the same internal IDs and preserves completed writes. |
 | Source write fails or source changes during recovery | Nonzero result with exact created IDs and retained recoverable intent, without overwriting the edited document. |
 | Public-ID collision or divergent existing bead | Mapping reconciliation preserves internal identities, while ownership or hierarchy conflicts stop mutation. |
