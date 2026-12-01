@@ -244,8 +244,10 @@ Two job-design rules that are routinely missed:
 
 A gate whose correctness depends on cache state is not reproducible, and a poisoned
 cache turns into a mystery rather than a failure.
-A cache is safe to restore when its key determines everything in it and none of it is
-the code under test.
+A complete key selects compatible contents; it does not establish their trust.
+Before restoring, check every workflow and job that can write to the shared cache scope
+and the inputs those writers consume.
+Keep lockfile and dependency-integrity verification enabled on cache hits too.
 
 - **Cache third-party dependencies and their build outputs only.** Leave out the
   workspace’s own crates or packages: they are stale by the next commit, so they cost
@@ -253,6 +255,8 @@ the code under test.
   timestamp can accept a restored output in place of the change under test.
   Leave out tools and other executables the job runs: a restored binary skips the
   pinned, verified install that should have produced it.
+  Exclude credentials, tokens, authentication configuration, and confidential data from
+  cache paths; eligible pull requests can read base-branch caches.
 - **Key each cache by every input its build depends on.** Lockfile hash, operating
   system, architecture, toolchain, and feature set: every matrix value that changes the
   build. Cache entries are immutable, so legs that share a key race to save it, the first
@@ -262,28 +266,40 @@ the code under test.
   repository’s quota (10 GB by default, evicted least recently used first) and can push
   out the default-branch entries every other run restores.
   Gate the save on the trigger as well as the branch: the ref alone also matches
-  `pull_request_target` and `workflow_run` runs, which act for code from outside the
-  default branch, and GitHub’s read-only default for those runs ends wherever a workflow
-  declares `cache-mode: write`. Caching built into a setup action saves when its own
-  post step decides to; use separate restore and save steps where the save must be
-  gated.
-- **Never restore a cache in a release build.** A release runs rarely, so a cache saves
-  little, and the job holds publication credentials: whoever can write an entry the
-  release restores can run code with them.
-  On GitHub, declare `cache-mode: none` on the release workflow; the job’s cache token
-  enforces it, so it also covers caching built into setup actions.
-- **Enforce the shape with an allowlist.** A workflow checker should accept only known
-  keys and values on a cache step and fail on any step it cannot parse; a test for a
-  forbidden literal misses the same value written as an expression (`${{ true }}`).
+  `pull_request_target` and `workflow_run` runs, which can consume inputs from outside
+  the default branch. Both `cache-mode: write` and `cache-mode: write-only` grant writes,
+  overriding those triggers’ default read-only access.
+  Caching built into a setup action saves when its own post step decides to; use
+  separate restore and save steps where the save must be gated.
+- **Never restore a cache when producing a release artifact.** A cached dependency can
+  change the bytes promoted to a registry even when the build job has no publication
+  credentials. Apply this rule to reusable workflows and upstream jobs whose artifacts
+  are promoted too. Keep build and validation jobs separate from publication authority,
+  as required by `release-engineering-rules`. On GitHub, require effective
+  `cache-mode: none` for release jobs, including artifact producers.
+  Scoped cache tokens enforce access to GitHub Actions cache storage, including setup
+  actions that use it; check other cache backends separately.
+- **Enforce the effective configuration with an allowlist.** A workflow checker should
+  resolve workflow defaults, job overrides, and reusable-workflow caller limits and
+  requested modes. A callee cannot request capabilities beyond an explicit caller limit;
+  `read` and `write-only` are distinct capabilities, not an ordered scale.
+  Check implicit caching in setup actions as well as explicit cache steps, paths, keys,
+  and save conditions.
+  Accept only known keys and values and fail on configuration the checker cannot
+  resolve; a test for a forbidden literal misses the same value written as an expression
+  (`${{ true }}`).
+
+This dependency-cache excerpt assumes `main` is the default branch and `DEPS_DIR`
+contains only verified third-party build data:
 
 ```yaml
 - id: deps
   uses: actions/cache/restore@<40-hex> # v4
   with:
-    path: ${{ env.DEPS_DIR }} # third-party builds only
-    key: deps-${{ runner.os }}-${{ matrix.toolchain }}-${{ matrix.features }}-${{ hashFiles('Cargo.lock') }}
-# ... build and test ...
-- if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    path: ${{ env.DEPS_DIR }}
+    key: deps-${{ runner.os }}-${{ runner.arch }}-${{ matrix.toolchain }}-${{ matrix.features }}-${{ hashFiles('Cargo.lock') }}
+# ... verify dependencies, build, and test even on a cache hit ...
+- if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.deps.outputs.cache-hit != 'true'
   uses: actions/cache/save@<40-hex> # v4
   with:
     path: ${{ env.DEPS_DIR }}
@@ -292,7 +308,9 @@ the code under test.
 
 See GitHub’s
 [dependency caching reference](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching)
-for cache scopes and `cache-mode`.
+for cache scopes and reusable-workflow limits, and the
+[`cache-mode` syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#cache-mode)
+for workflow defaults and job overrides.
 
 ## Treat Each Shipped Package as an Entry Point
 
@@ -425,69 +443,106 @@ rather than inherit.
 
 ## Cancel Superseded Pull-Request Runs, Never Default-Branch or Release Runs
 
-A push to a pull request makes the previous push’s run obsolete: nobody acts on a
-verdict for a commit that is no longer the head.
+A push to a pull request makes the previous push’s validation run obsolete: nobody acts
+on a verdict for a commit that is no longer the head.
 Unless the workflow says otherwise, that run keeps going, and under a concurrent-job
 limit it delays the run people are waiting for.
-In one project where quick pushes to stacked pull requests each started a full
-cross-platform matrix, 40% of pull-request runs were superseded before they finished,
-1,256 of 7,812 job-minutes were spent after supersession, and the 95th-percentile time
-from push to verdict was 64 minutes for about 12 minutes of work.
+As an illustration, a cross-platform matrix with 12 minutes of runner work could take 64
+minutes from push to verdict when earlier, superseded runs occupy the runners.
+These figures illustrate queueing, not measurements from a project.
 
-Give each workflow one concurrency group per pull request, and cancel in progress only
-for pull-request events:
+Let the outer validation workflow own supersession.
+At workflow scope in `.github/workflows/ci.yml`, for validation only:
 
 ```yaml
 concurrency:
-  # One group per pull request; every other run gets a group of its own.
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  # Give each outer workflow file its own fixed namespace.
+  group: ci-yml-validation-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 ```
 
-- **Key by workflow and pull-request number.** GitHub’s groups are repository-wide, so a
-  key without the workflow name lets two workflows on one pull request cancel each
-  other, and a branch-name key lets fork pull requests that share a name such as
-  `patch-1` cancel each other.
-- **Never cancel or replace a default-branch run.** It is the only verdict its commit
-  gets, and release gates read it.
+- **Key by a unique workflow namespace and pull-request number.** GitHub’s groups are
+  repository-wide and case-insensitive.
+  Use a different fixed namespace for each outer workflow file; display names
+  (`github.workflow`) need not be unique.
+  A branch-name key lets fork pull requests that share a name such as `patch-1` cancel
+  each other. Use the same event predicate for grouping and cancellation: only
+  `pull_request` validation enters `pr-*`; every other event, including
+  `pull_request_target`, enters the separate `run-*` namespace.
+- **Keep reusable callees out of the caller’s group.** A reusable workflow inherits the
+  caller’s `github.workflow`; repeating its concurrency key can cancel its own caller.
+  Let the outer caller control supersession.
+  Any independent concurrency control in a callee or job needs its own namespace,
+  including distinct invocation or matrix identities where calls must run independently.
+  See GitHub’s
+  [reusable-workflow reference](https://docs.github.com/en/actions/reference/workflows-and-actions/reusing-workflow-configurations#supported-keywords-for-jobs-that-call-a-reusable-workflow).
+- **Never cancel or replace a default-branch validation run.** It is the only verdict
+  its commit gets, and release gates read it.
   A shared group is unsafe even with `cancel-in-progress: false`: by default a group
   holds one pending run, so each new run replaces the pending one, and a scheduled run
   and a manual run displace each other.
   A group per run (`github.run_id`) avoids both.
-- **Never cancel a release or publish run, and never share its group with CI.** A
-  publish stopped partway can leave half a release on a registry, under a version number
-  that cannot be reused.
+- **Serialize publication separately by immutable release identity.** Do not apply the
+  per-run validation example to release orchestration.
+  Attempts for the same resolved release identity must share a non-cancelling lock or
+  group, separate from CI, as required by `release-engineering-rules`. Check
+  pending-queue behavior and recovery too; `cancel-in-progress: false` alone does not
+  preserve every pending attempt.
+  A publish stopped partway can leave half a release on a registry, under a version
+  number that cannot be reused.
 - **Push when a branch is ready to test.** Cancellation recovers what a superseded run
   had left to do, not the runner time it already spent.
   On a stack, batch the edits so each layer runs once per state worth testing.
 - **Judge CI health by time from push to verdict and by the share of superseded runs.**
-  Job durations measure the work; they do not show the queueing that turned 12 minutes
-  of work into a 64-minute wait.
+  Record the observation window and run count, and report queue time and time spent
+  after supersession separately from job execution time.
+  Job durations measure the work; they do not show the queueing that delays a verdict.
 
-## Give Every Job a Measured Timeout
+See GitHub’s
+[concurrency reference](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
+for group and pending-queue behavior.
 
-A job without a timeout runs until the platform stops it: 360 minutes on GitHub Actions.
-A hung test or a stalled download then holds a runner, and the runs queued behind it,
-for six hours before anyone sees a failure; in the project above, one hung job did
-exactly that.
+## Give Every Runner Job a Measured Timeout
 
-Give every job a timeout derived from its recorded durations and record the derivation
-beside the value.
-A multiple of a high percentile over a stated window, rounded up, stops
-a hang in a fraction of the default without failing a slow but healthy run; give short
-jobs a floor, since their setup time varies more than their work.
+A runner job without a timeout defaults to 360 minutes on GitHub Actions.
+A hung test or a stalled download can then hold a runner, and the runs queued behind it,
+for six hours before anyone sees a failure.
+
+Give every runner-executed job a timeout derived from its recorded durations and record
+the derivation beside the value.
+A multiple of a high percentile over a stated window, rounded up, stops a hang without
+failing a slow but healthy run; give short jobs a floor, since their setup time varies
+more than their work.
 
 ```yaml
 test:
-  # 3x the slowest leg's p95 (14 min over the 30 days to 2026-12-01, cache disabled),
-  # rounded up.
+  runs-on: ubuntu-latest
+  # Illustrative: 120 complete healthy cold-path runs per leg in the 30 days ending
+  # 2026-12-01; slowest leg p95 = 14 min; 3x rounded up to the next 5 min.
   timeout-minutes: 45
+  steps:
+    - run: make test
 ```
 
-- **Measure the cache-miss path.** A timeout fitted to cache hits fails the gate when
-  the cache misses, so cache state decides the result.
-- **Check it.** Have the workflow checker fail any job without a timeout, so a new job
-  lands with one.
+- **Measure the healthy cache-miss path.** Record the sample count, window, runner,
+  toolchain, and matrix configuration for complete healthy jobs with caching disabled or
+  confirmed misses. Keep different configurations separate and cover the slowest
+  supported leg. Exclude queue time, cancelled or superseded jobs, hangs, and
+  infrastructure failures from the healthy-duration percentile; report those separately.
+  A timeout fitted to cache hits fails the gate when the cache misses, so cache state
+  decides the result.
+- **Use a provisional bound for a new job.** Base it on cold-path trials or comparable
+  jobs, label the evidence and uncertainty, and replace it once a representative sample
+  exists. A small sample’s p95 is not a reliable bound on rare healthy runs.
+- **Check runner jobs inside reusable workflows.** GitHub does not accept
+  `timeout-minutes` on a job that calls a reusable workflow with `uses`. The workflow
+  checker must follow the pinned callee and require timeouts on its runner-executed
+  jobs, including nested calls; an external definition it cannot verify is an evidence
+  gap, not proof of coverage.
+  See the
+  [supported caller-job keywords](https://docs.github.com/en/actions/reference/workflows-and-actions/reusing-workflow-configurations#supported-keywords-for-jobs-that-call-a-reusable-workflow)
+  and
+  [job timeout syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idtimeout-minutes).
 
 Raise a timeout only where it is genuinely tight, scope the raise to where it applies,
 and record the measurement that forced it.
