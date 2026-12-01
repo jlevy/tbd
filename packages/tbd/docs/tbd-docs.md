@@ -2364,6 +2364,14 @@ tbd integration sync --pull --external FIN-123 # Create one bead, regardless of 
 tbd integration sync --yes       # Affirm a run over the bulk thresholds
 ```
 
+`--pull --external` prints the tracker key and public bead ID for each successful import
+or existing link. Use that bead ID with `tbd show <bead>`. With `--json`, each provider
+report includes `selectedInbound` entries containing `externalId`, optional
+`externalKey`, `beadId`, and `disposition` (`imported` or `existing`). `importedInbound`
+continues to list only new imports.
+A dry run reports existing links but leaves new candidates in `importable` without
+allocating bead IDs.
+
 Within `tbd integration sync`, **bare is both directions, `--push` is outbound only, and
 `--pull` is inbound only**. `--pull` performs **no external writes at all**, including
 replay of a pending outbound journal, so it is the safe way to take tracker changes
