@@ -1,11 +1,11 @@
 ---
 type: is
 id: is-01m8qm7y8rw4sx4hca2yqcgpad
-title: Prepare and validate the get-tbd v0.12.0 release candidate
+title: Release get-tbd v0.12.0
 kind: task
-status: in_progress
+status: closed
 priority: 1
-version: 10
+version: 12
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -16,10 +16,10 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-01T01:41:53.558Z
-updated_at: 2026-12-01T04:23:24.074Z
+updated_at: 2026-12-01T07:08:30.471Z
 started_at: 2026-12-01T01:41:54.158Z
-closed_at: null
-close_reason: null
+closed_at: 2026-12-01T07:08:30.470Z
+close_reason: "Merged #341 at ad0f2e0d. Exact main CI 46592671922 passed before tagging. Release workflow 46594748748 published verified get-tbd 0.12.0 to npm and GitHub. Registry provenance matches ad0f2e0d and all 174 published files match the exact locally tested package. The separately approved f101 stamp is tracked in tbd-ddi1."
 resolution: null
 duplicate_of: null
 ---
