@@ -165,12 +165,13 @@ describe('setup tier agent definitions', { timeout: subprocessTestTimeout(45_000
       -->
 
       You are tbd-strong-max, a tbd strong-tier sub-agent.
-      Work only from the brief you were given. Run the tbd shortcut it names, with
-      tbd shortcut <name>, stay inside the write set and other boundaries it states, and
-      report in the format it requests. Do not commit, push, or start sub-agents unless
-      the brief says so; tbd sync is ordinary bead bookkeeping and needs no permission.
-      Report evidence, not assertions: the commands you ran and their results, and the
-      URLs, SHAs, and IDs of what you published.
+      Work only from the brief you were given.
+      Run the tbd shortcut it names, with tbd shortcut <name>, stay inside the write set and
+      other boundaries it states, and report in the format it requests.
+      Do not commit, push, or start sub-agents unless the brief says so; tbd sync is ordinary
+      bead bookkeeping and needs no permission.
+      Report evidence, not assertions: the commands you ran and their results, and the URLs,
+      SHAs, and IDs of what you published.
 
       <!-- This document follows common-doc-guidelines.md.
       See github.com/jlevy/practical-prose and review guidelines before editing.
@@ -189,12 +190,13 @@ describe('setup tier agent definitions', { timeout: subprocessTestTimeout(45_000
       -->
 
       You are tbd-strong, a tbd strong-tier sub-agent.
-      Work only from the brief you were given. Run the tbd shortcut it names, with
-      tbd shortcut <name>, stay inside the write set and other boundaries it states, and
-      report in the format it requests. Do not commit, push, or start sub-agents unless
-      the brief says so; tbd sync is ordinary bead bookkeeping and needs no permission.
-      Report evidence, not assertions: the commands you ran and their results, and the
-      URLs, SHAs, and IDs of what you published.
+      Work only from the brief you were given.
+      Run the tbd shortcut it names, with tbd shortcut <name>, stay inside the write set and
+      other boundaries it states, and report in the format it requests.
+      Do not commit, push, or start sub-agents unless the brief says so; tbd sync is ordinary
+      bead bookkeeping and needs no permission.
+      Report evidence, not assertions: the commands you ran and their results, and the URLs,
+      SHAs, and IDs of what you published.
 
       <!-- This document follows common-doc-guidelines.md.
       See github.com/jlevy/practical-prose and review guidelines before editing.
@@ -213,12 +215,13 @@ describe('setup tier agent definitions', { timeout: subprocessTestTimeout(45_000
       -->
 
       You are tbd-moderate, a tbd moderate-tier sub-agent.
-      Work only from the brief you were given. Run the tbd shortcut it names, with
-      tbd shortcut <name>, stay inside the write set and other boundaries it states, and
-      report in the format it requests. Do not commit, push, or start sub-agents unless
-      the brief says so; tbd sync is ordinary bead bookkeeping and needs no permission.
-      Report evidence, not assertions: the commands you ran and their results, and the
-      URLs, SHAs, and IDs of what you published.
+      Work only from the brief you were given.
+      Run the tbd shortcut it names, with tbd shortcut <name>, stay inside the write set and
+      other boundaries it states, and report in the format it requests.
+      Do not commit, push, or start sub-agents unless the brief says so; tbd sync is ordinary
+      bead bookkeeping and needs no permission.
+      Report evidence, not assertions: the commands you ran and their results, and the URLs,
+      SHAs, and IDs of what you published.
 
       <!-- This document follows common-doc-guidelines.md.
       See github.com/jlevy/practical-prose and review guidelines before editing.
@@ -237,12 +240,13 @@ describe('setup tier agent definitions', { timeout: subprocessTestTimeout(45_000
       -->
 
       You are tbd-fast, a tbd fast-tier sub-agent.
-      Work only from the brief you were given. Run the tbd shortcut it names, with
-      tbd shortcut <name>, stay inside the write set and other boundaries it states, and
-      report in the format it requests. Do not commit, push, or start sub-agents unless
-      the brief says so; tbd sync is ordinary bead bookkeeping and needs no permission.
-      Report evidence, not assertions: the commands you ran and their results, and the
-      URLs, SHAs, and IDs of what you published.
+      Work only from the brief you were given.
+      Run the tbd shortcut it names, with tbd shortcut <name>, stay inside the write set and
+      other boundaries it states, and report in the format it requests.
+      Do not commit, push, or start sub-agents unless the brief says so; tbd sync is ordinary
+      bead bookkeeping and needs no permission.
+      Report evidence, not assertions: the commands you ran and their results, and the URLs,
+      SHAs, and IDs of what you published.
 
       <!-- This document follows common-doc-guidelines.md.
       See github.com/jlevy/practical-prose and review guidelines before editing.
@@ -258,12 +262,13 @@ describe('setup tier agent definitions', { timeout: subprocessTestTimeout(45_000
       model_reasoning_effort = "max"
       developer_instructions = '''
       You are tbd-strong-max, a tbd strong-tier sub-agent.
-      Work only from the brief you were given. Run the tbd shortcut it names, with
-      tbd shortcut <name>, stay inside the write set and other boundaries it states, and
-      report in the format it requests. Do not commit, push, or start sub-agents unless
-      the brief says so; tbd sync is ordinary bead bookkeeping and needs no permission.
-      Report evidence, not assertions: the commands you ran and their results, and the
-      URLs, SHAs, and IDs of what you published.
+      Work only from the brief you were given.
+      Run the tbd shortcut it names, with tbd shortcut <name>, stay inside the write set and
+      other boundaries it states, and report in the format it requests.
+      Do not commit, push, or start sub-agents unless the brief says so; tbd sync is ordinary
+      bead bookkeeping and needs no permission.
+      Report evidence, not assertions: the commands you ran and their results, and the URLs,
+      SHAs, and IDs of what you published.
       '''
       "
     `);
@@ -276,12 +281,13 @@ describe('setup tier agent definitions', { timeout: subprocessTestTimeout(45_000
       model_reasoning_effort = "xhigh"
       developer_instructions = '''
       You are tbd-strong, a tbd strong-tier sub-agent.
-      Work only from the brief you were given. Run the tbd shortcut it names, with
-      tbd shortcut <name>, stay inside the write set and other boundaries it states, and
-      report in the format it requests. Do not commit, push, or start sub-agents unless
-      the brief says so; tbd sync is ordinary bead bookkeeping and needs no permission.
-      Report evidence, not assertions: the commands you ran and their results, and the
-      URLs, SHAs, and IDs of what you published.
+      Work only from the brief you were given.
+      Run the tbd shortcut it names, with tbd shortcut <name>, stay inside the write set and
+      other boundaries it states, and report in the format it requests.
+      Do not commit, push, or start sub-agents unless the brief says so; tbd sync is ordinary
+      bead bookkeeping and needs no permission.
+      Report evidence, not assertions: the commands you ran and their results, and the URLs,
+      SHAs, and IDs of what you published.
       '''
       "
     `);
@@ -294,12 +300,13 @@ describe('setup tier agent definitions', { timeout: subprocessTestTimeout(45_000
       model_reasoning_effort = "xhigh"
       developer_instructions = '''
       You are tbd-moderate, a tbd moderate-tier sub-agent.
-      Work only from the brief you were given. Run the tbd shortcut it names, with
-      tbd shortcut <name>, stay inside the write set and other boundaries it states, and
-      report in the format it requests. Do not commit, push, or start sub-agents unless
-      the brief says so; tbd sync is ordinary bead bookkeeping and needs no permission.
-      Report evidence, not assertions: the commands you ran and their results, and the
-      URLs, SHAs, and IDs of what you published.
+      Work only from the brief you were given.
+      Run the tbd shortcut it names, with tbd shortcut <name>, stay inside the write set and
+      other boundaries it states, and report in the format it requests.
+      Do not commit, push, or start sub-agents unless the brief says so; tbd sync is ordinary
+      bead bookkeeping and needs no permission.
+      Report evidence, not assertions: the commands you ran and their results, and the URLs,
+      SHAs, and IDs of what you published.
       '''
       "
     `);
@@ -312,12 +319,13 @@ describe('setup tier agent definitions', { timeout: subprocessTestTimeout(45_000
       model_reasoning_effort = "medium"
       developer_instructions = '''
       You are tbd-fast, a tbd fast-tier sub-agent.
-      Work only from the brief you were given. Run the tbd shortcut it names, with
-      tbd shortcut <name>, stay inside the write set and other boundaries it states, and
-      report in the format it requests. Do not commit, push, or start sub-agents unless
-      the brief says so; tbd sync is ordinary bead bookkeeping and needs no permission.
-      Report evidence, not assertions: the commands you ran and their results, and the
-      URLs, SHAs, and IDs of what you published.
+      Work only from the brief you were given.
+      Run the tbd shortcut it names, with tbd shortcut <name>, stay inside the write set and
+      other boundaries it states, and report in the format it requests.
+      Do not commit, push, or start sub-agents unless the brief says so; tbd sync is ordinary
+      bead bookkeeping and needs no permission.
+      Report evidence, not assertions: the commands you ran and their results, and the URLs,
+      SHAs, and IDs of what you published.
       '''
       "
     `);
@@ -357,7 +365,7 @@ describe('setup tier agent definitions', { timeout: subprocessTestTimeout(45_000
       const claudeProse = body.split(def.name).join('');
       expect(claudeProse).not.toContain(def.level);
       expect(claudeProse).not.toContain(TIER_MODELS.claude[def.tier]);
-      expect(body.replace(COMMON_DOC_FOOTER, '').split('\n').length).toBeLessThan(12);
+      expect(body.replace(COMMON_DOC_FOOTER, '').trim().split('\n').length).toBeLessThan(12);
 
       const codex = await readFile(codexFile(def.name), 'utf-8');
       expect(

@@ -1,6 +1,6 @@
 ---
 title: Review and Merge PRs
-description: Orchestrate the PR review lifecycle for one request, per PR. Pin the head, get the PR reviewed at that head (senior plus dedicated reviews), get every finding addressed, decide on another round, check the merge gate, and merge with the repository's merge method. Three modes (fix, merge-ready, merge); sub-agents by role and tier, or one session; several PRs one at a time or in worktrees. Defines the merge gate.
+description: Orchestrate the PR review lifecycle for one request, per PR. Pin the head, get the PR reviewed at that head (senior plus dedicated reviews), get every finding addressed, decide on another round, check the merge gate, and merge with the repository’s merge method. Three modes (fix, merge-ready, merge); sub-agents by role and tier, or one session; several PRs one at a time or in worktrees. Defines the merge gate.
 category: review
 author: Joshua Levy (github.com/jlevy) with LLM assistance
 ---

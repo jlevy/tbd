@@ -522,10 +522,12 @@ export const EXPLICITLY_GROUPED_GUIDELINES: readonly string[] = [
 /** The always-load core, exported so its rendered size can be measured in a test. */
 export const ALWAYS_LOAD_GUIDELINES: readonly string[] = [...ALWAYS_LOAD_NAMES];
 
+// Notes use semantic line breaks and flowmark's 88-column wrapping so generated
+// Markdown stays formatter-stable, including the surrounding emphasis markers.
 const GUIDELINE_GROUPS: GuidelineGroup[] = [
   {
     heading: 'General engineering',
-    note: 'Read this core before writing or reviewing code. Everything else is routed by what the change touches.',
+    note: 'Read this core before writing or reviewing code.\nEverything else is routed by what the change touches.',
     match: (n) => ALWAYS_LOAD_NAMES.has(n),
   },
   {
@@ -535,22 +537,22 @@ const GUIDELINE_GROUPS: GuidelineGroup[] = [
   },
   {
     heading: 'TypeScript & JS ecosystem',
-    note: 'Select the documents that match the TypeScript or JavaScript surface; do not load this whole group by default.',
+    note: 'Select the documents that match the TypeScript or JavaScript surface; do not load this\nwhole group by default.',
     match: (n) => n.startsWith('typescript-') || n.endsWith('monorepo-patterns'),
   },
   {
     heading: 'Python',
-    note: 'Select the documents that match the Python surface; do not load this whole group by default.',
+    note: 'Select the documents that match the Python surface; do not load this whole group by\ndefault.',
     match: (n) => n.startsWith('python-'),
   },
   {
     heading: 'Rust',
-    note: 'Select the documents that match the Rust surface; do not load this whole group by default.',
+    note: 'Select the documents that match the Rust surface; do not load this whole group by\ndefault.',
     match: (n) => n.startsWith('rust-'),
   },
   {
     heading: 'Convex',
-    note: 'Select the documents that match the Convex surface; do not load this whole group by default.',
+    note: 'Select the documents that match the Convex surface; do not load this whole group by\ndefault.',
     match: (n) => n.startsWith('convex-'),
   },
   {
@@ -703,9 +705,6 @@ export function generateShortcutDirectory(
       lines.push('## Available Guidelines');
       lines.push('');
       lines.push('Run `tbd guidelines <name>` to apply any of these guidelines.');
-      // This directory is injected into generated files that flowmark must not
-      // reformat, so keep prose paragraphs to a single line under flowmark's wrap
-      // width (~88 cols); otherwise flowmark would re-wrap them and cause churn.
       lines.push('Load the **General engineering** core, then only guidelines matching the task.');
 
       for (const { group, docs } of grouped) {
