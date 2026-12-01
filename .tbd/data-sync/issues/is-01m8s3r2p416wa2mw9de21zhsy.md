@@ -3,18 +3,23 @@ type: is
 id: is-01m8s3r2p416wa2mw9de21zhsy
 title: "PR #351 B1: Separate cache compatibility from writer trust"
 kind: bug
-status: in_progress
+status: closed
 priority: 1
-version: 4
+version: 5
 delegate: codex@spud10
 labels: []
 dependencies: []
 parent_id: is-01m8s3842jx082jd6qk5fqr7nw
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-01T15:32:05.439Z
-updated_at: 2026-12-01T18:56:14.020Z
+updated_at: 2026-12-01T19:59:38.074Z
 started_at: 2026-12-01T15:32:14.660Z
+closed_at: 2026-12-01T19:59:38.074Z
+close_reason: "Resolved in PR #351. Astra follow-up D verified every disposition at b80633f5, all seven hosted checks passed, and main b9be7abe has the exact reviewed tree."
+resolution: null
+duplicate_of: null
 ---
 packages/tbd/docs/guidelines/ci-and-gates-rules.md:247. Check every writer and its inputs independently from keys; keep dependency integrity verification enabled. Review B: https://github.com/jlevy/tbd/pull/351#pullrequestreview-6134405977
 

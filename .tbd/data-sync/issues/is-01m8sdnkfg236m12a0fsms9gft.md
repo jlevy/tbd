@@ -3,18 +3,23 @@ type: is
 id: is-01m8sdnkfg236m12a0fsms9gft
 title: "PR #351 C2: Distinguish installed tools from executable dependencies"
 kind: bug
-status: in_progress
+status: closed
 priority: 2
-version: 3
+version: 4
 delegate: codex@spud10.local
 labels: []
 dependencies: []
 parent_id: is-01m8s3842jx082jd6qk5fqr7nw
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-01T18:25:30.095Z
-updated_at: 2026-12-01T18:56:17.093Z
+updated_at: 2026-12-01T19:59:38.109Z
 started_at: 2026-12-01T18:25:40.264Z
+closed_at: 2026-12-01T19:59:38.109Z
+close_reason: "Resolved in PR #351. Astra follow-up D verified every disposition at b80633f5, all seven hosted checks passed, and main b9be7abe has the exact reviewed tree."
+resolution: null
+duplicate_of: null
 ---
 PR #351 review C. ci-and-gates-rules.md:250. Keep installed tools outside caches. Explain that compiled third-party dependency outputs may execute and inherit writer/input trust. https://github.com/jlevy/tbd/pull/351#issuecomment-7320317843
 

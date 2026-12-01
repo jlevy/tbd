@@ -3,18 +3,23 @@ type: is
 id: is-01m8sdnndmsfa47rbraakh6xy2
 title: "PR #351 C4: Preserve pending publication with bounded max queues"
 kind: bug
-status: in_progress
+status: closed
 priority: 2
-version: 3
+version: 4
 delegate: codex@spud10.local
 labels: []
 dependencies: []
 parent_id: is-01m8s3842jx082jd6qk5fqr7nw
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-01T18:25:32.076Z
-updated_at: 2026-12-01T18:56:18.122Z
+updated_at: 2026-12-01T19:59:38.120Z
 started_at: 2026-12-01T18:25:41.675Z
+closed_at: 2026-12-01T19:59:38.120Z
+close_reason: "Resolved in PR #351. Astra follow-up D verified every disposition at b80633f5, all seven hosted checks passed, and main b9be7abe has the exact reviewed tree."
+resolution: null
+duplicate_of: null
 ---
 PR #351 review C. ci-and-gates-rules.md:453. Use non-cancelling queue max groups for publication and document capacity limits and durable alternatives. https://github.com/jlevy/tbd/pull/351#issuecomment-7320317843
 

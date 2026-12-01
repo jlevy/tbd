@@ -3,18 +3,23 @@ type: is
 id: is-01m8sdnpbxhdqem7vm82d8nrw1
 title: "PR #351 C5: Parse complete workflow graphs and reject empty discovery"
 kind: bug
-status: in_progress
+status: closed
 priority: 3
-version: 3
+version: 4
 delegate: codex@spud10.local
 labels: []
 dependencies: []
 parent_id: is-01m8s3842jx082jd6qk5fqr7nw
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-01T18:25:33.049Z
-updated_at: 2026-12-01T18:56:18.777Z
+updated_at: 2026-12-01T19:59:38.127Z
 started_at: 2026-12-01T18:25:42.319Z
+closed_at: 2026-12-01T19:59:38.127Z
+close_reason: "Resolved in PR #351. Astra follow-up D verified every disposition at b80633f5, all seven hosted checks passed, and main b9be7abe has the exact reviewed tree."
+resolution: null
+duplicate_of: null
 ---
 PR #351 review C. ci-and-gates-rules.md:275,489. Parse scalar/sequence/mapping event forms. Follow local composite actions and nested workflows. Reject zero runner jobs where expected. https://github.com/jlevy/tbd/pull/351#issuecomment-7320317843
 

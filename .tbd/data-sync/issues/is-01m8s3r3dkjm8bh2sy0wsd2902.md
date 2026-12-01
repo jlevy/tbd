@@ -3,18 +3,23 @@ type: is
 id: is-01m8s3r3dkjm8bh2sy0wsd2902
 title: "PR #351 B2: Check effective cache permissions and backends"
 kind: bug
-status: in_progress
+status: closed
 priority: 2
-version: 4
+version: 5
 delegate: codex@spud10
 labels: []
 dependencies: []
 parent_id: is-01m8s3842jx082jd6qk5fqr7nw
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-01T15:32:06.194Z
-updated_at: 2026-12-01T18:56:14.621Z
+updated_at: 2026-12-01T19:59:38.082Z
 started_at: 2026-12-01T15:32:15.356Z
+closed_at: 2026-12-01T19:59:38.082Z
+close_reason: "Resolved in PR #351. Astra follow-up D verified every disposition at b80633f5, all seven hosted checks passed, and main b9be7abe has the exact reviewed tree."
+resolution: null
+duplicate_of: null
 ---
 packages/tbd/docs/guidelines/ci-and-gates-rules.md:266. Cover job overrides, write-only, implicit cache actions, and reusable inheritance; scope cache-mode to GitHub Actions storage. Review B: https://github.com/jlevy/tbd/pull/351#pullrequestreview-6134405977
 

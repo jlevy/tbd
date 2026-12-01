@@ -3,18 +3,23 @@ type: is
 id: is-01m8s3q98vrtvkf6cfebyxn31q
 title: "PR #351 A1: Align cancellation with PR validation groups"
 kind: bug
-status: in_progress
+status: closed
 priority: 2
-version: 4
+version: 5
 delegate: codex@spud10
 labels: []
 dependencies: []
 parent_id: is-01m8s3842jx082jd6qk5fqr7nw
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-01T15:31:39.413Z
-updated_at: 2026-12-01T18:56:11.234Z
+updated_at: 2026-12-01T19:59:38.037Z
 started_at: 2026-12-01T15:32:10.627Z
+closed_at: 2026-12-01T19:59:38.036Z
+close_reason: "Resolved in PR #351. Astra follow-up D verified every disposition at b80633f5, all seven hosted checks passed, and main b9be7abe has the exact reviewed tree."
+resolution: null
+duplicate_of: null
 ---
 Medium. packages/tbd/docs/guidelines/ci-and-gates-rules.md:443. Use the same pull_request event predicate for concurrency grouping and cancellation; separate per-run event namespaces. Review A: https://github.com/jlevy/tbd/pull/351#pullrequestreview-6134405296
 

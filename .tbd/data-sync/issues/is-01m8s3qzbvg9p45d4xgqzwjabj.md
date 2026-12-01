@@ -3,18 +3,23 @@ type: is
 id: is-01m8s3qzbvg9p45d4xgqzwjabj
 title: "PR #351 A2: Make outer validation callers own cancellation"
 kind: bug
-status: in_progress
+status: closed
 priority: 1
-version: 4
+version: 5
 delegate: codex@spud10
 labels: []
 dependencies: []
 parent_id: is-01m8s3842jx082jd6qk5fqr7nw
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-01T15:32:02.042Z
-updated_at: 2026-12-01T18:56:11.930Z
+updated_at: 2026-12-01T19:59:38.045Z
 started_at: 2026-12-01T15:32:11.508Z
+closed_at: 2026-12-01T19:59:38.045Z
+close_reason: "Resolved in PR #351. Astra follow-up D verified every disposition at b80633f5, all seven hosted checks passed, and main b9be7abe has the exact reviewed tree."
+resolution: null
+duplicate_of: null
 ---
 packages/tbd/docs/guidelines/ci-and-gates-rules.md:437. Document caller-owned supersession and unique file namespaces because reusable workflows inherit github.workflow. Review A: https://github.com/jlevy/tbd/pull/351#pullrequestreview-6134405296
 

@@ -3,18 +3,23 @@ type: is
 id: is-01m8s3r216yzt1bqdbjgw0r70p
 title: "PR #351 A5: Define healthy cold-path measurement populations"
 kind: bug
-status: in_progress
+status: closed
 priority: 3
-version: 4
+version: 5
 delegate: codex@spud10
 labels: []
 dependencies: []
 parent_id: is-01m8s3842jx082jd6qk5fqr7nw
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-01T15:32:04.771Z
-updated_at: 2026-12-01T18:56:13.444Z
+updated_at: 2026-12-01T19:59:38.066Z
 started_at: 2026-12-01T15:32:13.904Z
+closed_at: 2026-12-01T19:59:38.066Z
+close_reason: "Resolved in PR #351. Astra follow-up D verified every disposition at b80633f5, all seven hosted checks passed, and main b9be7abe has the exact reviewed tree."
+resolution: null
+duplicate_of: null
 ---
 packages/tbd/docs/guidelines/ci-and-gates-rules.md:431. Label numerical data illustrative; state count/window and comparable healthy cold-path measurements, exclusions, and provisional timeout bounds. Review A: https://github.com/jlevy/tbd/pull/351#pullrequestreview-6134405296
 

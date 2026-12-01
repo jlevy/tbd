@@ -3,18 +3,23 @@ type: is
 id: is-01m8s3r1545vha9kb5tyyr2bc0
 title: "PR #351 A4: Apply timeouts to runner-executed jobs"
 kind: bug
-status: in_progress
+status: closed
 priority: 2
-version: 4
+version: 5
 delegate: codex@spud10
 labels: []
 dependencies: []
 parent_id: is-01m8s3842jx082jd6qk5fqr7nw
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-01T15:32:03.869Z
-updated_at: 2026-12-01T18:56:13.116Z
+updated_at: 2026-12-01T19:59:38.059Z
 started_at: 2026-12-01T15:32:13.164Z
+closed_at: 2026-12-01T19:59:38.059Z
+close_reason: "Resolved in PR #351. Astra follow-up D verified every disposition at b80633f5, all seven hosted checks passed, and main b9be7abe has the exact reviewed tree."
+resolution: null
+duplicate_of: null
 ---
 packages/tbd/docs/guidelines/ci-and-gates-rules.md:474. Check runner jobs inside reusable workflows; caller jobs do not accept timeout-minutes. Record unverifiable external definitions as evidence gaps. Review A: https://github.com/jlevy/tbd/pull/351#pullrequestreview-6134405296
 

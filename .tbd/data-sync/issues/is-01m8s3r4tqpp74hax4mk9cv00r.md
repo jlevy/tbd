@@ -3,18 +3,23 @@ type: is
 id: is-01m8s3r4tqpp74hax4mk9cv00r
 title: "PR #351 B4: Exclude sensitive data from cached paths"
 kind: bug
-status: in_progress
+status: closed
 priority: 3
-version: 4
+version: 5
 delegate: codex@spud10
 labels: []
 dependencies: []
 parent_id: is-01m8s3842jx082jd6qk5fqr7nw
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-01T15:32:07.635Z
-updated_at: 2026-12-01T18:56:15.915Z
+updated_at: 2026-12-01T19:59:38.096Z
 started_at: 2026-12-01T15:32:17.096Z
+closed_at: 2026-12-01T19:59:38.096Z
+close_reason: "Resolved in PR #351. Astra follow-up D verified every disposition at b80633f5, all seven hosted checks passed, and main b9be7abe has the exact reviewed tree."
+resolution: null
+duplicate_of: null
 ---
 packages/tbd/docs/guidelines/ci-and-gates-rules.md:250. Exclude credentials, tokens, authentication configuration, and confidential data from paths because eligible pull requests can read caches. Review B: https://github.com/jlevy/tbd/pull/351#pullrequestreview-6134405977
 

@@ -3,18 +3,23 @@ type: is
 id: is-01m8s3r09k60bmvkasx84brst9
 title: "PR #351 A3: Serialize publication by immutable release identity"
 kind: bug
-status: in_progress
+status: closed
 priority: 1
-version: 4
+version: 5
 delegate: codex@spud10
 labels: []
 dependencies: []
 parent_id: is-01m8s3842jx082jd6qk5fqr7nw
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-01T15:32:02.989Z
-updated_at: 2026-12-01T18:56:12.509Z
+updated_at: 2026-12-01T19:59:38.052Z
 started_at: 2026-12-01T15:32:12.352Z
+closed_at: 2026-12-01T19:59:38.052Z
+close_reason: "Resolved in PR #351. Astra follow-up D verified every disposition at b80633f5, all seven hosted checks passed, and main b9be7abe has the exact reviewed tree."
+resolution: null
+duplicate_of: null
 ---
 packages/tbd/docs/guidelines/ci-and-gates-rules.md:442. Scope the example to validation; preserve non-cancelling serialization for publication and link release engineering rules. Review A: https://github.com/jlevy/tbd/pull/351#pullrequestreview-6134405296
 

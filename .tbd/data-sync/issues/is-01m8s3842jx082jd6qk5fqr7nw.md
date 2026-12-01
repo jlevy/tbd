@@ -3,9 +3,9 @@ type: is
 id: is-01m8s3842jx082jd6qk5fqr7nw
 title: "Review, correct, and merge the CI quality-gate guidelines in PR #351"
 kind: task
-status: in_progress
+status: closed
 priority: 2
-version: 20
+version: 21
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -30,8 +30,13 @@ child_order_hints:
   - is-01m8sdnsm0nh17n80tqhz5pzsa
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-01T15:23:22.577Z
-updated_at: 2026-12-01T18:25:36.376Z
+updated_at: 2026-12-01T19:59:38.474Z
 started_at: 2026-12-01T15:23:34.600Z
+closed_at: 2026-12-01T19:59:38.473Z
+close_reason: "PR #351 merged as b9be7abe after senior, security, maintainer, and exact-head Astra follow-up reviews. All 18 dispositions verified and all seven hosted checks passed. Production workflow adoption remains tracked in tbd-d1tg."
+resolution: null
+duplicate_of: null
 ---
 Follow up completed tbd-bvt4 with a deep Astra senior and defensive cache-security review, reconcile the guidance with current main, validate generated skill mirrors and CI, and merge PR #351. Workflow implementation remains tracked in tbd-d1tg.
