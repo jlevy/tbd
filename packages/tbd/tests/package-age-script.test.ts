@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import { expect, it } from 'vitest';
 
@@ -32,7 +33,7 @@ it.each([
     );
     const result = spawnSync(
       process.execPath,
-      ['--import', registry, join(scripts, 'check-package-age.mjs')],
+      ['--import', pathToFileURL(registry).href, join(scripts, 'check-package-age.mjs')],
       { cwd: root, encoding: 'utf8' },
     );
     expect(result.status, result.stdout + result.stderr).toBe(status);
