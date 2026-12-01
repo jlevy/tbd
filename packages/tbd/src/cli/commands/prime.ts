@@ -22,6 +22,7 @@ import { listIssues } from '../../file/storage.js';
 import { DEFAULT_SHORTCUT_PATHS, DEFAULT_GUIDELINES_PATHS } from '../../lib/paths.js';
 import { getClaudePaths } from '../../lib/integration-paths.js';
 import type { Issue } from '../../lib/types.js';
+import { blockerReleases } from '../../lib/issue-selection.js';
 import { DocCache, generateShortcutDirectory } from '../../file/doc-cache.js';
 import { loadDataContext } from '../lib/data-context.js';
 import {
@@ -397,7 +398,8 @@ class PrimeHandler extends BaseCommand {
     if (stats) {
       const statusInfo = `${stats.open} open (${stats.inProgress} in_progress)`;
       const blockedInfo = stats.blocked > 0 ? ` | ${stats.blocked} blocked` : '';
-      console.log(`Issues: ${statusInfo}${blockedInfo}`);
+      const reviewInfo = stats.pendingReview > 0 ? ` | ${stats.pendingReview} pending review` : '';
+      console.log(`Issues: ${statusInfo}${blockedInfo}${reviewInfo}`);
     } else {
       console.log('Issues: (none)');
     }
@@ -548,6 +550,7 @@ class PrimeHandler extends BaseCommand {
     open: number;
     inProgress: number;
     blocked: number;
+    pendingReview: number;
   } | null> {
     try {
       const { dataSyncDir } = await loadDataContext(tbdRoot);
@@ -555,16 +558,20 @@ class PrimeHandler extends BaseCommand {
 
       let open = 0;
       let inProgress = 0;
-      const blockedIds = new Set<string>();
+      let pendingReview = 0;
+      const issueById = new Map(issues.map((issue) => [issue.id, issue]));
+      const blockedIds = new Set(
+        issues.filter((issue) => issue.status === 'blocked').map((issue) => issue.id),
+      );
 
       // Find blocked issues
       // "blocks" dependency: issue A with {type: 'blocks', target: B} means A blocks B
-      // B is blocked only if A (the blocker) is not closed
+      // B is blocked only while A (the blocker) has not released it
       for (const issue of issues) {
         for (const dep of issue.dependencies) {
           if (dep.type === 'blocks') {
-            // Only count target as blocked if the blocker (this issue) is not closed
-            if (issue.status !== 'closed') {
+            const target = issueById.get(dep.target);
+            if (target && target.status !== 'closed' && !blockerReleases(issue)) {
               blockedIds.add(dep.target);
             }
           }
@@ -578,9 +585,12 @@ class PrimeHandler extends BaseCommand {
         } else if (issue.status === 'in_progress') {
           inProgress++;
         }
+        if (issue.review === 'pending') {
+          pendingReview++;
+        }
       }
 
-      return { open, inProgress, blocked: blockedIds.size };
+      return { open, inProgress, blocked: blockedIds.size, pendingReview };
     } catch {
       return null;
     }
@@ -611,12 +621,12 @@ class PrimeHandler extends BaseCommand {
   private async getShortcutDirectory(tbdRoot: string): Promise<string | null> {
     // Load shortcuts
     const shortcutCache = new DocCache(DEFAULT_SHORTCUT_PATHS, tbdRoot);
-    await shortcutCache.load({ quiet: this.ctx.quiet });
+    await shortcutCache.load(this.docCacheOptions);
     const shortcuts = shortcutCache.list();
 
     // Load guidelines
     const guidelinesCache = new DocCache(DEFAULT_GUIDELINES_PATHS, tbdRoot);
-    await guidelinesCache.load({ quiet: this.ctx.quiet });
+    await guidelinesCache.load(this.docCacheOptions);
     const guidelines = guidelinesCache.list();
 
     // If no docs loaded, skip directory

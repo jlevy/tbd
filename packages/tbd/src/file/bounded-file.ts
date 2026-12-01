@@ -2,7 +2,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
-import { link, lstat, mkdir, open, unlink } from 'node:fs/promises';
+import { link, lstat, mkdir, open, rename, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { TextDecoder } from 'node:util';
 
@@ -56,11 +56,21 @@ function displayPath(path: string | Buffer): string {
   return typeof path === 'string' ? path : `<raw-filesystem-path:${path.toString('hex')}>`;
 }
 
+/** The selected inode and its bytes, retained for conditional replacement. */
+export interface RegularFileSnapshot {
+  bytes: Uint8Array;
+  dev: bigint;
+  ino: bigint;
+  mtimeNs: bigint;
+  ctimeNs: bigint;
+  mode: bigint;
+}
+
 /** Read one stable regular-file inode without accepting more than the configured bound. */
-export async function readBoundedRegularFileBytes(
+export async function readBoundedRegularFileSnapshot(
   path: string | Buffer,
   maxBytes: number,
-): Promise<Uint8Array> {
+): Promise<RegularFileSnapshot> {
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) {
     throw new RangeError(`maxBytes must be a nonnegative safe integer, got ${maxBytes}`);
   }
@@ -117,9 +127,74 @@ export async function readBoundedRegularFileBytes(
     ) {
       throw new BoundedFileError('changed-during-open', `File changed while reading: ${pathLabel}`);
     }
-    return Buffer.concat(chunks, total);
+    return {
+      bytes: Buffer.concat(chunks, total),
+      dev: metadata.dev,
+      ino: metadata.ino,
+      mtimeNs: metadata.mtimeNs,
+      ctimeNs: metadata.ctimeNs,
+      mode: metadata.mode,
+    };
   } finally {
     await handle.close();
+  }
+}
+
+/** Read bounded bytes when the caller does not need a later conditional replacement. */
+export async function readBoundedRegularFileBytes(
+  path: string | Buffer,
+  maxBytes: number,
+): Promise<Uint8Array> {
+  return (await readBoundedRegularFileSnapshot(path, maxBytes)).bytes;
+}
+
+/**
+ * Replace the selected regular entry atomically without resolving a final symlink.
+ * The caller holds its writer lock; inode and byte checks detect intervening edits.
+ * This provides atomic visibility, not a durable multi-file transaction.
+ */
+export async function replaceRegularFileBytes(
+  finalPath: string,
+  bytes: Uint8Array,
+  expected: RegularFileSnapshot,
+): Promise<void> {
+  const parent = dirname(finalPath);
+  await assertRealDirectories(parent, []);
+  const tempPath = join(
+    parent,
+    `.${process.pid}.${randomBytes(TEMPORARY_SUFFIX_BYTES).toString('hex')}.tmp`,
+  );
+  const handle = await open(tempPath, 'wx', Number(expected.mode & 0o777n));
+  try {
+    try {
+      await handle.writeFile(bytes);
+    } finally {
+      await handle.close();
+    }
+    await assertRealDirectories(parent, []);
+    const current = await readBoundedRegularFileSnapshot(finalPath, expected.bytes.length);
+    if (
+      current.dev !== expected.dev ||
+      current.ino !== expected.ino ||
+      current.mtimeNs !== expected.mtimeNs ||
+      current.ctimeNs !== expected.ctimeNs ||
+      !Buffer.from(current.bytes).equals(Buffer.from(expected.bytes))
+    ) {
+      throw new BoundedFileError(
+        'changed-during-open',
+        `File changed before publication: ${finalPath}`,
+      );
+    }
+    await assertRealDirectories(parent, []);
+    // rename replaces this entry itself, including any final symlink introduced after
+    // validation. Unlike a realpath-based writer, it never follows that final link.
+    await rename(tempPath, finalPath);
+  } finally {
+    await unlink(tempPath).catch((error: unknown) => {
+      if (!hasErrorCode(error, 'ENOENT')) {
+        throw error;
+      }
+    });
   }
 }
 
@@ -169,6 +244,53 @@ export async function ensureRealDirectories(
     if (!metadata.isDirectory() || metadata.isSymbolicLink()) {
       throw new Error(`Path is not a real directory: ${current}`);
     }
+  }
+}
+
+/**
+ * Publish a complete replacement without resolving a final symlink. Callers must
+ * validate the parent directories. Preserves permissions on an existing file.
+ * The replacement is atomically visible.
+ */
+export async function writeRegularFileAtomically(
+  finalPath: string,
+  content: string,
+): Promise<void> {
+  let mode: number | undefined;
+  try {
+    const metadata = await lstat(finalPath);
+    if (!metadata.isFile()) {
+      throw new Error(`Path is not a regular file: ${finalPath}`);
+    }
+    mode = metadata.mode & 0o777;
+  } catch (error) {
+    if (!hasErrorCode(error, 'ENOENT')) {
+      throw error;
+    }
+  }
+  const tempPath = join(
+    dirname(finalPath),
+    `.${process.pid}.${randomBytes(12).toString('hex')}.tmp`,
+  );
+  const handle = await open(tempPath, 'wx', mode ?? 0o666);
+  try {
+    try {
+      await handle.writeFile(content, 'utf8');
+      if (mode !== undefined && process.platform !== 'win32') {
+        await handle.chmod(mode);
+      }
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    // rename replaces the directory entry itself, never a link's target.
+    await rename(tempPath, finalPath);
+  } finally {
+    await unlink(tempPath).catch((error: unknown) => {
+      if (!hasErrorCode(error, 'ENOENT')) {
+        throw error;
+      }
+    });
   }
 }
 

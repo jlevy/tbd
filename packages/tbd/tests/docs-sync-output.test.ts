@@ -13,7 +13,7 @@ import {
 } from '../src/cli/lib/docs-sync-output.js';
 import { OutputManager } from '../src/cli/lib/output.js';
 import type { CommandContext } from '../src/cli/lib/context.js';
-import type { SyncDocsResult } from '../src/file/doc-sync.js';
+import { formatUnbundledDocsWarning, type SyncDocsResult } from '../src/file/doc-sync.js';
 
 function contextWith(json: boolean): CommandContext {
   return {
@@ -28,13 +28,13 @@ function contextWith(json: boolean): CommandContext {
 
 /** A stale cache: exactly the state that used to leak the banner. */
 const staleResult: SyncDocsResult = {
-  added: [{ path: 'shortcuts/standard/new.md' }],
-  updated: [{ path: 'guidelines/changed.md' }],
+  added: ['shortcuts/standard/new.md'],
+  updated: ['guidelines/changed.md'],
   removed: [],
-  pruned: [],
-  configChanged: false,
+  unbundled: [],
   errors: [],
-} as unknown as SyncDocsResult;
+  success: true,
+};
 
 describe('printDocSyncStatus (tbd-q5c7)', () => {
   let logged: string[];
@@ -79,16 +79,8 @@ describe('printDocSyncDryRun (tbd-y42m)', () => {
   });
 
   it('reports pending writes as a dry run, never as a completed sync', () => {
-    const pending = {
-      ...staleResult,
-      pruned: ['shortcuts/standard/gone.md'],
-      configChanged: true,
-    } as unknown as SyncDocsResult;
-    printDocSyncDryRun(new OutputManager(contextWith(false)), pending);
-    expect(logged).toEqual([
-      '[DRY-RUN] Would sync docs: +1 ~1 doc(s); remove 1 stale config entry/entries; ' +
-        'update docs_cache in .tbd/config.yml',
-    ]);
+    printDocSyncDryRun(new OutputManager(contextWith(false)), staleResult);
+    expect(logged).toEqual(['[DRY-RUN] Would sync docs: +1 ~1 doc(s)']);
   });
 
   it('leaves stdout to the caller under --json and returns the counts', () => {
@@ -98,7 +90,7 @@ describe('printDocSyncDryRun (tbd-y42m)', () => {
     expect(preview).toEqual({
       action: 'Would sync docs: +1 ~1 doc(s)',
       pending: true,
-      counts: { added: 1, updated: 1, removed: 0, pruned: 0, configChanged: false },
+      counts: { added: 1, updated: 1, removed: 0, unbundled: 0 },
     });
   });
 });
@@ -129,7 +121,7 @@ describe('doc sync printers', () => {
     const changed = {
       ...staleResult,
       removed: ['guidelines/old.md'],
-    } as unknown as SyncDocsResult;
+    };
     printDocSyncDryRun(new OutputManager(contextWith(false)), changed);
     printDocSyncResult(new OutputManager(contextWith(false)), changed);
     expect(logged).toEqual([
@@ -148,7 +140,7 @@ describe('doc sync printers', () => {
         error: 'cannot read \u001b[31mrepo\u001b[0m\nsecond line\u009b',
       },
     ],
-  } as unknown as SyncDocsResult;
+  };
   const controls = /[\p{Cc}\p{Cf}]/u;
 
   it.each([
@@ -166,4 +158,36 @@ describe('doc sync printers', () => {
     expect(warning).not.toMatch(controls);
     expect(warning).toContain('guidelines/x[2J]0;PWNED.md');
   });
+
+  it('reports errors and unbundled docs when no cache files changed', () => {
+    const result: SyncDocsResult = {
+      ...hostile,
+      added: [],
+      updated: [],
+      unbundled: ['guidelines/future.md'],
+      success: false,
+    };
+    printDocSyncResult(new OutputManager(contextWith(false)), result);
+    expect(logged).toEqual([]);
+    expect(errors).toHaveLength(2);
+    expect(errors[0]).toContain('guidelines/future.md');
+    expect(errors[1]).toContain('Doc sync error');
+
+    const preview = printDocSyncDryRun(new OutputManager(contextWith(true)), result);
+    expect(preview.pending).toBe(false);
+    expect(preview.action).toBe('No doc writes pending. Some docs could not be refreshed.');
+    expect(preview.counts).toEqual({ added: 0, updated: 0, removed: 0, unbundled: 1 });
+  });
+});
+
+it('formats a one-line unbundled-doc warning with version, count and capped paths', () => {
+  const warning = formatUnbundledDocsWarning(
+    ['first\n\u001b[2J\u202e.md', 'second', 'third', 'fourth', 'fifth', 'sixth'],
+    '0.11.0',
+  );
+  expect(warning).toContain('6 configured docs are unavailable in this tbd (v0.11.0)');
+  expect(warning).toContain('first [2J.md, second, third, fourth, fifth (+1 more)');
+  expect(warning).toContain('A newer tbd may bundle them');
+  expect(warning).not.toContain('sixth');
+  expect(warning).not.toMatch(/[\p{Cc}\p{Cf}]/u);
 });

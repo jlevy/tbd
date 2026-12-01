@@ -101,13 +101,18 @@ export function parseIssue(content: string): Issue {
   const { frontmatter, description, notes } = parseMarkdownWithFrontmatter(content);
 
   // Merge body content into frontmatter
-  const data = {
+  const data: Record<string, unknown> = {
     ...frontmatter,
     description: description || undefined,
     notes: notes || undefined,
   };
 
-  // Validate and parse with Zod
+  // Older f08 clients preserve unknown review metadata when they close work. Accept
+  // only that legacy combination on read; every other invariant and new write stays
+  // strict. An old close followed by an old reopen leaves no recoverable evidence.
+  if (data.status === 'closed' && data.review === 'pending') {
+    return IssueSchema.parse({ ...data, review: null });
+  }
   return IssueSchema.parse(data);
 }
 

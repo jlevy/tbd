@@ -25,8 +25,9 @@ import {
   hasShortId,
   deriveShortIdFromUlid,
 } from '../../file/id-mapping.js';
-import { IssueStatus, IssueKind } from '../../lib/schemas.js';
+import { IssueStatus } from '../../lib/schemas.js';
 import type { Issue, IssueStatusType, IssueKindType, DependencyType } from '../../lib/types.js';
+import { isKnownKind } from '../../lib/kinds.js';
 import { now, normalizeTimestamp } from '../../utils/time-utils.js';
 import { readConfig, writeConfig } from '../../file/config.js';
 import {
@@ -105,18 +106,11 @@ function mapStatus(beadsStatus: string): IssueStatusType {
  * Map Beads issue type to tbd kind.
  */
 function mapKind(beadsType?: string): IssueKindType {
-  const kindMap: Record<string, IssueKindType> = {
-    bug: 'bug',
-    feature: 'feature',
-    task: 'task',
-    epic: 'epic',
-    chore: 'chore',
-  };
   if (!beadsType) {
     return 'task';
   }
-  const result = IssueKind.safeParse(kindMap[beadsType] ?? beadsType);
-  return result.success ? result.data : 'task';
+  // Beads and tbd share kind names, so a known name maps to itself.
+  return isKnownKind(beadsType) ? beadsType : 'task';
 }
 
 /**

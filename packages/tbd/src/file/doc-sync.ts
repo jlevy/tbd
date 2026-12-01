@@ -6,16 +6,45 @@
  * See: docs/project/specs/active/plan-2026-01-26-configurable-doc-cache-sync.md
  */
 
-import { readdir, readFile, rm, mkdir, access } from 'node:fs/promises';
-import { join, dirname } from 'node:path';
-import { writeFile } from 'atomically';
+import { readdir, readFile, rm, access, lstat, realpath, stat } from 'node:fs/promises';
+import { dirname, join, isAbsolute, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { TBD_DOCS_DIR } from '../lib/paths.js';
+import { STATE_FILE, TBD_DOCS_DIR } from '../lib/paths.js';
 import { fetchWithGhFallback, gitDocRefToRawUrl } from './github-fetch.js';
 import { tryParseDocRef } from '../docref/index.js';
 import { gitSafeEnv } from '../lib/git-env.js';
-import { readConfig, writeConfig, updateLocalState } from './config.js';
+import { stripControlCharacters } from '../lib/format-utils.js';
+import { readConfig, updateLocalState } from './config.js';
+import {
+  assertRealDirectories,
+  ensureRealDirectories,
+  readBoundedRegularFileBytes,
+  writeRegularFileAtomically,
+} from './bounded-file.js';
+import { assertSafeManagedArtifactTarget } from '../cli/lib/managed-artifact.js';
+import { removeDocSourceRecord, verifyDocSource } from './doc-cache-source.js';
+
+/** One portable, cache-relative identity for configuration, retention and writes. */
+export function normalizeDocCachePath(path: string): string {
+  const parts = path.split('/');
+  if (
+    isAbsolute(path) ||
+    /^[a-z]:/iu.test(path) ||
+    path.includes('\\') ||
+    path.includes('\0') ||
+    parts.includes('..') ||
+    (process.platform === 'win32' &&
+      parts.some((part) => part !== '.' && (part.includes(':') || /[. ]$/u.test(part))))
+  ) {
+    throw new Error(`Invalid doc cache destination: ${path}`);
+  }
+  const normalized = parts.filter((part) => part !== '' && part !== '.').join('/');
+  if (!normalized) {
+    throw new Error(`Invalid doc cache destination: ${path}`);
+  }
+  return normalized;
+}
 
 // =============================================================================
 // Types
@@ -134,6 +163,8 @@ export interface DocSyncOptions {
   dryRun?: boolean;
   /** If true, suppress normal output (only report errors) */
   silent?: boolean;
+  /** Keep existing cache entries at these paths without refreshing them. */
+  retain?: readonly string[];
 }
 
 // =============================================================================
@@ -226,16 +257,11 @@ export class DocSync {
    * Fetch content from an internal bundled doc.
    */
   private async fetchInternalContent(location: string): Promise<string> {
-    const basePaths = getDocsBasePath();
-
-    for (const basePath of basePaths) {
-      const fullPath = join(basePath, location);
-      try {
-        await access(fullPath);
-        return await readFile(fullPath, 'utf-8');
-      } catch {
-        // Try next path
-      }
+    const path = await resolveInternalDoc(location);
+    if (path) {
+      return Buffer.from(await readBoundedRegularFileBytes(path, Number.MAX_SAFE_INTEGER)).toString(
+        'utf8',
+      );
     }
 
     throw new Error(`Internal doc not found: ${location}`);
@@ -255,12 +281,13 @@ export class DocSync {
    */
   async getCurrentState(): Promise<Set<string>> {
     const paths = new Set<string>();
-
     try {
-      await access(this.docsDir);
-    } catch {
-      // Directory doesn't exist yet
-      return paths;
+      await assertRealDirectories(this.tbdRoot, ['.tbd', 'docs']);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        return paths;
+      }
+      throw error;
     }
 
     await this.scanDirectory(this.docsDir, '', paths);
@@ -308,15 +335,44 @@ export class DocSync {
     };
 
     // Get current state
-    const currentPaths = await this.getCurrentState();
-    const configPaths = new Set(Object.keys(this.config));
+    let currentPaths: Set<string>;
+    try {
+      currentPaths = await this.getCurrentState();
+    } catch (error) {
+      result.errors.push({ path: TBD_DOCS_DIR, error: (error as Error).message });
+      result.success = false;
+      return result;
+    }
+    const retainedPaths = new Set<string>();
+    const files = new Map<string, string>();
+    const caseVariants = groupCachePathSpellings(currentPaths);
+    for (const [path, source] of Object.entries(this.config)) {
+      try {
+        const destination = await this.cacheDestination(path, currentPaths, caseVariants);
+        retainedPaths.add(destination);
+        files.set(destination, source);
+      } catch (error) {
+        result.errors.push({ path, error: (error as Error).message });
+        result.success = false;
+      }
+    }
+    for (const path of options.retain ?? []) {
+      try {
+        const destination = await this.cacheDestination(path, currentPaths, caseVariants);
+        retainedPaths.add(destination);
+        files.delete(destination);
+      } catch (error) {
+        result.errors.push({ path, error: (error as Error).message });
+        result.success = false;
+      }
+    }
 
     // Group entries by source root (one group per git repo+ref; internal,
     // local, and ad-hoc URLs each form their own group). Grouping gives
     // per-source failure isolation; one unreachable repo skips only its own
     // entries instead of timing out on each, and one revision capture per
     // git source for provenance.
-    const groups = groupSourceEntries(this.config);
+    const groups = groupSourceEntries(Object.fromEntries(files));
     const failedGroups = new Set<string>();
     for (const group of groups) {
       if (group.gitSource) {
@@ -339,9 +395,14 @@ export class DocSync {
           continue;
         }
         try {
+          const fullPath = join(this.docsDir, destPath);
+          await assertSafeManagedArtifactTarget(fullPath, {
+            projectRoot: this.tbdRoot,
+            allowMissing: true,
+            operation: 'sync doc cache',
+          });
           const source = this.parseSource(sourceStr);
           const content = await this.fetchContent(source);
-          const fullPath = join(this.docsDir, destPath);
 
           // Check if file exists and compare content
           let exists = false;
@@ -354,21 +415,20 @@ export class DocSync {
             // File doesn't exist
           }
 
-          if (!exists) {
-            // New file
+          if (!exists || existingContent !== content) {
             if (!options.dryRun) {
-              await mkdir(dirname(fullPath), { recursive: true });
-              await writeFile(fullPath, content);
+              await ensureRealDirectories(this.tbdRoot, [
+                '.tbd',
+                'docs',
+                ...destPath.split('/').slice(0, -1),
+              ]);
+              await writeRegularFileAtomically(fullPath, content);
             }
-            result.added.push(destPath);
-          } else if (existingContent !== content) {
-            // Content changed
-            if (!options.dryRun) {
-              await writeFile(fullPath, content);
-            }
-            result.updated.push(destPath);
+            (exists ? result.updated : result.added).push(destPath);
           }
-          // else: unchanged, do nothing
+          if (!options.dryRun && destPath.endsWith('.md')) {
+            await verifyDocSource(fullPath, sourceStr, content);
+          }
         } catch (err) {
           const message = (err as Error).message;
           result.errors.push({ path: destPath, error: message });
@@ -387,15 +447,19 @@ export class DocSync {
       }
     }
 
-    // Remove docs not in config
+    // Remove docs that are no longer requested.
     for (const existingPath of currentPaths) {
-      if (!configPaths.has(existingPath)) {
+      if (!retainedPaths.has(existingPath)) {
         try {
           if (!options.dryRun) {
-            await rm(join(this.docsDir, existingPath));
+            const path = join(this.docsDir, existingPath);
+            await assertSafeManagedArtifactTarget(path, { projectRoot: this.tbdRoot });
+            await rm(path);
+            await removeDocSourceRecord(path);
           }
           result.removed.push(existingPath);
         } catch (err) {
+          result.success = false;
           result.errors.push({
             path: existingPath,
             error: `Failed to remove: ${(err as Error).message}`,
@@ -407,12 +471,86 @@ export class DocSync {
     return result;
   }
 
+  /** Resolve configured and bundled paths against the same directory entries used by sync. */
+  async canonicalizeConfig(
+    ...configs: Record<string, string>[]
+  ): Promise<Record<string, string>[]> {
+    let currentPaths: Set<string>;
+    try {
+      currentPaths = await this.getCurrentState();
+    } catch {
+      // A regular sync reports the invalid cache root. Read-only callers keep the
+      // original mappings so documentation outside the cache still works.
+      return configs;
+    }
+    const variants = groupCachePathSpellings(currentPaths);
+    const result: Record<string, string>[] = [];
+    for (const config of configs) {
+      const files = new Map<string, string>();
+      for (const [path, source] of Object.entries(config)) {
+        let destination = path;
+        try {
+          destination = await this.cacheDestination(path, currentPaths, variants);
+        } catch {
+          // Invalid entries stay in the map so sync can report them.
+        }
+        files.set(destination, source);
+      }
+      result.push(Object.fromEntries(files));
+    }
+    return result;
+  }
+
+  /** Use the directory's actual spelling for an alias on a case-insensitive volume. */
+  private async cacheDestination(
+    path: string,
+    currentPaths: Set<string>,
+    caseVariants: Map<string, string[]>,
+  ): Promise<string> {
+    const destination = normalizeDocCachePath(path);
+    const variants = caseVariants.get(destination.toLowerCase());
+    if (!variants || currentPaths.has(destination)) {
+      return destination;
+    }
+
+    try {
+      const alias = await lstat(join(this.docsDir, destination));
+      for (const variant of variants) {
+        const entry = await lstat(join(this.docsDir, variant));
+        if (
+          entry.isFile() &&
+          alias.isFile() &&
+          entry.dev === alias.dev &&
+          entry.ino === alias.ino
+        ) {
+          return variant;
+        }
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        throw error;
+      }
+    }
+    return destination;
+  }
+
   /**
    * Get a status of what would change without actually making changes.
    */
   async status(): Promise<SyncResult> {
     return this.sync({ dryRun: true });
   }
+}
+
+function groupCachePathSpellings(paths: Set<string>): Map<string, string[]> {
+  const variants = new Map<string, string[]>();
+  for (const path of paths) {
+    const key = path.toLowerCase();
+    const known = variants.get(key) ?? [];
+    known.push(path);
+    variants.set(key, known);
+  }
+  return variants;
 }
 
 // =============================================================================
@@ -511,10 +649,17 @@ export function mergeDocCacheConfig(
   defaults: Record<string, string>,
 ): Record<string, string> {
   // Start with defaults, overlay user config (user takes precedence)
-  return {
-    ...defaults,
-    ...userConfig,
-  };
+  const merged = new Map(Object.entries(defaults));
+  for (const [path, source] of Object.entries(userConfig ?? {})) {
+    let destination = path;
+    try {
+      destination = normalizeDocCachePath(path);
+    } catch {
+      // Keep invalid entries so sync can report their rejection to the caller.
+    }
+    merged.set(destination, source);
+  }
+  return Object.fromEntries(merged);
 }
 
 /**
@@ -550,9 +695,7 @@ export function isDocsStale(lastSyncAt: string | undefined, autoSyncHours: numbe
  * Options for syncDocsWithDefaults.
  */
 export interface SyncDocsOptions {
-  /** If true, suppress output (for auto-sync) */
-  quiet?: boolean;
-  /** If true, don't write files or config (dry run for --status) */
+  /** If true, don't write the cache or local state. */
   dryRun?: boolean;
 }
 
@@ -566,10 +709,8 @@ export interface SyncDocsResult {
   updated: string[];
   /** Paths of removed docs (no longer in config) */
   removed: string[];
-  /** Entries removed due to missing internal sources */
-  pruned: string[];
-  /** Whether the config was modified (new defaults merged or stale pruned) */
-  configChanged: boolean;
+  /** Entries skipped because their internal sources are unavailable in this build. */
+  unbundled: string[];
   /** Errors encountered during sync */
   errors: { path: string; error: string }[];
   /** Whether the sync was successful overall */
@@ -582,145 +723,128 @@ export interface SyncDocsResult {
  * @param location - The internal doc path (without 'internal:' prefix)
  * @returns true if the doc exists in any of the bundled doc paths
  */
-export async function internalDocExists(location: string): Promise<boolean> {
+async function resolveInternalDoc(location: string): Promise<string | undefined> {
+  let normalized: string;
+  try {
+    normalized = normalizeDocCachePath(location);
+  } catch {
+    return undefined;
+  }
   const basePaths = getDocsBasePath();
 
   for (const basePath of basePaths) {
-    const fullPath = join(basePath, location);
     try {
-      await access(fullPath);
-      return true;
+      const root = await realpath(basePath);
+      const path = await realpath(join(root, normalized));
+      const rel = relative(root, path);
+      if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+        continue;
+      }
+      if ((await stat(path)).isFile()) {
+        return path;
+      }
     } catch {
       // Try next path
     }
   }
 
-  return false;
+  return undefined;
+}
+
+export async function internalDocExists(location: string): Promise<boolean> {
+  return (await resolveInternalDoc(location)) !== undefined;
 }
 
 /**
- * Prune entries from config that point to non-existent internal sources.
- *
- * This handles the case where a bundled doc is removed in a tbd update -
- * the stale config entry is automatically cleaned up.
- *
- * @param config - The doc_cache config to prune
- * @returns Object with pruned config and list of removed entries
+ * Set aside unavailable internal sources. The same config can be shared by
+ * clients with different bundles, so these entries and cached copies are kept.
  */
-export async function pruneStaleInternals(
+export async function partitionUnbundledInternals(
   config: Record<string, string>,
-): Promise<{ config: Record<string, string>; pruned: string[] }> {
-  const result: Record<string, string> = {};
-  const pruned: string[] = [];
+): Promise<{ files: Record<string, string>; unbundled: string[] }> {
+  const files: [string, string][] = [];
+  const unbundled: string[] = [];
 
   for (const [dest, source] of Object.entries(config)) {
+    try {
+      normalizeDocCachePath(dest);
+    } catch {
+      files.push([dest, source]);
+      continue;
+    }
     if (source.startsWith(INTERNAL_SOURCE_PREFIX)) {
       const location = source.slice(INTERNAL_SOURCE_PREFIX.length);
       const exists = await internalDocExists(location);
       if (!exists) {
-        pruned.push(dest);
-        continue; // Don't include in result
+        unbundled.push(dest);
+        continue;
       }
     }
-    result[dest] = source;
+    files.push([dest, source]);
   }
 
-  return { config: result, pruned };
+  return { files: Object.fromEntries(files), unbundled };
 }
 
 /**
- * Deep equality check for config objects.
+ * Resolve the docs this client can sync. Configured sources override the bundle.
  */
-function configsEqual(a: Record<string, string>, b: Record<string, string>): boolean {
-  const keysA = Object.keys(a).sort();
-  const keysB = Object.keys(b).sort();
-
-  if (keysA.length !== keysB.length) {
-    return false;
-  }
-
-  for (const key of keysA) {
-    if (!Object.hasOwn(b, key) || a[key] !== b[key]) {
-      return false;
-    }
-  }
-
-  return true;
+export async function resolveEffectiveDocs(
+  tbdRoot: string,
+  configuredFiles: Record<string, string> | undefined,
+): Promise<{ files: Record<string, string>; unbundled: string[] }> {
+  const bundled = await generateDefaultDocCacheConfig();
+  const [defaults = bundled, configured] = await new DocSync(tbdRoot, {}).canonicalizeConfig(
+    bundled,
+    configuredFiles ?? {},
+  );
+  return partitionUnbundledInternals(mergeDocCacheConfig(configured, defaults));
 }
 
-/**
- * Sync docs with merged defaults and auto-pruning.
- *
- * This is the single entry point for all doc sync operations that need
- * to pick up new bundled docs from tbd upgrades.
- *
- * Steps:
- * 1. Read current config
- * 2. Generate defaults from bundled docs
- * 3. Merge: defaults as base, user config overlays
- * 4. Prune entries with missing internal sources
- * 5. Sync files to .tbd/docs/
- * 6. Write config if changed
- * 7. Update last_doc_sync_at in state
- *
- * @param tbdRoot - The tbd project root directory
- * @param options - Sync options (quiet, dryRun)
- * @returns Sync result with added/updated/removed/pruned counts
- */
+/** Format a one-line warning for explicit sync and background cache refreshes. */
+export function formatUnbundledDocsWarning(paths: readonly string[], version: string): string {
+  const limit = 5;
+  const listed = paths.slice(0, limit).map(displayDocSyncText).join(', ');
+  const more = paths.length > limit ? ` (+${paths.length - limit} more)` : '';
+  const count = paths.length === 1 ? '1 configured doc is' : `${paths.length} configured docs are`;
+  return (
+    `${count} unavailable in this tbd (v${version}) and skipped: ${listed}${more}. ` +
+    'A newer tbd may bundle them. Upgrade tbd or remove entries for retired docs from .tbd/config.yml.'
+  );
+}
+
+/** Keep untrusted path and error text on one line without terminal controls. */
+export function displayDocSyncText(text: string): string {
+  return stripControlCharacters(text.replace(/[\r\n\t\u2028\u2029]+/gu, ' '));
+}
+
+/** Sync the effective doc set. Only the gitignored cache and local state are written. */
 export async function syncDocsWithDefaults(
   tbdRoot: string,
   options: SyncDocsOptions = {},
 ): Promise<SyncDocsResult> {
-  // 1. Read current config
   const config = await readConfig(tbdRoot);
-  const originalFiles = config.docs_cache?.files ?? {};
+  const { files, unbundled } = await resolveEffectiveDocs(tbdRoot, config.docs_cache?.files);
+  const docSync = new DocSync(tbdRoot, files);
+  const syncResult = await docSync.sync({
+    dryRun: options.dryRun,
+    retain: unbundled,
+  });
 
-  // 2. Generate defaults from bundled docs
-  const defaults = await generateDefaultDocCacheConfig();
-
-  // 3. Merge: defaults as base, user config overlays
-  const merged = mergeDocCacheConfig(originalFiles, defaults);
-
-  // 4. Prune entries with missing internal sources
-  const { config: prunedConfig, pruned } = await pruneStaleInternals(merged);
-
-  // 5. Sync files to .tbd/docs/
-  const docSync = new DocSync(tbdRoot, prunedConfig);
-  const syncResult = await docSync.sync({ dryRun: options.dryRun });
-
-  // 6. Check if config changed
-  const configChanged = !configsEqual(prunedConfig, originalFiles);
-
-  // 7. Write config if changed (and not dry run)
-  if (configChanged && !options.dryRun) {
-    // Preserve existing lookup_path or use default
-    const lookupPath = config.docs_cache?.lookup_path ?? [
-      '.tbd/docs/shortcuts/system',
-      '.tbd/docs/shortcuts/standard',
-    ];
-    config.docs_cache = {
-      // Preserve sibling keys (local_dirs etc.); the cache refresh owns only
-      // files and lookup_path, never the rest of the docs_cache section.
-      ...config.docs_cache,
-      lookup_path: lookupPath,
-      files: prunedConfig,
-    };
-    await writeConfig(tbdRoot, config);
-  }
-
-  // 8. Update state (and not dry run)
   if (!options.dryRun) {
-    await updateLocalState(tbdRoot, {
-      last_doc_sync_at: new Date().toISOString(),
-    });
+    try {
+      await updateLocalState(tbdRoot, { last_doc_sync_at: new Date().toISOString() });
+    } catch (error) {
+      syncResult.errors.push({ path: STATE_FILE, error: (error as Error).message });
+      syncResult.success = false;
+    }
   }
 
   return {
     added: syncResult.added,
     updated: syncResult.updated,
     removed: syncResult.removed,
-    pruned,
-    configChanged,
+    unbundled,
     errors: syncResult.errors,
     success: syncResult.success,
   };

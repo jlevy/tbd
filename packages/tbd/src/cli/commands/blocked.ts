@@ -12,6 +12,7 @@ import { requireInit, NotInitializedError } from '../lib/errors.js';
 import { applyLimit } from '../lib/limit-utils.js';
 import { listIssues } from '../../file/storage.js';
 import type { Issue } from '../../lib/types.js';
+import { blockerReleases } from '../../lib/issue-selection.js';
 import { formatDisplayId, formatDebugId } from '../../lib/ids.js';
 import { comparisonChain } from '../../lib/comparison-chain.js';
 import {
@@ -82,7 +83,7 @@ class BlockedHandler extends BaseCommand {
       const blockerIds = blockedByMap.get(issue.id) ?? [];
       for (const blockerId of blockerIds) {
         const blocker = issueMap.get(blockerId);
-        if (blocker && blocker.status !== 'closed') {
+        if (blocker && !blockerReleases(blocker)) {
           const blockerDisplayId = showDebug
             ? formatDebugId(blockerId, mapping, prefix)
             : formatDisplayId(blockerId, mapping, prefix);

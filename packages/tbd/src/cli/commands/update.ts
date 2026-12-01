@@ -9,18 +9,29 @@ import { readFile } from 'node:fs/promises';
 
 import { BaseCommand } from '../lib/base-command.js';
 import { requireInit, NotFoundError, ValidationError, CLIError } from '../lib/errors.js';
-import { readIssue, writeIssue, listIssues } from '../../file/storage.js';
-import { parseMarkdownWithFrontmatter } from '../../file/parser.js';
+import {
+  readIssue,
+  readIssueSnapshot,
+  writeIssue,
+  listIssues,
+  REVIEW_MAX_ISSUE_BYTES,
+  type IssueFileSnapshot,
+} from '../../file/storage.js';
+import { parseMarkdownWithFrontmatter, serializeIssue } from '../../file/parser.js';
 import { formatDisplayId, formatDebugId } from '../../lib/ids.js';
-import { IssueStatus, IssueKind, IssueHold } from '../../lib/schemas.js';
+import { IssueStatus, IssueKind, IssueHold, IssueReview, IssueSchema } from '../../lib/schemas.js';
 import { parsePriority } from '../../lib/priority.js';
 import type {
+  Issue,
   IssueStatusType,
   IssueKindType,
   PriorityType,
   IssueHoldType,
+  IssueReviewType,
 } from '../../lib/types.js';
 import { now } from '../../utils/time-utils.js';
+import { recordReviewTransition, reviewOutcome } from '../../lib/issue-review.js';
+import { formatZodError } from '../../utils/zod-error-utils.js';
 import { resolveToInternalId, type IdMapping } from '../../file/id-mapping.js';
 import { resolveSpecArg, getPathErrorMessage } from '../../lib/project-paths.js';
 import { parseDateOption, validateIssueTitle } from '../lib/issue-input-validation.js';
@@ -46,6 +57,7 @@ interface UpdateOptions {
   assignee?: string;
   delegate?: string;
   hold?: string;
+  review?: string;
   description?: string;
   notes?: string;
   notesFile?: string;
@@ -57,6 +69,16 @@ interface UpdateOptions {
   spec?: string;
   childOrder?: string;
   ignoreMissing?: boolean;
+}
+
+/** Reject deterministic review contradictions before a preview or any batch write. */
+function validateReviewUpdate(
+  issue: Issue,
+  updates: { status?: IssueStatusType; review?: IssueReviewType | null },
+): void {
+  if ((updates.status ?? issue.status) === 'closed' && updates.review === 'pending') {
+    throw new ValidationError('review is only valid on work that is not closed');
+  }
 }
 
 class UpdateHandler extends BaseCommand {
@@ -106,12 +128,26 @@ class UpdateHandler extends BaseCommand {
             );
           }
 
+          // File input determines whether this update explicitly changes review.
+          // Choose the bounded, ID-bound reader before opening the selected record.
+          const parsedUpdates =
+            options.review !== undefined || options.fromFile
+              ? await this.parseUpdates(resolvedOptions, mapping, tbdRoot)
+              : undefined;
+          if (parsedUpdates === null) {
+            return;
+          }
+          let snapshot: IssueFileSnapshot | undefined;
+
           // Load existing issue. Only a genuinely absent file counts as
           // missing/not-found; a corrupt or unreadable file surfaces its real
           // error (same contract as loadAllIssues in the bulk paths).
           let issue;
           try {
-            issue = await readIssue(dataSyncDir, internalId);
+            if (parsedUpdates?.review !== undefined) {
+              snapshot = await readIssueSnapshot(dataSyncDir, internalId, REVIEW_MAX_ISSUE_BYTES);
+            }
+            issue = snapshot?.issue ?? (await readIssue(dataSyncDir, internalId));
           } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
               throw error;
@@ -124,9 +160,30 @@ class UpdateHandler extends BaseCommand {
           }
 
           // Parse and validate options
-          const updates = await this.parseUpdates(resolvedOptions, mapping, tbdRoot);
+          const updates =
+            parsedUpdates ?? (await this.parseUpdates(resolvedOptions, mapping, tbdRoot));
           if (updates === null) {
             return;
+          }
+
+          const changesReviewedOutcome =
+            updates.status !== undefined &&
+            (issue.review === 'pending' || issue.review_changed_at != null) &&
+            reviewOutcome(issue) !==
+              reviewOutcome({
+                status: updates.status,
+                review: updates.status === 'closed' ? null : issue.review,
+              });
+          if (snapshot === undefined && changesReviewedOutcome) {
+            snapshot = await readIssueSnapshot(dataSyncDir, internalId, REVIEW_MAX_ISSUE_BYTES);
+            issue = snapshot.issue;
+          }
+          const previous = { ...issue };
+          validateReviewUpdate(issue, updates);
+          if (snapshot !== undefined) {
+            displayId = this.ctx.debug
+              ? formatDebugId(internalId, mapping, config.display.id_prefix)
+              : formatDisplayId(internalId, mapping, config.display.id_prefix);
           }
 
           if (this.checkDryRun('Would update issue', { id: internalId, ...updates })) {
@@ -142,6 +199,15 @@ class UpdateHandler extends BaseCommand {
           }
           if (updates.status !== undefined) {
             issue.status = updates.status;
+            if (updates.status === 'closed') {
+              issue.review = null;
+              if (issue.hold !== undefined) {
+                issue.hold = null;
+              }
+              if (issue.hold_until !== undefined) {
+                issue.hold_until = null;
+              }
+            }
           }
           if (updates.kind !== undefined) {
             issue.kind = updates.kind;
@@ -160,6 +226,9 @@ class UpdateHandler extends BaseCommand {
             if (updates.hold !== 'paused') {
               issue.hold_until = null;
             }
+          }
+          if (updates.review !== undefined) {
+            issue.review = updates.review;
           }
           if (updates.description !== undefined) {
             issue.description = updates.description;
@@ -233,8 +302,9 @@ class UpdateHandler extends BaseCommand {
           // Update metadata
           issue.version += 1;
           issue.updated_at = now();
+          recordReviewTransition(previous, issue, issue.updated_at);
 
-          await writeIssue(dataSyncDir, issue);
+          await writeIssue(dataSyncDir, issue, snapshot);
 
           // When setting a new parent, append child to parent's child_order_hints
           if (updates.parent_id) {
@@ -343,7 +413,7 @@ class UpdateHandler extends BaseCommand {
       throw new ValidationError(
         `Cannot use ${perIdOnly.join(', ')} when updating multiple issues. ` +
           `These apply to a single issue; use \`tbd close\`/\`tbd reopen\` for status changes. ` +
-          `Bulk update supports shared fields: --priority, --assignee, --delegate, --hold, --type, ` +
+          `Bulk update supports shared fields: --priority, --assignee, --delegate, --hold, --review, --type, ` +
           `--add-label, --remove-label, --due, --defer.`,
       );
     }
@@ -379,28 +449,39 @@ class UpdateHandler extends BaseCommand {
 
           // Read every issue before writing anything, so stale mappings and
           // unreadable files abort (or become skips) before any mutation.
+          const snapshots = new Map<string, IssueFileSnapshot>();
           const loaded = await loadAllIssues(
             dataSyncDir,
             resolved,
             options.ignoreMissing ?? false,
             outcomes,
+            updates.review === undefined
+              ? readIssue
+              : async (baseDir, internalId) => {
+                  const snapshot = await readIssueSnapshot(
+                    baseDir,
+                    internalId,
+                    REVIEW_MAX_ISSUE_BYTES,
+                  );
+                  snapshots.set(internalId, snapshot);
+                  return snapshot.issue;
+                },
           );
-
-          // Dry-run stops here — after resolution and reads — so it previews
-          // exactly the writes a real run would perform.
-          if (
-            this.checkDryRun(`Would update ${loaded.length} issues`, {
-              ids: loaded.map((r) => r.internalId),
-              ...updates,
-            })
-          ) {
-            wasDryRun = true;
-            return;
+          const displayIds = new Map<string, string>();
+          for (const { internalId, issue } of loaded) {
+            if (updates.review !== undefined) {
+              displayIds.set(
+                internalId,
+                this.ctx.debug
+                  ? formatDebugId(internalId, mapping, config.display.id_prefix)
+                  : formatDisplayId(internalId, mapping, config.display.id_prefix),
+              );
+            }
+            validateReviewUpdate(issue, updates);
           }
 
-          // Apply. A write failure mid-batch is captured as a `failed` result
-          // so the caller still learns exactly what was written.
-          for (const { input, issue } of loaded) {
+          const prepareIssue = (source: Issue): Issue => {
+            const issue = { ...source };
             if (updates.kind !== undefined) {
               issue.kind = updates.kind;
             }
@@ -418,6 +499,9 @@ class UpdateHandler extends BaseCommand {
               if (updates.hold !== 'paused') {
                 issue.hold_until = null;
               }
+            }
+            if (updates.review !== undefined) {
+              issue.review = updates.review;
             }
             if (updates.due_date !== undefined) {
               issue.due_date = updates.due_date;
@@ -439,12 +523,52 @@ class UpdateHandler extends BaseCommand {
 
             issue.version += 1;
             issue.updated_at = now();
+            recordReviewTransition(source, issue, issue.updated_at);
 
-            const displayId = this.ctx.debug
-              ? formatDebugId(issue.id, mapping, config.display.id_prefix)
-              : formatDisplayId(issue.id, mapping, config.display.id_prefix);
+            if (updates.review !== undefined) {
+              const result = IssueSchema.safeParse(issue);
+              if (!result.success) {
+                throw new ValidationError(formatZodError(result.error));
+              }
+              if (
+                Buffer.byteLength(serializeIssue(result.data), 'utf-8') > REVIEW_MAX_ISSUE_BYTES
+              ) {
+                throw new ValidationError(
+                  `Serialized issue exceeds ${REVIEW_MAX_ISSUE_BYTES} bytes`,
+                );
+              }
+            }
+            return issue;
+          };
+          const prepared =
+            updates.review === undefined
+              ? null
+              : new Map(loaded.map(({ internalId, issue }) => [internalId, prepareIssue(issue)]));
+
+          // Dry-run stops here — after resolution and reads — so it previews
+          // exactly the writes a real run would perform.
+          if (
+            this.checkDryRun(`Would update ${loaded.length} issues`, {
+              ids: loaded.map((r) => r.internalId),
+              ...updates,
+            })
+          ) {
+            wasDryRun = true;
+            return;
+          }
+
+          // Apply. A write failure mid-batch is captured as a `failed` result
+          // so the caller still learns exactly what was written.
+          for (const { input, internalId, issue: source } of loaded) {
+            const issue = prepared?.get(internalId) ?? prepareIssue(source);
+
+            const displayId =
+              displayIds.get(internalId) ??
+              (this.ctx.debug
+                ? formatDebugId(issue.id, mapping, config.display.id_prefix)
+                : formatDisplayId(issue.id, mapping, config.display.id_prefix));
             try {
-              await writeIssue(dataSyncDir, issue);
+              await writeIssue(dataSyncDir, issue, snapshots.get(internalId));
             } catch (error) {
               const message = error instanceof Error ? error.message : String(error);
               outcomes.set(input, {
@@ -531,6 +655,7 @@ class UpdateHandler extends BaseCommand {
     assignee?: string | null;
     delegate?: string | null;
     hold?: IssueHoldType | null;
+    review?: IssueReviewType | null;
     description?: string | null;
     notes?: string | null;
     due_date?: string | null;
@@ -550,6 +675,7 @@ class UpdateHandler extends BaseCommand {
       assignee?: string | null;
       delegate?: string | null;
       hold?: IssueHoldType | null;
+      review?: IssueReviewType | null;
       description?: string | null;
       notes?: string | null;
       due_date?: string | null;
@@ -604,6 +730,13 @@ class UpdateHandler extends BaseCommand {
         }
         if (frontmatter.delegate !== undefined) {
           updates.delegate = typeof frontmatter.delegate === 'string' ? frontmatter.delegate : null;
+        }
+        if (frontmatter.review !== undefined) {
+          const result = IssueReview.nullable().safeParse(frontmatter.review);
+          if (!result.success) {
+            throw new ValidationError('Invalid review value in file. Expected pending or null.');
+          }
+          updates.review = result.data;
         }
         if (frontmatter.due_date !== undefined) {
           updates.due_date = typeof frontmatter.due_date === 'string' ? frontmatter.due_date : null;
@@ -696,6 +829,20 @@ class UpdateHandler extends BaseCommand {
           );
         }
         updates.hold = parsed.data;
+      }
+    }
+    if (options.review !== undefined) {
+      // Same empty-clears convention as --hold. Entering review through this flag sets
+      // only the field; `tbd review request` is the verb that also moves the work to
+      // in_progress.
+      if (!options.review || options.review === 'none') {
+        updates.review = null;
+      } else {
+        const parsed = IssueReview.safeParse(options.review);
+        if (!parsed.success) {
+          throw new ValidationError(`Invalid review: ${options.review}. Expected pending or none.`);
+        }
+        updates.review = parsed.data;
       }
     }
 
@@ -791,6 +938,7 @@ export const updateCommand = new Command('update')
   .option('--assignee <name>', 'Set assignee: who is accountable')
   .option('--delegate <name>', 'Set delegate: who is acting')
   .option('--hold <state>', 'Set hold: blocked, paused, or none')
+  .option('--review <state>', 'Set review: pending or none')
   .option('--description <text>', 'Set description ("-" reads stdin)')
   .option('--notes <text>', 'Set working notes ("-" reads stdin)')
   .option('--notes-file <path>', 'Set notes from file ("-" reads stdin)')

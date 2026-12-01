@@ -81,12 +81,19 @@ or standalone by those rules; without `github-editing`, ask before the first pus
 
 ## Session Protocol
 
+Record key decisions in beads by default when operator input or further review is likely
+to matter, even after implementation finishes.
+Keep each decision open when it needs an answer or approval before use.
+Use `tbd review request <id>` when the answer is ready for sign-off and the user has
+authorized provisional use by all dependents.
+See `review` in `tbd docs manual commands`.
+
 **Before ending ANY session:**
 
 1. Commit and push as separate commands: `git add <files>`, `git commit`, `git push`
 2. Watch CI: `gh pr checks <PR> --watch 2>&1`
-3. Update beads: `tbd close <id1> <id2> … --reason="..."` (bulk per shared reason, not a
-   loop)
+3. Update beads and close those ready to finalize with
+   `tbd close <id1> <id2> … --reason="..."` (one bulk call per shared reason)
 4. Sync: `tbd sync`
 5. Confirm CI passed before declaring “done”
 

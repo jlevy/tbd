@@ -6,6 +6,9 @@ import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
 
 import { AGENT_INTEGRATION_FORMAT } from '../src/lib/integration-paths.js';
+import { readConfig, writeConfig } from '../src/file/config.js';
+import { DocsCacheSchema } from '../src/lib/schemas.js';
+import { ALWAYS_LOAD_GUIDELINES } from '../src/file/doc-cache.js';
 import { subprocessTestTimeout } from './test-helpers.js';
 
 const packageDir = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -96,10 +99,48 @@ it(
       }
       await rm(cachedDoc, { recursive: true });
       await writeFile(cachedDoc, savedDoc);
+      const withUnbundled = await readConfig(root);
+      const unbundled = 'shortcuts/standard/available-in-a-newer-tbd.md';
+      withUnbundled.docs_cache ??= DocsCacheSchema.parse({});
+      withUnbundled.docs_cache.files = {
+        ...withUnbundled.docs_cache.files,
+        [unbundled]: `internal:${unbundled}`,
+      };
+      await writeConfig(root, withUnbundled);
       for (const finding of findings()) {
         expect(finding).toMatchObject({ status: 'ok', message: 'current' });
       }
-      await writeFile(join(root, skills[0][1]), originals[0]! + '\nInjected drift.\n');
+      const unavailableDoc = join(docs, unbundled);
+      await writeFile(unavailableDoc, '# Available in a newer tbd\n');
+      const regenerated = tbd(['setup', '--auto']);
+      expect(regenerated.status, regenerated.stderr).toBe(0);
+      for (const finding of findings()) {
+        expect(finding).toMatchObject({ status: 'ok', message: 'current' });
+      }
+      await rm(unavailableDoc);
+      for (const finding of findings()) {
+        expect(finding?.message).toBe('freshness unknown: configured skill docs are unavailable');
+      }
+
+      const coreGuidelines = ALWAYS_LOAD_GUIDELINES.map((name) => `guidelines/${name}.md`);
+      for (const entry of coreGuidelines) {
+        withUnbundled.docs_cache.files[entry] = `internal:unavailable/${entry}`;
+      }
+      await writeConfig(root, withUnbundled);
+      for (const entry of coreGuidelines.slice(1)) {
+        await rm(join(docs, entry));
+      }
+      const warm = tbd(['setup', '--auto']);
+      expect(warm.status, warm.stderr).toBe(0);
+      const coreSkillPath = join(root, skills[0][1]);
+      const coreSkill = await readFile(coreSkillPath, 'utf8');
+      expect(coreSkill).toContain('### General engineering');
+      expect(findings()[0]).toMatchObject({ status: 'ok', message: 'current' });
+      await rm(join(docs, coreGuidelines[0]!));
+      for (const finding of findings()) {
+        expect(finding?.message).toBe('freshness unknown: configured skill docs are unavailable');
+      }
+      await writeFile(coreSkillPath, coreSkill + '\nInjected drift.\n');
       expect(findings()[0]).toMatchObject({ status: 'warn', message: 'stale managed file' });
     } finally {
       await rm(root, { recursive: true, force: true });

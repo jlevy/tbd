@@ -14,7 +14,7 @@
 import { comparisonChain, ordering } from './comparison-chain.js';
 import { extractUlidFromInternalId } from './ids.js';
 import { issueMatchesSharedFilters, readyIssueIds } from './issue-selection.js';
-import type { Issue, IssueKindType, IssueStatusType } from './types.js';
+import type { Issue, IssueKindType, IssueReviewType, IssueStatusType } from './types.js';
 
 export type IssueSort = 'priority' | 'created' | 'updated';
 
@@ -45,6 +45,8 @@ export interface IssueQuery {
    * anything and is excluded whenever this is set.
    */
   deferBefore: string | null;
+  /** `--review`: keep only beads in this review state. Null means no filter. */
+  review: IssueReviewType | null;
   /**
    * `tbd ready` semantics per `readyIssueIds`: open, undelegated, unheld, unblocked,
    * and not deferred into the future. `assignee` does not affect readiness.
@@ -73,6 +75,7 @@ export function defaultIssueQuery(): IssueQuery {
     spec: null,
     deferred: false,
     deferBefore: null,
+    review: null,
     ready: false,
     sort: 'priority',
     limit: null,
@@ -152,6 +155,9 @@ export function filterIssues(issues: readonly Issue[], query: IssueQuery, now: n
     if (query.deferBefore !== null && !deferredBefore(issue, query.deferBefore)) {
       return false;
     }
+    if (query.review !== null && issue.review !== query.review) {
+      return false;
+    }
     if (readyIds !== null && !readyIds.has(issue.id)) {
       return false;
     }
@@ -215,6 +221,7 @@ export function describeQuery(
       query.spec !== null ||
       query.deferred ||
       query.deferBefore !== null ||
+      query.review !== null ||
       query.sort !== 'priority';
     return { command: parts.join(' '), exact: !unsupported };
   }
@@ -249,6 +256,9 @@ export function describeQuery(
   }
   if (query.deferBefore !== null) {
     parts.push(`--defer-before ${query.deferBefore}`);
+  }
+  if (query.review !== null) {
+    parts.push(`--review ${query.review}`);
   }
   if (query.sort !== 'priority') {
     parts.push(`--sort ${query.sort}`);

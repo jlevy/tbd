@@ -12,6 +12,9 @@ import { sortKeys, stringifyYaml } from '../utils/yaml-utils.js';
 
 import type { ConflictEntry } from './git.js';
 
+/** Historical review outcomes were both discarded in favor of a synthesized reblock. */
+export const AMBIGUOUS_REVIEW_REBLOCK = 'ambiguous_conservative_reblock';
+
 /** Stable filename used by the attic CLI and conflict-report links. */
 export function atticEntryFilename(entry: AtticEntry): string {
   const safeTimestamp = entry.timestamp.replace(/:/g, '-');

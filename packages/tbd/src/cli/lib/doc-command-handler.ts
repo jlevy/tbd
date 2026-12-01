@@ -84,7 +84,7 @@ export abstract class DocCommandHandler extends BaseCommand {
         ? effectiveServePaths(this.config.docType, localDirs)
         : this.config.paths;
     this.cache = new DocCache(paths, this.tbdRoot);
-    await this.cache.load({ quiet: this.ctx.quiet });
+    await this.cache.load(this.docCacheOptions);
   }
 
   /**

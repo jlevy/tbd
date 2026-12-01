@@ -79,6 +79,13 @@ class StatsHandler extends BaseCommand {
       // Subtotal separator and active total
       console.log(`  ${'─'.repeat(16 + statusCountWidth)}`);
       console.log(`    ${'active'.padEnd(14)}${String(activeTotal).padStart(statusCountWidth)}`);
+      // A subset of active, not another position, so it sits under the subtotal rather
+      // than among the statuses. Shown only when there is a queue to act on.
+      if (stats.pendingReview > 0) {
+        console.log(
+          `    ${'pending review'.padEnd(14)}${String(stats.pendingReview).padStart(statusCountWidth)}`,
+        );
+      }
 
       // Closed with icon
       const closedIcon = getStatusIcon('closed');

@@ -2,10 +2,10 @@
 
 ## 0.12.0
 
-This release adds an opt-in `pr-delivery` policy, a Workmap view in `tbd web`, and
-guidance for collaborators who claim beads at the same time, and makes
-`tbd sync --dry-run` write nothing and `tbd sync --status` read-only.
-Existing projects can upgrade in place.
+This release adds a bead review queue, an opt-in `pr-delivery` policy, and a Workmap
+view in `tbd web`. It also keeps doc refreshes from rewriting tracked configuration,
+makes sync previews read-only, and adds guidance for collaborators who claim beads at
+the same time. Existing projects can upgrade in place.
 The repository format remains `f08` and the generated agent integration format remains
 `f100`.
 
@@ -32,6 +32,12 @@ from the `AGENTS.md` block, and 0.12.0’s `tbd doctor` then reports the block s
 0.11.0 keeps a recorded `pr-delivery` grant, lists it as an unknown policy, and writes
 the policy block in the same order as 0.12.0.
 
+Use 0.12.0 for review operations and for closing or reopening a bead with review
+history. Older `f08` clients preserve review fields on ordinary edits but do not
+understand the review queue or release dependents while a blocker awaits review.
+An older client that closes and then reopens a pending bead can retain its stale review
+flag; use a review-aware client for both operations.
+
 Scripts that read `tbd sync --status` should check the `synced` change under Fixes: it
 can now be false where 0.11.0 reported true.
 
@@ -39,6 +45,19 @@ can now be false where 0.11.0 reported true.
 
 ### Features
 
+- **Bead review queue**: `tbd review request <id>` puts the bead in the review queue
+  with `status: in_progress` and `review: pending`; sign-off is still due.
+  Its dependents become eligible once their other blockers clear and remaining readiness
+  conditions hold. `tbd review accept <id>` closes it as completed;
+  `tbd review reject <id> --reason "…"` reopens it and lists dependent work already in
+  progress or closed that may be at risk.
+  - The commands accept several IDs.
+    `tbd list --review pending` shows the queue, and `tbd stats` and `tbd prime` report
+    its size. `tbd ready`, `blocked`, `watch --ready`, and the web viewer apply the same
+    dependency rule.
+  - Sync preserves whole review transitions and orders competing outcomes by their own
+    timestamps. When conflicting offline outcomes cannot be ordered, dependents stay
+    blocked and the discarded outcomes appear in the attic.
 - **Opt-in PR delivery policy**: `tbd policy grant pr-delivery` records `autonomous`,
   under which a request for a change is also the request for its PR: a layer on a
   GitHub-native stack when the work builds on an unmerged PR and `github-stacked-prs` is
@@ -89,6 +108,13 @@ can now be false where 0.11.0 reported true.
   - The exit status is still 0, and every key 0.11.0 printed keeps its name and type.
     `--json` adds `remoteChecked`, `remoteTip`, `fetched`, and `worktree`, and explains
     an unread or unfetched remote in one JSON line on stderr.
+- **Doc refreshes preserve tracked configuration**: the doc cache refresh performed
+  during `tbd sync`, `tbd docs sync`, and automatic refreshes leaves `.tbd/config.yml`
+  unchanged. Bundled docs are discovered in memory and configured sources override them.
+  An `internal:` source absent from the running version produces a warning while its
+  config entry and cached copy are retained for teammates using another version.
+  Forking or updating a fork requires verified cached source provenance, and unsafe
+  cache or state paths are rejected before writing.
 - **Doc sync output strips control characters**: doc paths and error text from
   `.tbd/config.yml` and the doc sources can no longer clear the screen, retitle the
   terminal, or reorder the line.
@@ -116,13 +142,21 @@ can now be false where 0.11.0 reported true.
 - `agent-policy-grants` gains a PR Delivery section, and `setup-tbd`, `stacked-prs`,
   both `create-or-update-pr` shortcuts, `delegate-to-subagents`, and the skill state the
   `pr-delivery` rule.
+- Planning and implementation guidance records decisions in task beads and distinguishes
+  approval required before use from a tentative outcome authorized for provisional use
+  while awaiting sign-off.
+- Python guidance requires pytest to retain failed tests’ temporary directories, covers
+  its setup and teardown limitations, and explains how hooks and fixed `--basetemp`
+  paths avoid losing diagnostics or accumulating old runs.
+- `new-guideline` uses automatic bundled-doc discovery rather than asking authors to
+  register every guideline in `.tbd/config.yml`.
 
 ### Known Issues
 
 - `tbd sync` can print “Already in sync” and stay one commit behind when another
   process, such as a concurrent `tbd doctor` or `git fetch`, moves the remote-tracking
   ref during its fetch.
-  This is present in 0.11.0 and tracked as `tbd-7ehz`. Run `tbd sync` again to catch up.
+  This is present in 0.11.0 and tracked as `tbd-h3ou`. Run `tbd sync` again to catch up.
 
 [Full commit history](https://github.com/jlevy/tbd/compare/v0.11.0...v0.12.0)
 
