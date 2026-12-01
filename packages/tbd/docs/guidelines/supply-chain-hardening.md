@@ -214,9 +214,17 @@ code, since support differs across tool versions and commands.
   [uv exclusion reference](https://docs.astral.sh/uv/reference/settings/#exclude-newer-package).
 
   `uvx` ignores project configuration and reads user and system configuration.
-  Pass the package flag directly or use an explicit file with `--config-file` or
-  `UV_CONFIG_FILE`.
+  Passing the package flag directly preserves normal configuration discovery.
+  An explicit file selected with `--config-file` or `UV_CONFIG_FILE` replaces discovered
+  configuration. Preserve the project’s age cutoff and other required settings in that
+  file, including any cutoff longer than 14 days.
+  For a project with a 14-day cutoff, use this top-level `uv.toml` configuration.
   [uv configuration reference](https://docs.astral.sh/uv/concepts/configuration-files/).
+
+  ```toml
+  exclude-newer = "14 days"
+  exclude-newer-package = { my-cli = false }
+  ```
 
 - **npm 11.17+** supports `--min-release-age-exclude=my-cli` with `npm install`,
   applying the exemption by name while dependencies keep the age gate.
