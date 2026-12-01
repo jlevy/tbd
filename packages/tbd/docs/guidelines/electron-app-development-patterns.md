@@ -1557,8 +1557,11 @@ Specific things that bite:
 - **Universal macOS builds** via `@electron/universal` merge x64 and arm64 outputs,
   which requires both to have been built.
 - **`@electron/rebuild` needs a native toolchain** on each runner.
-- **Cache the Electron binary download** between runs; it is the largest single cost in
-  a cold build.
+- **Cache the Electron binary download** in validation CI, saved only from trusted
+  default-branch pushes.
+  It is the largest single cost in a cold build.
+  Keep release artifact builds cache-free, following
+  [`ci-and-gates-rules`](ci-and-gates-rules.md#make-caches-performance-only).
 - **Know which macOS you build on.** On GitHub Actions `macos-latest` and `macos-26` are
   macOS 26 on arm64, `macos-15` is also available, and the macOS 14 images were retired
   on 2026-11-02 ([runner images](https://github.com/actions/runner-images)).

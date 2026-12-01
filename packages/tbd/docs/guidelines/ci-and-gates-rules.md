@@ -298,7 +298,8 @@ Keep lockfile and dependency-integrity verification enabled on cache hits too.
   and save conditions.
   Accept only known keys and values and fail on configuration the checker cannot
   resolve. A test for a forbidden literal misses the same value written as an expression
-  (`${{ true }}`).
+  (`${{ true }}`). Fail on zero discovered jobs where validation expects them, following
+  [Prevent Gates From Passing Without Running Their Checks](#prevent-gates-from-passing-without-running-their-checks).
 
 This dependency-cache excerpt assumes `main` is the default branch and `DEPS_DIR`
 contains only verified third-party build data:
@@ -496,9 +497,9 @@ concurrency:
   [reusable-workflow reference](https://docs.github.com/en/actions/reference/workflows-and-actions/reusing-workflow-configurations#supported-keywords-for-jobs-that-call-a-reusable-workflow).
 - **Never cancel or replace a default-branch validation run.** It is the only verdict
   its commit gets, and release gates read it.
-  A shared group is unsafe even with `cancel-in-progress: false`: by default a group
-  holds one pending run, so each new run replaces the pending one, and a scheduled run
-  and a manual run displace each other.
+  A shared group is unsafe even with `cancel-in-progress: false`: under GitHub’s default
+  `queue: single`, a group holds one pending run, so each new run replaces the pending
+  one, and a scheduled run and a manual run displace each other.
   A group per run (`github.run_id`) avoids both.
 - **Serialize publication separately by immutable release identity.** Do not apply the
   per-run validation example to release orchestration.
@@ -507,10 +508,11 @@ concurrency:
   [`release-engineering-rules`](release-engineering-rules.md).
   On GitHub, use `cancel-in-progress: false` with `queue: max` so pending attempts wait
   instead of replacing one another.
-  Apply that queue policy to groups spanning release identities too, such as one group
-  per registry. The queue holds at most 100 pending runs or jobs and cancels excess
-  arrivals. When every attempt must survive that capacity limit, use a durable release
-  queue or reconciliation from persisted release plans and observed publication state.
+  GitHub rejects `queue: max` combined with `cancel-in-progress: true`. Apply that queue
+  policy to groups spanning release identities too, such as one group per registry.
+  The queue holds at most 100 pending runs or jobs and cancels excess arrivals.
+  When every attempt must survive that capacity limit, use a durable release queue or
+  reconciliation from persisted release plans and observed publication state.
   A publish stopped partway can leave half a release on a registry, under a version
   number that cannot be reused.
 - **Push when a branch is ready to test.** Cancellation recovers what a superseded run
@@ -566,10 +568,11 @@ test:
 - **Use a provisional bound for a new job.** Base it on cold-path trials or comparable
   jobs, label the evidence and uncertainty, and replace it once a representative sample
   exists. A small sample leaves uncertainty about rare healthy runs.
-- **Check runner jobs inside reusable workflows.** GitHub does not accept
-  `timeout-minutes` on a job that calls a reusable workflow with `uses`. The workflow
-  checker must follow the pinned callee and require timeouts on its runner-executed
-  jobs, including nested calls.
+- **Check every runner job, including those inside reusable workflows.** Have the
+  workflow checker fail any runner job without a timeout, so a new job lands with one.
+  GitHub does not accept `timeout-minutes` on a job that calls a reusable workflow with
+  `uses`. The workflow checker must follow the pinned callee and require timeouts on its
+  runner-executed jobs, including nested calls.
   Record an evidence gap for any external definition the checker cannot verify.
   Read parsed job maps regardless of indentation and fail on zero discovered runner jobs
   where validation expects them, following

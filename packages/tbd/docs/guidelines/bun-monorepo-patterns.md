@@ -1370,6 +1370,10 @@ The text-based `bun.lock` (since Bun 1.2) is diffable in PRs, on par with
 
 **`.github/workflows/release.yml`**:
 
+Keep caching disabled for every release job.
+Follow [`release-engineering-rules`](release-engineering-rules.md) to separate normal
+validation and artifact production from publication authority in a production pipeline.
+
 ```yaml
 name: Release
 
@@ -1380,6 +1384,10 @@ on:
 permissions:
   contents: write
   pull-requests: write
+
+# This release profile disables Actions caches for every step.
+# setup-bun can cache its executable.
+cache-mode: none
 
 jobs:
   release:
@@ -1437,6 +1445,10 @@ projects that prefer manual version control and want provenance guarantees.
 
 **`.github/workflows/release.yml`**:
 
+Keep caching disabled for every release job.
+Follow [`release-engineering-rules`](release-engineering-rules.md) to separate normal
+validation and artifact production from publication authority in a production pipeline.
+
 ```yaml
 name: Release
 
@@ -1448,6 +1460,10 @@ on:
 permissions:
   contents: write
   id-token: write  # Required for npm provenance attestation
+
+# This release profile disables Actions caches for every step.
+# setup-bun can cache its executable.
+cache-mode: none
 
 jobs:
   release:
