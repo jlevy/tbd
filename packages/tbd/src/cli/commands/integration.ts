@@ -30,6 +30,7 @@ import type {
 import { withDataSyncContext } from '../lib/data-context.js';
 import { listIssues, readIssue, writeIssue } from '../../file/storage.js';
 import { formatDisplayId } from '../../lib/ids.js';
+import { stripControlCharacters } from '../../lib/format-utils.js';
 import { now } from '../../utils/time-utils.js';
 
 import {
@@ -544,6 +545,12 @@ class IntegrationSyncHandler extends BaseCommand {
 
 function printSyncReport(report: SyncRunReport, dryRun: boolean, explain = false): void {
   const would = dryRun ? 'would ' : '';
+  for (const selected of report.selectedInbound) {
+    const externalRef = stripControlCharacters(selected.externalKey ?? selected.externalId);
+    console.log(
+      `${report.provider}: ${externalRef} -> ${selected.beadId} (${selected.disposition})`,
+    );
+  }
   if (report.nothingToDo) {
     // Warnings and provider-limited pushes are standing conditions, not work this run
     // can perform. Keep them visible even though they no longer prevent a quiet result.
@@ -902,7 +909,7 @@ export const integrationCommand = new Command('integration')
       .option('--explain', 'Name the diverging fields for each pair the run would touch')
       .option(
         '--external <refs...>',
-        'With --pull, import exactly these tracker items as linked beads (FIN-123, linear:FIN-123, or an issue URL)',
+        'With --pull, import exactly these tracker items and print their bead IDs (FIN-123, linear:FIN-123, or an issue URL)',
       )
       .option('--force', 'With --pull --external, ignore a stale remote tbd link claim')
       .option('--provider <name>', 'Limit to one provider')

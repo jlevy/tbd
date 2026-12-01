@@ -232,6 +232,14 @@ export interface SyncRunReport {
   createdOutbound: string[];
   skippedOutbound: { beadId: string; reason: string }[];
   importedInbound: string[];
+  /** Explicitly requested items with a usable local bead; new imports require success. */
+  selectedInbound: {
+    externalId: string;
+    externalKey?: string;
+    /** Public/display bead ID, suitable for `tbd show`. */
+    beadId: string;
+    disposition: 'imported' | 'existing';
+  }[];
   /** Inbound items reported but not imported (mode: report). */
   importable: { id: string; key?: string; title: string }[];
   failures: { beadId: string; error: string }[];
@@ -486,6 +494,7 @@ export async function runSync(options: SyncEngineOptions): Promise<SyncRunReport
     createdOutbound: [],
     skippedOutbound: [],
     importedInbound: [],
+    selectedInbound: [],
     importable: [],
     failures: [],
     nothingToDo: false,
@@ -1272,6 +1281,30 @@ export async function runSync(options: SyncEngineOptions): Promise<SyncRunReport
     synchronizableBeadIds.has(pull.bead.id),
   );
 
+  // Use fetched requested identities, never every cached link. A quarantined,
+  // orphaned, or failed pair cannot supply a usable selection result.
+  const recordSelectedInbound = (importedByExternalId = new Map<string, string>()): void => {
+    if (!explicitlySelected) {
+      return;
+    }
+    const existingByExternalId = new Map(
+      synchronizablePairs.map((pair) => [pair.remote.id, options.displayId(pair.bead.id)]),
+    );
+    const failedBeadIds = new Set(report.failures.map((failure) => failure.beadId));
+    for (const remote of new Map(inboundPool.map((issue) => [issue.id, issue])).values()) {
+      const importedId = importedByExternalId.get(remote.id);
+      const beadId = importedId ?? existingByExternalId.get(remote.id);
+      if (beadId && !failedBeadIds.has(beadId)) {
+        report.selectedInbound.push({
+          externalId: remote.id,
+          ...(remote.key ? { externalKey: remote.key } : {}),
+          beadId,
+          disposition: importedId ? 'imported' : 'existing',
+        });
+      }
+    }
+  };
+
   // 4. The guard counts both directions.
   const externalUpdates = synchronizablePairs.filter(
     (pair) => Object.keys(pair.result.externalPatch).length > 0 || managedBlocks.has(pair.bead.id),
@@ -1349,6 +1382,7 @@ export async function runSync(options: SyncEngineOptions): Promise<SyncRunReport
         title: issue.title,
       }));
     }
+    recordSelectedInbound();
     report.nothingToDo =
       report.pushed.length + report.pulled.length + report.conflicts.length === 0 &&
       report.createdOutbound.length === 0 &&
@@ -1907,6 +1941,7 @@ export async function runSync(options: SyncEngineOptions): Promise<SyncRunReport
   // 7b. Inbound: preserve provider hierarchy. A child is never silently
   // flattened: its parent must already be linked locally or be imported first
   // in this same batch.
+  const importedByExternalId = new Map<string, string>();
   for (const candidate of importPlan.ordered) {
     if (effectiveInboundMode === 'report') {
       report.importable.push({ id: candidate.id, key: candidate.key, title: candidate.title });
@@ -1931,7 +1966,9 @@ export async function runSync(options: SyncEngineOptions): Promise<SyncRunReport
         !inboundOnly,
         localParentId,
       );
-      report.importedInbound.push(options.displayId(created.id));
+      const beadId = options.displayId(created.id);
+      report.importedInbound.push(beadId);
+      importedByExternalId.set(candidate.id, beadId);
       existingParentLinks.set(candidate.id, created.id);
     } catch (error) {
       report.failures.push({
@@ -1940,6 +1977,8 @@ export async function runSync(options: SyncEngineOptions): Promise<SyncRunReport
       });
     }
   }
+
+  recordSelectedInbound(importedByExternalId);
 
   // 8. Consume the journal when everything IT covered landed. Only failures
   // of journaled work keep the file — replay failures belong to older files
