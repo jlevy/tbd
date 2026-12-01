@@ -5652,8 +5652,8 @@ all environments including cloud sandboxes.
 For the manual npx command, use a cache reserved for cool-off runs, such as
 `${XDG_CACHE_HOME:-$HOME/.cache}/tbd-fallback-npm`. npx reuses a cached package by its
 spec without resolving it again, so a tree cached once without `--before` would bypass
-the cool-off. When a repository requires a newer tbd, the error names the release that
-last set it up (`tbd_fallback_version`) and gives
+the cool-off. When a repository requires a newer tbd, the error names the configured
+compatible fallback (`tbd_fallback_version`) and gives
 `npm install -g … 'get-tbd@>=<version>'` under the same cool-off, so npm reports no
 matching version while that release is under 14 days old instead of installing an older
 one that still refuses the repository.
@@ -5680,13 +5680,13 @@ in any environment (local dev, Claude Code Cloud, etc.).
     "SessionStart": [
       {
         "matcher": "",
-        "hooks": [{ "type": "command", "command": "bash .claude/scripts/tbd-session.sh" }]
+        "hooks": [{ "type": "command", "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/scripts/tbd-session.sh" }]
       }
     ],
     "PreCompact": [
       {
         "matcher": "",
-        "hooks": [{ "type": "command", "command": "bash .claude/scripts/tbd-session.sh --brief" }]
+        "hooks": [{ "type": "command", "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/scripts/tbd-session.sh --brief" }]
       }
     ],
     "PostToolUse": [
@@ -5695,7 +5695,7 @@ in any environment (local dev, Claude Code Cloud, etc.).
         "hooks": [
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/tbd-closing-reminder.sh"
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/tbd-closing-reminder.sh"
           }
         ]
       }
@@ -5708,18 +5708,116 @@ in any environment (local dev, Claude Code Cloud, etc.).
 - **PreCompact**: Runs `tbd prime --brief` before context compaction
 - **PostToolUse**: Reminds about `tbd sync` after `git push`
 
-All hook commands use project-relative paths (e.g.,
-`bash .claude/scripts/tbd-session.sh`) so they work regardless of where tbd was
-installed globally.
+Hook commands name the project’s own scripts, never a globally installed tbd, so they
+work regardless of where tbd was installed.
+The Claude closing command anchors its script at `"$CLAUDE_PROJECT_DIR"`, which Claude
+Code sets to the project for every hook, so it runs the project’s script even after the
+session has changed into a subdirectory or a nested checkout.
+Claude SessionStart and PreCompact use the same project-directory anchor.
+On POSIX systems, Codex commands use a `bash -c` wrapper that walks from the working
+directory to the nearest `.git`, Codex’s project root.
+The Windows `commandWindows` override performs the same boundary walk in Node before
+launching Bash with an argument array.
+Both paths run only that root’s own script and preserve the hook input and exit code.
+Windows requires Node and Bash on PATH.
+[Codex hook configuration](https://developers.openai.com/codex/hooks)
+
+On Claude Code, a project may spell a command differently when it runs the same script
+with the same arguments from the same anchor, for example
+`bash "${CLAUDE_PROJECT_DIR}"/.claude/scripts/tbd-session.sh`, in a `command` handler
+under the generated matcher.
+Setup keeps such a command as written, adds no duplicate beside it, and reports it as a
+customized hook command.
+Codex has no anchor, so the generated wrapper is the only Codex spelling setup keeps.
+A spelling that finds the script from the working directory or its Git checkout
+(`bash ./.claude/...`, `bash "$(git rev-parse --show-toplevel)/.codex/..."`), or one
+under another matcher or handler type, is still tbd’s: setup replaces it with the
+generated command, and `tbd doctor` reports a Codex hooks file holding one as stale.
+In a nested checkout such as a third-party clone under `attic/`, those spellings would
+run the clone’s script.
+A command that adds anything else (another command, a redirection, other arguments)
+never stands in for tbd’s. On Claude Code, setup replaces every handler whose command
+names tbd’s session or closing script, so it replaces such a command with the generated
+one too. On Codex, tbd owns only exact commands, so setup keeps such a command as the
+project’s own and adds the generated command beside it.
 
 **B. Session Script** (installed to `.claude/scripts/tbd-session.sh`)
 
 The session script handles tbd CLI installation (if missing) and runs `tbd prime`. It is
 committed to the repo so cloud environments bootstrap automatically.
-It contains no tbd release literal: it uses an installed CLI when that CLI can read the
-repository’s `tbd_format`, otherwise it invokes the strictly validated exact
-`tbd_fallback_version` stored once in `.tbd/config.yml`. Compatible package upgrades
-therefore update the central pin without rewriting the script.
+It uses an installed CLI when that CLI can read the repository’s `tbd_format`, otherwise
+it invokes the strictly validated exact `tbd_fallback_version` stored once in
+`.tbd/config.yml`. Setup selects the compatible release pinned in the package manifest’s
+`config.tbdFallbackVersion`, whose age is verified before release.
+It records the running CLI separately in `tbd_version`. Compatible package upgrades can
+therefore retain a mature fallback on their first day.
+
+A local or fallback release before 0.12.0 receives `prime --brief`, since its full
+orientation can refresh the docs cache and rewrite tracked configuration.
+The hook explains this choice.
+Its brief status omits the newer review queue and uses the older dependency model, so
+use tbd 0.12.0 or newer for full orientation and review operations.
+An existing `.tbd/PRIME.md` still supplies custom orientation.
+Explicit `--brief` preserves the brief view, while `--export` uses safe brief defaults
+on an older CLI.
+
+The scripts retain the session’s PATH priority and append common install directories.
+An explicit `TBD_HOOK_PATH_PREFIX` still prepends its configured directories.
+A shared runtime-version check rejects an unsupported Node before probing tbd or
+attempting a registry fallback, with the required and detected versions in the error.
+
+The script finds the repository from its own install location (`.claude/scripts/` or
+`.codex/`), not by asking git or searching parent directories, so it works without git
+and fails closed when that repository has no `.tbd/config.yml` rather than adopting an
+enclosing directory’s configuration.
+The npx fallback runs under the 14-day supply-chain cool-off:
+`npx --yes --before=<now minus 14 days> --ignore-scripts --cache=<dedicated cache> --prefix=<isolated prefix>`.
+npm then resolves the pin and every dependency only from versions published before the
+cutoff, so a pin newer than 14 days fails until it ages, and it runs no install scripts.
+The policy is passed as flags, which npm ranks above inherited `NPM_CONFIG_*` variables,
+and the cache (`${XDG_CACHE_HOME:-~/.cache}/tbd-fallback-npm`) is used only by these
+runs, because npx reuses a cached package by its spec without resolving it again.
+The separate empty prefix prevents repository `.npmrc` and `node_modules` from selecting
+the registry or executable.
+npm runs the CLI in the original repository.
+Node prepares the prefix and computes the cutoff.
+A failure stops the fallback.
+Failures of the local CLI and of npx propagate as the hook’s exit status, and without
+npx the script prints an install command carrying the same `--ignore-scripts` and
+`--before` flags.
+
+**C. Closing Reminder** (installed to `.claude/hooks/tbd-closing-reminder.sh`)
+
+The PostToolUse hook reads the hook’s JSON input and runs `tbd closing` only when the
+Bash command runs `git push`. It parses the command with an embedded node program that
+separates commands and words as a shell does, so it recognizes `git -C dir push`,
+`env VAR=1 git push`, or a push on a later line, and ignores `echo git push`. A literal
+script given to `eval` or to `sh -c` (also `bash`, `dash`, `ksh`, and `zsh`) is parsed
+the same way, without running anything, so `bash -c "cd repo && git push"` is a push; a
+script known only at run time, such as `eval "$cmd"`, is not.
+The parser does not follow heredocs, `$(...)`, `$'...'`, or comments.
+When a quote character inside one leaves the parser inside a quote at the end of the
+command, it also reports a push wherever `git push` starts a command in the text, so a
+push after a heredoc commit message still reminds.
+It needs no jq, and invalid hook JSON exits 1 with a message instead of skipping the
+reminder. It locates the repository and runs tbd the same way as the session script.
+When node fails without a message, the hook says so and exits 1. Each Codex hook command
+(SessionStart, PreCompact, the gh CLI script, and PostToolUse) walks up from the working
+directory, without git, to the nearest directory with `.git`. That is the project root
+Codex loads hooks from with its default `project_root_markers`, and setup installs
+`.codex/` there. The command runs that root’s own script under `.codex/`. A directory
+below the root that has no `.git` of its own, such as vendored code, cannot supply the
+script, even with its own `.codex/hooks.json`: a marker file grants no trust, so the
+root’s reviewed hooks never run unreviewed code from it.
+A nested Git checkout is a Codex project of its own, and inside it the command runs that
+checkout’s hooks. The command exits 0 when the root has no `.codex/hooks.json` or no
+directory has `.git` (a checkout whose Git directory lives elsewhere through `GIT_DIR`
+or `core.worktree` is in this case), and it fails visibly when a configured root lacks
+the script.
+Codex records trust against each hook’s event, matcher, command, and timeout,
+and skips a new or changed hook until the user reviews it in `/hooks`, so when setup
+replaces a tbd hook command it already installed, it prints “Codex will ask you to
+review the updated tbd hooks: run /hooks”.
 
 **Setup command:**
 
@@ -5875,7 +5973,7 @@ Setup and doctor inspect each generated file the same way, as `current`, `stale`
 whether a file is safe to replace.
 
 **Integration format.** The `AGENTS.md` block’s begin marker
-(`<!-- BEGIN TBD INTEGRATION format=f100 surface=agents-md -->`) and the `DO NOT EDIT`
+(`<!-- BEGIN TBD INTEGRATION format=f101 surface=agents-md -->`) and the `DO NOT EDIT`
 marker of every generated skill and tier agent definition carry a `format=` stamp.
 Its value, `AGENT_INTEGRATION_FORMAT` in `src/lib/integration-paths.ts`, is a
 compatibility gate for generated surfaces only, separate from the repository format
@@ -5886,6 +5984,16 @@ Through tbd 0.9.0 the constant aliased the repository format (f01 through f08). 
 first release after 0.9.0 splits the two and stamps f100, because the policy block must
 never be rewritten by a release that would drop it: tbd 0.9.0 and older refuse an f100
 surface instead of deleting grants, and no repository migrates.
+f101 marks the hardened hook launchers (§6.4.2): an f100 release (0.10.0 or 0.11.0)
+would rewrite them to its older bodies and add its own Codex commands beside the new
+wrappers, so it stops at the stamped surfaces instead.
+Because `setup --auto` installs the stamped portable skill first, and the Claude surface
+checks its stamped skill before it writes hooks, that stop comes before any hook file is
+written. An older release run with `--surfaces=codex` alone can still rewrite the Codex
+hook files, which carry no stamp.
+Upgrade every setup writer before selective setup.
+A current `setup --auto` repairs a selective downgrade and removes duplicate managed
+handlers while preserving unrelated user hooks.
 Integration formats are three digits (f100, f101, and so on) and repository formats two,
 so neither series can be read as the other.
 Generated hook scripts are not stamped; they probe `tbd_format` at runtime.
@@ -5982,7 +6090,7 @@ merge, and changes no review requirement.
 projects:
 
 ```markdown
-<!-- BEGIN TBD INTEGRATION format=f100 surface=agents-md -->
+<!-- BEGIN TBD INTEGRATION format=f101 surface=agents-md -->
 ## tbd
 …
 <!-- BEGIN TBD POLICY GRANTS v=1 -->

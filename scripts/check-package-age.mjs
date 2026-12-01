@@ -86,9 +86,20 @@ async function main() {
       ...(pkg.peerDependencies ?? {}),
       ...(pkg.optionalDependencies ?? {}),
     };
+    // The launcher installs this exact package when local tbd is unavailable.
+    // A release must not stamp its own unpublished or under-age version as fallback.
+    if (pkg.config?.tbdFallbackVersion !== undefined) {
+      deps[pkg.name] = pkg.config.tbdFallbackVersion;
+    }
     const rel = file.replace(`${REPO_ROOT}/`, '');
     for (const [name, spec] of Object.entries(deps)) {
       const rawSpec = String(spec);
+      const fallbackPin = name === pkg.name && spec === pkg.config?.tbdFallbackVersion;
+      if (fallbackPin && !/^\d+\.\d+\.\d+$/.test(rawSpec)) {
+        console.error(`✗ ${rel}: the launcher fallback must be an exact stable release`);
+        violations++;
+        continue;
+      }
       if (
         rawSpec.startsWith('workspace:') ||
         rawSpec.startsWith('file:') ||
@@ -108,10 +119,21 @@ async function main() {
         const publishedAt = await fetchPublishTime(name, version);
         checked++;
         if (!publishedAt) {
+          if (fallbackPin) {
+            violations++;
+          }
           console.warn(`? ${rel}: ${name}@${version} — registry has no time for this version`);
           continue;
         }
-        const ageMs = now - new Date(publishedAt).getTime();
+        const publishedTime = typeof publishedAt === 'string' ? Date.parse(publishedAt) : NaN;
+        if (!Number.isFinite(publishedTime)) {
+          console.error(
+            `✗ ${rel}: ${name}@${version} — registry returned an invalid publication time`,
+          );
+          violations++;
+          continue;
+        }
+        const ageMs = now - publishedTime;
         const ageDays = ageMs / 86_400_000;
         if (ageMs < COOLDOWN_MS) {
           console.error(
@@ -120,6 +142,9 @@ async function main() {
           violations++;
         }
       } catch (err) {
+        if (fallbackPin) {
+          violations++;
+        }
         console.warn(`? ${rel}: ${name}@${version} — registry lookup failed: ${err.message}`);
       }
     }

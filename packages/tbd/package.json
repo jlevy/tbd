@@ -1,6 +1,6 @@
 {
   "name": "get-tbd",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "description": "Git-native issue tracking for AI agents and humans",
   "license": "MIT",
   "author": "Joshua Levy <joshua@cal.berkeley.edu> (https://github.com/jlevy)",
@@ -97,5 +97,8 @@
     "tsdown": "^0.20.1",
     "tsx": "^4.21.0",
     "vitest": "^4.0.0"
+  },
+  "config": {
+    "tbdFallbackVersion": "0.11.0"
   }
 }

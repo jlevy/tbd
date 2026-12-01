@@ -109,6 +109,9 @@ interface SyncOptions {
   outbox?: boolean; // Commander: --no-outbox sets this to false (default: true)
 }
 
+/** Keep the remote observation until full sync knows whether it will publish. */
+type FullSyncFetchResult = { status: 'ready' | 'absent' } | { status: 'unverified'; cause: string };
+
 interface SyncStatus {
   /** True only when the remote's tip was counted against and nothing differs from it. */
   synced: boolean;
@@ -1372,6 +1375,31 @@ class SyncHandler extends BaseCommand {
     }
   }
 
+  /**
+   * Recover when another fetch installed the advertised tip. Carry an unverified
+   * failure back to full sync so it can still try to publish queued local work.
+   */
+  private async fetchForFullSync(syncBranch: string, remote: string): Promise<FullSyncFetchResult> {
+    try {
+      await git('fetch', remote, trackingRefspec(remote, syncBranch));
+    } catch (error) {
+      const observed = await observeRemoteTip(this.tbdRoot, remote, syncBranch);
+      if (observed.status === 'absent') {
+        return { status: 'absent' };
+      }
+      if (observed.status === 'check-failed') {
+        return { status: 'unverified', cause: describeGitFailure(error) };
+      }
+      const trackedTip = await this.resolveCommit(`refs/remotes/${remote}/${syncBranch}`);
+      if (trackedTip !== observed.tip) {
+        throw new SyncError(
+          `Failed to fetch ${remote}/${syncBranch}: ${describeGitFailure(error)}\nRun tbd sync again to retry.`,
+        );
+      }
+    }
+    return { status: 'ready' };
+  }
+
   private async fullSync(
     syncBranch: string,
     remote: string,
@@ -1380,6 +1408,7 @@ class SyncHandler extends BaseCommand {
     const spinner = this.output.spinner('Syncing with remote...');
     const summary: SyncSummary = emptySummary();
     const conflicts: ConflictEntry[] = [];
+    let fetchResult: FullSyncFetchResult | undefined;
 
     try {
       // STEP 1: Commit local changes FIRST (before pulling)
@@ -1395,70 +1424,72 @@ class SyncHandler extends BaseCommand {
       }
 
       // STEP 2: Fetch remote
-      await git('fetch', remote, trackingRefspec(remote, syncBranch));
-
-      // Detect unrelated histories UP FRONT (post-fetch), before any merge or
-      // conflict/retry work, so sync does no misleading work, diagnostics
-      // point at the right phase, and pushWithRetry is never run against an
-      // unrelated remote (no wasted retries). The rescue is `tbd doctor --fix`.
-      if ((await checkRemoteBranchHealth(remote, syncBranch)).unrelated) {
-        throw new UnrelatedHistoriesError(remote, syncBranch);
+      fetchResult = await this.fetchForFullSync(syncBranch, remote);
+      if (fetchResult.status === 'unverified') {
+        this.output.debug(`Could not verify remote after fetch failed: ${fetchResult.cause}`);
       }
 
-      // Get file-level changes from remote using git diff
-      let behindCommits = 0;
-      try {
-        const behindOutput = await git(
-          'rev-list',
-          '--count',
-          `${syncBranch}..${remote}/${syncBranch}`,
-        );
-        behindCommits = parseInt(behindOutput, 10) || 0;
-        this.output.debug(`Behind remote by ${behindCommits} commit(s)`);
-
-        // Get file-level tallies for received changes
-        if (behindCommits > 0) {
-          try {
-            const diffOutput = await git(
-              'diff',
-              '--name-status',
-              `${syncBranch}..${remote}/${syncBranch}`,
-            );
-            const receivedTallies = parseGitDiff(diffOutput);
-            summary.received.new += receivedTallies.new;
-            summary.received.updated += receivedTallies.updated;
-            summary.received.deleted += receivedTallies.deleted;
-          } catch {
-            // If we can't get detailed diff, just track commit count
-            this.output.debug('Could not get detailed diff for received changes');
-          }
+      if (fetchResult.status === 'ready') {
+        // Detect unrelated histories UP FRONT (post-fetch), before any merge or
+        // conflict/retry work, so sync does no misleading work, diagnostics
+        // point at the right phase, and pushWithRetry is never run against an
+        // unrelated remote (no wasted retries). The rescue is `tbd doctor --fix`.
+        if ((await checkRemoteBranchHealth(remote, syncBranch)).unrelated) {
+          throw new UnrelatedHistoriesError(remote, syncBranch);
         }
-      } catch {
-        // Branch doesn't exist on remote
-        this.output.debug('Remote sync branch does not exist yet');
-      }
 
-      // Ensure the merge attributes (bead files merge=binary, ids.yml merge=union) are on
-      // this branch, so a repository initialized by an older tbd gets them on its next
-      // sync. The merge below checks again; this call is here so every full sync publishes
-      // them, even from a clone that never has to merge, because an older client applies
-      // them only once they reach its own branch.
-      await this.ensureMergeAttributes(syncBranch, remote);
+        // Get file-level changes from remote using git diff
+        let behindCommits = 0;
+        try {
+          const behindOutput = await git(
+            'rev-list',
+            '--count',
+            `${syncBranch}..${remote}/${syncBranch}`,
+          );
+          behindCommits = parseInt(behindOutput, 10) || 0;
+          this.output.debug(`Behind remote by ${behindCommits} commit(s)`);
 
-      // STEP 3: If remote has changes, merge them in
-      if (behindCommits > 0) {
-        const mergeConflicts = await this.mergeRemoteIntoSyncBranch(syncBranch, remote);
-        conflicts.push(...mergeConflicts);
+          // Get file-level tallies for received changes
+          if (behindCommits > 0) {
+            try {
+              const diffOutput = await git(
+                'diff',
+                '--name-status',
+                `${syncBranch}..${remote}/${syncBranch}`,
+              );
+              const receivedTallies = parseGitDiff(diffOutput);
+              summary.received.new += receivedTallies.new;
+              summary.received.updated += receivedTallies.updated;
+              summary.received.deleted += receivedTallies.deleted;
+            } catch {
+              // If we can't get detailed diff, just track commit count
+              this.output.debug('Could not get detailed diff for received changes');
+            }
+          }
+        } catch {
+          // Branch doesn't exist on remote
+          this.output.debug('Remote sync branch does not exist yet');
+        }
+
+        // Ensure the merge attributes (bead files merge=binary, ids.yml merge=union) are on
+        // this branch, so a repository initialized by an older tbd gets them on its next
+        // sync. The merge below checks again; this call is here so every full sync publishes
+        // them, even from a clone that never has to merge, because an older client applies
+        // them only once they reach its own branch.
+        await this.ensureMergeAttributes(syncBranch, remote);
+
+        // STEP 3: If remote has changes, merge them in
+        if (behindCommits > 0) {
+          const mergeConflicts = await this.mergeRemoteIntoSyncBranch(syncBranch, remote);
+          conflicts.push(...mergeConflicts);
+        }
       }
     } catch (error) {
-      // Surface real sync failures (e.g. unrelated histories) instead of
-      // masking them as "first sync". A genuine first-sync fetch failure is a
-      // GitError, not a SyncError, so it is still swallowed below.
       if (error instanceof SyncError) {
+        spinner.stop();
         throw error;
       }
-      // Remote not available - that's ok for first sync
-      this.output.debug(`Fetch failed (may be first sync): ${(error as Error).message}`);
+      this.output.debug(`Could not prepare issue sync: ${(error as Error).message}`);
     }
 
     // Integration fold, on by default (`on_tbd_sync` defaults to `guarded`;
@@ -1554,6 +1585,16 @@ class SyncHandler extends BaseCommand {
         // current working branch (HEAD), not the tbd-sync branch.
         await this.showGitLogDebug('Commits sent', syncBranch, `-${aheadCommits}`);
       }
+    } else if (fetchResult?.status === 'unverified') {
+      spinner.stop();
+      throw new SyncError(
+        `Failed to fetch ${remote}/${syncBranch}: ${fetchResult.cause}\nRun tbd sync again to retry.`,
+      );
+    } else if (fetchResult?.status === 'absent') {
+      spinner.stop();
+      throw new SyncError(
+        `Remote branch ${remote}/${syncBranch} does not exist.\nRun tbd sync --push to publish the local sync branch.`,
+      );
     } else {
       this.output.debug('No commits to push');
     }

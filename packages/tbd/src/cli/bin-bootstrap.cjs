@@ -14,24 +14,7 @@
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
-const MINIMUM_NODE_VERSION = '22.12.0';
-const MINIMUM_NODE_PARTS = MINIMUM_NODE_VERSION.split('.').map(Number);
-
-/** Whether a Node version string satisfies the CLI's runtime floor. */
-function supportsNodeVersion(version) {
-  const match = /^(\d+)\.(\d+)\.(\d+)([-+][0-9A-Za-z.-]+)?$/u.exec(version);
-  if (match === null) {
-    return false;
-  }
-
-  const current = match.slice(1, 4).map(Number);
-  for (let index = 0; index < MINIMUM_NODE_PARTS.length; index += 1) {
-    if (current[index] !== MINIMUM_NODE_PARTS[index]) {
-      return current[index] > MINIMUM_NODE_PARTS[index];
-    }
-  }
-  return !match[4]?.startsWith('-');
-}
+const { MINIMUM_NODE_VERSION, supportsNodeVersion } = require('./lib/node-runtime.cjs');
 
 function startCli() {
   if (!supportsNodeVersion(process.versions.node)) {
