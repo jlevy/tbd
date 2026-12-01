@@ -40,7 +40,8 @@ with publish tokens or production access should go higher.
 Scope: applies to `dependencies`, `devDependencies` (historically *more* dangerous—build
 tooling runs with full privileges), `peer`/`optionalDependencies`, new installs, and
 upgrades. Pins resolved before adopting the policy are grandfathered until their next
-planned upgrade.
+planned upgrade. Projects can record a standing first-party exemption as described in
+[First-Party Packages](#first-party-packages).
 
 ### Per-ecosystem control
 
@@ -112,8 +113,8 @@ silently resolves to the newest version *outside* the window—which can mean yo
 `npm i -g get-tbd@latest` to an older release because the newer one was still inside the
 window.) When you genuinely need the fresh version, do not weaken the global
 policy—override **surgically** for the one install, and **verify first**. The pattern is
-always *verify the publisher, timestamp, and integrity → install by an exact,
-resolution-bypassing reference → confirm afterwards.*
+always *verify the publisher, timestamp, and integrity → install an exact version with a
+scoped exception → confirm afterwards.*
 
 **1. Verify before fetching** (publisher identity, publish time, integrity hash):
 
@@ -129,35 +130,120 @@ published artifact matches the git tag—confirm the commit/tag and, where the r
 supports provenance/attestations (npm `--provenance`), that it was built from that
 source.
 
-**2. Install by an exact reference that bypasses version resolution**, so the gate does
-not silently re-resolve:
+**2. Install the approved version with the narrowest supported override:**
 
 ```bash
-# npm — direct tarball URL (verified in step 1); skips before/min-release-age resolution
-npm install -g https://registry.npmjs.org/<pkg>/-/<pkg>-X.Y.Z.tgz
+# npm — verified tarball URL selects the top-level artifact directly
+npm install -g --ignore-scripts https://registry.npmjs.org/<pkg>/-/<pkg>-X.Y.Z.tgz
 
 # npm — git ref (strongest for packages you maintain: the source is auditable)
-npm install -g git+https://github.com/<org>/<repo>#vX.Y.Z
+npm install -g --ignore-scripts git+https://github.com/<org>/<repo>#vX.Y.Z
 
-# uv / pip — pin exact, with the hash recorded; --exclude-newer override is per-invocation
-uv pip install "<pkg>==X.Y.Z" --exclude-newer "$(date -u +%Y-%m-%d)"   # one-shot, not global
+# uv — pin the approved version and exempt only the named package
+uv pip install --no-build "<pkg>==X.Y.Z" --exclude-newer-package "<pkg>=false"
 
 # cargo / go — pin exact in the manifest; the committed lockfile/sum carries the checksum
 cargo add <pkg>@=X.Y.Z       # then `cargo build --locked`
 go get <module>@vX.Y.Z       # then `go mod verify`
 ```
 
-A tarball-URL or git-ref install is the cleanest npm override because it never consults
-`before` / `minimum-release-age` at all (those apply only to range resolution), so you
-do not touch global config or env.
-The uv/cargo/go forms pin an exact version rather than bypassing a gate, since those
-ecosystems gate at the lockfile rather than at resolution.
+An npm tarball URL or Git reference identifies the top-level artifact directly.
+Its registry dependencies still undergo resolution and must satisfy the configured age
+gate or their own documented exceptions.
+Review the resolved dependency tree as well as the top-level artifact.
+The uv form preserves the global cutoff while exempting the named package.
+The Cargo and Go forms record exact versions in their lockfile or checksum workflow.
 
 **3. Keep it surgical and on the record.** The override must affect **one install**, not
 global `~/.npmrc` / env / CI config; carry the same commit/PR record as any exception
 (reason, exact `pkg@version`, the verification output); and **confirm afterwards** that
 the version was not subsequently yanked.
 Never relax the global cool-off to get one fresh package—that re-exposes every install.
+
+## First-Party Packages
+
+A package is **first-party** when the project’s own maintainers publish it.
+Verify ownership through the registry account and record the identities separately for
+npm, PyPI, and other registries.
+Package metadata such as an author name or source URL can be set by any uploader.
+The same package name on another registry needs its own ownership check.
+
+A maintainer can approve a standing exemption to use new releases of their own packages
+immediately, accepting the risk of a compromise in their publishing process.
+Record the approval, registry, publisher identity, and exact package names in the
+project’s `SUPPLY-CHAIN-SECURITY.md` before configuring the exemption.
+Agents can apply that recorded decision and must obtain approval before expanding it.
+Keep exact install pins, disabled lifecycle scripts, provenance checks, and audits.
+
+**Default scope is the named first-party packages.** Their third-party dependencies
+still need to clear the cool-off, so a new first-party release may need to wait for one
+of its dependencies.
+A maintainer can explicitly extend the scope to dependencies.
+Record each third-party package and exact version admitted under that decision, its
+first-party parent, and the reason it is needed.
+Package-manager exclusions apply throughout a resolution, including when that same
+package is also a direct third-party dependency or is required by another parent.
+The approval must cover that effect.
+Remove a version-specific exclusion when it clears the cool-off or leaves the graph.
+
+### Package-manager controls
+
+Use each tool’s supported exclusion with the existing global age gate enabled.
+Use exact package names for first-party entries and avoid wildcard or negated patterns.
+Verify the resolved versions and effective configuration before running the installed
+code, since support differs across tool versions and commands.
+
+- **pnpm** supports `minimumReleaseAgeExclude` in `pnpm-workspace.yaml`. An entry for a
+  first-party package exempts its versions.
+  Additional dependencies each need their own entry.
+  An exact version limits a third-party exception to that version throughout the graph.
+  [pnpm exclusion reference](https://pnpm.io/settings/dependency-resolution#minimumreleaseageexclude).
+  ```yaml
+  minimumReleaseAge: 20160
+  minimumReleaseAgeExclude:
+    - my-cli # Recorded first-party npm package
+    # Add only after the documented dependency exception is approved:
+    # - some-dep@1.4.2 # Required by my-cli; also exempt if used directly
+  ```
+
+- **uv** supports `--exclude-newer-package my-cli=false` for a named package, or
+  `exclude-newer-package = { my-cli = false }` under `[tool.uv]` in `pyproject.toml` or
+  at the top level of `uv.toml`. A date gives that package its own cutoff.
+  Each dependency needs a separate exclusion, which applies to every resolution of that
+  name, so pin and review any approved third-party version.
+  [uv exclusion reference](https://docs.astral.sh/uv/reference/settings/#exclude-newer-package).
+
+  `uvx` ignores project configuration and reads user and system configuration.
+  Passing the package flag directly preserves normal configuration discovery.
+  An explicit file selected with `--config-file` or `UV_CONFIG_FILE` replaces discovered
+  configuration. Preserve the project’s age cutoff and other required settings in that
+  file, including any cutoff longer than 14 days.
+  For a project with a 14-day cutoff, use this top-level `uv.toml` configuration.
+  [uv configuration reference](https://docs.astral.sh/uv/concepts/configuration-files/).
+
+  ```toml
+  exclude-newer = "14 days"
+  exclude-newer-package = { my-cli = false }
+  ```
+
+- **npm 11.17+** supports `--min-release-age-exclude=my-cli` with `npm install`,
+  applying the exemption by name while dependencies keep the age gate.
+  Its exclusions match names, so an approved third-party exclusion covers all versions
+  of that name even when the install separately pins one version.
+  [npm exclusion reference](https://docs.npmjs.com/cli/v11/using-npm/config/#min-release-age-exclude),
+  [npm 11.17 release](https://github.com/npm/cli/releases/tag/v11.17.0).
+
+  Verify support for the command being used.
+  `npx` has had separate exclusion-handling failures, so a working `npm install`
+  exclusion does not establish that `npx` applies it.
+  Install the pinned tool with the verified controls and invoke its installed binary.
+  [npm exec exclusion issue](https://github.com/npm/cli/issues/9765).
+
+Omitting `--before` from an npm or npx invocation leaves inherited configuration in
+effect. Clearing the age gate for the whole command also admits fresh third-party
+dependencies and requires approval for that broader scope.
+Use a supported package exclusion or a release whose entire dependency resolution
+satisfies the existing gate.
 
 ## Node / TypeScript Enforcement (npm, pnpm, Bun)
 

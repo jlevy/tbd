@@ -326,7 +326,14 @@ git push --no-verify
 
 This repo enforces the **14-day package-age rule** documented in
 [`packages/tbd/docs/guidelines/pnpm-monorepo-patterns.md`](../packages/tbd/docs/guidelines/pnpm-monorepo-patterns.md#supply-chain-mitigation):
-do not install or upgrade to any package version less than 14 days old.
+do not install or upgrade to any package version less than 14 days old without a
+documented exception.
+A project may record a standing first-party exemption in `SUPPLY-CHAIN-SECURITY.md`,
+with the scope described in
+[First-Party Packages](../packages/tbd/docs/guidelines/supply-chain-hardening.md#first-party-packages).
+This repository’s package-age checker enforces the 14-day rule for declared direct
+dependencies. Adopting an exemption here also requires updating that checker to enforce
+the recorded scope.
 
 - `pnpm upgrade:check`, `pnpm upgrade`, and `pnpm upgrade:major` are wired to
   `ncu --cooldown 14`; they will refuse to bump to versions inside the window.
