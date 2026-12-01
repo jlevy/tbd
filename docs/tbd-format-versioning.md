@@ -42,6 +42,20 @@ As a result:
 - launcher files change only when their actual behavior changes;
 - a real format boundary still fails closed and uses the exact reviewed fallback.
 
+The fallback pin comes from `config.tbdFallbackVersion` in `packages/tbd/package.json`.
+It identifies a compatible published release that has already passed the 14-day
+cool-off. Setup records the running version separately in `tbd_version`, so a newly
+published release can immediately bootstrap through a mature fallback.
+The package-age gate checks the fallback pin against the registry and fails if its age
+cannot be verified. The format tests require that it can read `CURRENT_FORMAT`. Update
+the pin when the current one no longer covers the runtime contract, and complete these
+checks before releasing.
+A fallback older than 0.12.0 supplies safe brief orientation, which avoids its mutating
+docs refresh. Existing custom `PRIME.md` content is preserved.
+Full orientation and review operations need a review-aware CLI. Validate legacy session
+and closing paths against tracked configuration and review state when changing the
+fallback pin.
+
 `tbd_fallback_version` is an additive f07 top-level key, so f07 clients preserve it and
 its introduction does not itself require a format bump.
 Do not bump `tbd_format` merely for a compatible implementation change to a
@@ -85,7 +99,7 @@ Land the bump, publish, then let repositories stamp.
 
 Generated agent surfaces carry a marker that is independent of the two `tbd_format`
 markers: the `format=` field of the `AGENTS.md` managed block’s begin marker
-(`<!-- BEGIN TBD INTEGRATION format=f100 surface=agents-md -->`) and of the
+(`<!-- BEGIN TBD INTEGRATION format=f101 surface=agents-md -->`) and of the
 `DO NOT EDIT` marker in every generated `SKILL.md`. Its value is
 `AGENT_INTEGRATION_FORMAT` in
 [packages/tbd/src/lib/integration-paths.ts](../packages/tbd/src/lib/integration-paths.ts).
@@ -131,6 +145,21 @@ The unit tests in `tests/tbd-format.test.ts` pin the current value, prove it out
 every pre-split ceiling, and prove the pre-split stamps are upgraded in place;
 `tests/setup-flows.test.ts` and `tests/doctor-managed-surfaces.test.ts` exercise the
 refusal and the in-place upgrade through the CLI.
+
+For f101, ordinary `setup --auto` stops at the first stamped skill before rewriting
+hooks. Released f100 clients that are explicitly limited to `--surfaces=codex` never
+inspect a stamped skill or `AGENTS.md`. They can still restore old scripts and duplicate
+Codex handlers. Upgrade every client that writes agent surfaces before using selective
+setup. If an old selective setup ran, a current `tbd setup --auto` restores the managed
+commands and removes duplicate managed handlers while preserving unrelated hooks.
+Repository data remains f08 and compatible clients can continue ordinary bead work.
+
+Publish the compatible package before committing f101 stamps in this repository.
+Keep the source checkout’s generated skill and `AGENTS.md` stamps at the published
+ceiling during release preparation.
+After publication, run the published `tbd setup --auto`, review all generated changes,
+and commit the resulting stamps and managed files together.
+Tests generate f101 surfaces in isolated repositories during preparation.
 
 ## Explicit Activation for Additive Data Collections
 

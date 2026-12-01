@@ -29,6 +29,14 @@ import { subprocessTestTimeout } from './test-helpers.js';
 // Shell script hooks are Unix-only; skip entire suite on Windows
 const describeUnix = platform() === 'win32' ? describe.skip : describe;
 
+/** The generated fallback runs the configured pin under the cool-off flags. */
+const FALLBACK_NPX_INVOCATION =
+  'npx --yes --before="$cutoff" --ignore-scripts --cache="${XDG_CACHE_HOME:-$HOME/.cache}/tbd-fallback-npm" --prefix="${XDG_CACHE_HOME:-$HOME/.cache}/tbd-fallback-prefix" "get-tbd@$configured_fallback_version" "$@"';
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+}
+
 // Several fixtures run setup twice; budget for subprocess and file I/O under load.
 describeUnix('setup hooks (project-local)', { timeout: subprocessTestTimeout(60_000) }, () => {
   let tempDir: string;
@@ -130,13 +138,13 @@ describeUnix('setup hooks (project-local)', { timeout: subprocessTestTimeout(60_
       const content = await readFile(scriptPath, 'utf-8');
 
       // Verify key parts of the script: format-compatible local-first, then an exact
-      // npx fallback read from repository config. Release numbers must not be copied
-      // into every generated script on routine patch upgrades.
+      // npx fallback read from repository config, run under the cool-off. Release
+      // numbers must not be copied into every generated script on routine patch upgrades.
       expect(content).toContain('#!/bin/bash');
       expect(content).toContain('command -v tbd');
       expect(content).toContain('tbd config get tbd_format');
       expect(content).toContain('tbd_configured_fallback_version');
-      expect(content).toContain('npx --yes "get-tbd@$configured_fallback_version"');
+      expect(content).toContain(FALLBACK_NPX_INVOCATION);
       expect(content).toContain('tbd prime');
       expect(content).not.toMatch(/get-tbd@\d+\.\d+\.\d+/u);
       // Must not use an unpinned runner.
@@ -161,15 +169,15 @@ describeUnix('setup hooks (project-local)', { timeout: subprocessTestTimeout(60_
       const configuredVersion = /^tbd_fallback_version:\s*(\S+)$/mu.exec(config)?.[1];
       expect(configuredVersion).toBeDefined();
 
-      // The generated hook deliberately prepends common user-local bin directories.
-      // Put the fakes in the first such directory so a runner-level /usr/local/bin/npx
-      // cannot shadow them on Linux.
+      // Put selected fixture commands first. The hook preserves this PATH ordering
+      // while making additional common install locations available.
       const fakeBin = join(fakeHome, '.local', 'bin');
       const runnerLog = join(tempDir, 'runner.log');
       await mkdir(fakeBin, { recursive: true });
       await writeFile(
         join(fakeBin, 'tbd'),
         '#!/bin/bash\n' +
+          'if [ "$1" = "--version" ]; then echo 0.12.0; exit 0; fi\n' +
           'if [ "$1 $2 $3" = "config get tbd_format" ]; then\n' +
           '  if [ "$FAKE_TBD_CAN_READ" = "true" ]; then printf "f07\\n"; exit 0; fi\n' +
           '  exit 1\n' +
@@ -198,7 +206,10 @@ describeUnix('setup hooks (project-local)', { timeout: subprocessTestTimeout(60_
           // No mint here: the local CLI cannot read this repository at all, so the only
           // thing that runs is the pinned fallback.
           canRead: false,
-          expected: `npx --yes get-tbd@${configuredVersion} prime --brief`,
+          expected: new RegExp(
+            `^npx --yes --before=\\S+ --ignore-scripts --cache=${escapeRegExp(fakeHome)}/\\.cache/tbd-fallback-npm --prefix=${escapeRegExp(fakeHome)}/\\.cache/tbd-fallback-prefix get-tbd@${escapeRegExp(configuredVersion!)} prime --brief$`,
+            'u',
+          ),
           fallback: true,
         },
       ];
@@ -214,11 +225,17 @@ describeUnix('setup hooks (project-local)', { timeout: subprocessTestTimeout(60_
             PATH: `${fakeBin}${delimiter}${process.env.PATH ?? ''}`,
             FAKE_TBD_CAN_READ: String(testCase.canRead),
             TBD_RUNNER_LOG: runnerLog,
+            XDG_CACHE_HOME: '',
           },
         });
 
         expect(result.status, `${testCase.name}: ${result.stderr}`).toBe(0);
-        expect((await readFile(runnerLog, 'utf-8')).trim()).toBe(testCase.expected);
+        const log = (await readFile(runnerLog, 'utf-8')).trim();
+        if (typeof testCase.expected === 'string') {
+          expect(log).toBe(testCase.expected);
+        } else {
+          expect(log).toMatch(testCase.expected);
+        }
         if (testCase.fallback) {
           expect(result.stderr).toContain('cannot read this repository format');
         } else {
@@ -284,7 +301,7 @@ describeUnix('setup hooks (project-local)', { timeout: subprocessTestTimeout(60_
   });
 
   describe('project .claude/settings.json hooks', () => {
-    it('adds SessionStart hook with project-relative path', async () => {
+    it('anchors the SessionStart hook to the project directory', async () => {
       const projectDir = join(tempDir, 'project');
       await mkdir(projectDir, { recursive: true });
       initGitRepo(projectDir);
@@ -308,11 +325,13 @@ describeUnix('setup hooks (project-local)', { timeout: subprocessTestTimeout(60_
           entry.hooks?.some((h) => h.command?.includes('tbd-session.sh')),
       );
       expect(sessionHook).toBeDefined();
-      expect(sessionHook.hooks[0].command).toBe('bash .claude/scripts/tbd-session.sh');
+      expect(sessionHook.hooks[0].command).toBe(
+        'bash "$CLAUDE_PROJECT_DIR"/.claude/scripts/tbd-session.sh',
+      );
       expect(sessionHook.hooks[0].command).not.toContain('$HOME');
     });
 
-    it('adds PreCompact hook with project-relative path', async () => {
+    it('anchors the PreCompact hook to the project directory', async () => {
       const projectDir = join(tempDir, 'project');
       await mkdir(projectDir, { recursive: true });
       initGitRepo(projectDir);
@@ -332,7 +351,9 @@ describeUnix('setup hooks (project-local)', { timeout: subprocessTestTimeout(60_
           entry.hooks?.some((h) => h.command?.includes('tbd-session.sh')),
       );
       expect(preCompactHook).toBeDefined();
-      expect(preCompactHook.hooks[0].command).toBe('bash .claude/scripts/tbd-session.sh --brief');
+      expect(preCompactHook.hooks[0].command).toBe(
+        'bash "$CLAUDE_PROJECT_DIR"/.claude/scripts/tbd-session.sh --brief',
+      );
       expect(preCompactHook.hooks[0].command).not.toContain('$HOME');
     });
 
@@ -645,7 +666,7 @@ echo "This is outdated"
       const refreshedContent = await readFile(scriptPath, 'utf-8');
       expect(refreshedContent).not.toContain('This is outdated');
       expect(refreshedContent).toContain('command -v tbd');
-      expect(refreshedContent).toContain('npx --yes "get-tbd@$configured_fallback_version"');
+      expect(refreshedContent).toContain(FALLBACK_NPX_INVOCATION);
       expect(refreshedContent).toContain('tbd prime');
     });
 
@@ -660,7 +681,7 @@ echo "This is outdated"
       const content = await readFile(scriptPath, 'utf-8');
 
       expect(content).toContain('tbd_configured_fallback_version');
-      expect(content).toContain('npx --yes "get-tbd@$configured_fallback_version"');
+      expect(content).toContain(FALLBACK_NPX_INVOCATION);
       expect(content).not.toMatch(/get-tbd@\d+\.\d+\.\d+/u);
     });
 

@@ -14,9 +14,9 @@ import { createRequire } from 'node:module';
 
 import { VERSION as BUILD_VERSION } from '../../index.js';
 
-// Build-time injected clean package.json semver (see tsdown.config.ts). Recorded once
-// in repository config for pinned `get-tbd@<version>` fallbacks. Unlike VERSION, this
-// is never a git-describe dev/dirty string.
+// Build-time injected package.json config.tbdFallbackVersion (see tsdown.config.ts).
+// This compatible, already-published pin has passed the package-age gate. It stays
+// independent of VERSION so a fresh release has a usable fallback on its first day.
 declare const __TBD_PINNED_VERSION__: string;
 
 /** Read the package.json version (dev fallback, when running from source). */
@@ -44,19 +44,15 @@ function getVersion(): string {
   return readPackageVersion();
 }
 
-/**
- * Clean published npm version recorded in config for pinned `get-tbd@<version>`
- * fallbacks. Always the package.json semver, NOT the git-describe display version,
- * which for a local/dirty build is an unpublished string like
- * `0.2.3-dev.2.abc1234-dirty` that npm cannot install.
- */
+/** Read the reviewed fallback pin, independently of the running release version. */
 function getPinnedNpmVersion(): string {
   // Build-time injected clean semver (production).
   if (typeof __TBD_PINNED_VERSION__ !== 'undefined') {
     return __TBD_PINNED_VERSION__;
   }
-  // Dev fallback: read package.json directly.
-  return readPackageVersion();
+  const require = createRequire(import.meta.url);
+  const pkg = require('../../../package.json') as { config: { tbdFallbackVersion: string } };
+  return pkg.config.tbdFallbackVersion;
 }
 
 /**
@@ -65,8 +61,7 @@ function getPinnedNpmVersion(): string {
 export const VERSION = getVersion();
 
 /**
- * Pinned npm version for `get-tbd@<version>` install fallbacks. Use this (not VERSION)
- * for the single installable pin in repository config; generated scripts read that
- * field dynamically and therefore do not churn across compatible releases.
+ * Reviewed npm fallback pin, checked for age and repository-format compatibility.
+ * Setup records it in config, and generated scripts read that field dynamically.
  */
 export const PINNED_NPM_VERSION = getPinnedNpmVersion();
