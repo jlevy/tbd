@@ -799,6 +799,10 @@ permissions:
   contents: write
   id-token: write  # Required for OIDC
 
+# A publishing workflow restores no cache: whoever wrote an entry could put code into
+# the release. The cache token enforces it for setup actions' caching too.
+cache-mode: none
+
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -812,7 +816,6 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: pnpm
           registry-url: 'https://registry.npmjs.org'
 
       - run: pnpm install --frozen-lockfile
@@ -1348,6 +1351,10 @@ permissions:
   contents: write
   pull-requests: write
 
+# A publishing workflow restores no cache: whoever wrote an entry could put code into
+# the release. The cache token enforces it for setup actions' caching too.
+cache-mode: none
+
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -1363,7 +1370,6 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: pnpm
           registry-url: 'https://registry.npmjs.org'
 
       - run: pnpm install --frozen-lockfile

@@ -1557,8 +1557,10 @@ Specific things that bite:
 - **Universal macOS builds** via `@electron/universal` merge x64 and arm64 outputs,
   which requires both to have been built.
 - **`@electron/rebuild` needs a native toolchain** on each runner.
-- **Cache the Electron binary download** between runs; it is the largest single cost in
-  a cold build.
+- **Cache the Electron binary download** in CI, saved only from default-branch pushes;
+  it is the largest single cost in a cold build.
+  Never restore it in the release workflow, which signs and publishes (see
+  `ci-and-gates-rules`).
 - **Know which macOS you build on.** On GitHub Actions `macos-latest` and `macos-26` are
   macOS 26 on arm64, `macos-15` is also available, and the macOS 14 images were retired
   on 2026-11-02 ([runner images](https://github.com/actions/runner-images)).
@@ -2454,6 +2456,10 @@ on:
 permissions:
   contents: write # electron-builder uploads to the GitHub release
 
+# This workflow signs and publishes, so it restores no cache: whoever wrote an entry
+# could put code into the release. The cache token enforces it for setup actions too.
+cache-mode: none
+
 jobs:
   build:
     strategy:
@@ -2464,10 +2470,6 @@ jobs:
           - os: windows-latest
           - os: ubuntu-latest
     runs-on: ${{ matrix.os }}
-    env:
-      # Pin the Electron download cache to one path so the cache step below is
-      # correct on all three runners (the OS-default location differs per OS).
-      ELECTRON_CACHE: ${{ github.workspace }}/.cache/electron
     steps:
       # Actions pinned by commit SHA (a tag is mutable); the comment names the release.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -2475,13 +2477,6 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-          cache: pnpm
-
-      # The Electron binary download is the largest cost in a cold build.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ github.workspace }}/.cache/electron
-          key: electron-${{ matrix.os }}-${{ hashFiles('pnpm-lock.yaml') }}
 
       - run: pnpm install --frozen-lockfile
       - run: pnpm build

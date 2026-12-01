@@ -1381,6 +1381,10 @@ permissions:
   contents: write
   pull-requests: write
 
+# A publishing workflow restores no cache: whoever wrote an entry could put code into
+# the release. setup-bun caches its executable by default; the cache token blocks it.
+cache-mode: none
+
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -1448,6 +1452,10 @@ on:
 permissions:
   contents: write
   id-token: write  # Required for npm provenance attestation
+
+# A publishing workflow restores no cache: whoever wrote an entry could put code into
+# the release. setup-bun caches its executable by default; the cache token blocks it.
+cache-mode: none
 
 jobs:
   release:
