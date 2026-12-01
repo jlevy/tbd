@@ -351,22 +351,59 @@ describe('tbd integration, end to end via the built binary', () => {
   });
 
   it('imports exactly named external items with --pull --external and writes nothing outward', async () => {
+    const externalId = '12345678-1234-4abc-8def-123456789088';
     server.addIssue({
-      id: 'external-selected',
+      id: externalId,
       identifier: 'FIN-88',
       title: 'Selected inbound issue',
       updatedAt: new Date(Date.now() + 120_000).toISOString(),
     });
     const attachmentsBefore = server.attachments.length;
     const commentsBefore = server.comments.length;
+    const requestsBefore = server.requests.length;
 
     const result = await cli(['integration', 'sync', '--pull', '--external', 'FIN-88']);
 
     expect(result.code).toBe(0);
     expect(result.stdout).toContain('import 1');
-    expect((await cli(['list', '--json'])).stdout).toContain('Selected inbound issue');
+    const rows = JSON.parse((await cli(['list', '--json'])).stdout) as {
+      id: string;
+      title: string;
+    }[];
+    const imported = rows.find((row) => row.title === 'Selected inbound issue')!;
+    expect(result.stdout).toContain(`linear: FIN-88 -> ${imported.id} (imported)`);
+    expect((await cli(['show', imported.id])).code).toBe(0);
+
+    for (const ref of [
+      'FIN-88',
+      'linear:FIN-88',
+      'https://linear.app/acme/issue/FIN-88/selected',
+    ]) {
+      const repeated = await cli(['integration', 'sync', '--pull', '--external', ref]);
+      expect(repeated.code).toBe(0);
+      expect(repeated.stdout).toContain(`linear: FIN-88 -> ${imported.id} (existing)`);
+      expect(repeated.stdout).not.toContain('import 1');
+    }
+    const json = await cli(['integration', 'sync', '--pull', '--external', 'FIN-88', '--json']);
+    expect(json.code).toBe(0);
+    expect(JSON.parse(json.stdout)[0]).toMatchObject({
+      importedInbound: [],
+      selectedInbound: [
+        {
+          externalId,
+          externalKey: 'FIN-88',
+          beadId: imported.id,
+          disposition: 'existing',
+        },
+      ],
+    });
+    const after = JSON.parse((await cli(['list', '--json'])).stdout) as { title: string }[];
+    expect(after.filter((row) => row.title === 'Selected inbound issue')).toHaveLength(1);
     expect(server.attachments).toHaveLength(attachmentsBefore);
     expect(server.comments).toHaveLength(commentsBefore);
+    expect(
+      server.requests.slice(requestsBefore).filter((request) => /\bmutation\b/.test(request.query)),
+    ).toEqual([]);
   });
 
   it('imports a Linear sub-issue under its linked bead parent with inherited spec and order', async () => {

@@ -82,6 +82,14 @@ can now be false where 0.11.0 reported true.
 
 ### Fixes
 
+- **Concurrent stale-lock recovery**: waiting commands retry when another process
+  replaces a legacy lock owner file during recovery, instead of aborting with a
+  filesystem type error.
+- **Explicit Linear imports identify their local beads**:
+  `tbd integration sync --pull --external <key or URL>` prints the tracker key and
+  usable public bead ID for both new imports and existing links, ready for `tbd show`.
+  `--json` adds `selectedInbound` entries with `imported` or `existing` dispositions;
+  failed imports are not reported as successful selections.
 - **`tbd sync --dry-run` writes nothing**: a dry run refreshed the docs cache and
   `.tbd/config.yml`, and could re-create a missing tbd-sync worktree or migrate the
   config. It now changes no files and prints `[DRY-RUN] Would sync docs: …` and
@@ -150,6 +158,9 @@ can now be false where 0.11.0 reported true.
   paths avoid losing diagnostics or accumulating old runs.
 - `new-guideline` uses automatic bundled-doc discovery rather than asking authors to
   register every guideline in `.tbd/config.yml`.
+- Requests to read or work on a named Linear issue route through
+  `tbd integration sync --pull --external` and then `tbd show`, using a local linked
+  bead without writing to the tracker.
 
 ### Known Issues
 
