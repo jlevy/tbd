@@ -475,6 +475,27 @@ describe('tbd sync after a failed fetch', () => {
   );
 
   it(
+    'requires explicit publication when the remote branch was deleted and no push runs',
+    async () => {
+      const fixture = await initRepo();
+      const localTip = git(fixture.dir, 'rev-parse', 'refs/heads/tbd-sync');
+      git(fixture.origin, 'update-ref', '-d', 'refs/heads/tbd-sync');
+
+      const blocked = spawnTbd(fixture.dir, ['sync', '--issues']);
+      expect(blocked.status).not.toBe(0);
+      expect(blocked.stderr).toContain('Remote branch origin/tbd-sync does not exist');
+      expect(blocked.stderr).toContain('tbd sync --push');
+      expect(blocked.stdout).not.toContain('Already in sync');
+      expect(git(fixture.dir, 'rev-parse', 'refs/heads/tbd-sync')).toBe(localTip);
+      expect(git(fixture.dir, 'ls-remote', 'origin', 'refs/heads/tbd-sync')).toBe('');
+
+      runTbd(fixture.dir, ['sync', '--push']);
+      expect(git(fixture.origin, 'rev-parse', 'refs/heads/tbd-sync')).toBe(localTip);
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
     'does not report in sync when the remote cannot be verified and no push runs',
     async () => {
       const fixture = await initRepo();

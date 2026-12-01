@@ -109,6 +109,9 @@ interface SyncOptions {
   outbox?: boolean; // Commander: --no-outbox sets this to false (default: true)
 }
 
+/** Keep the remote observation until full sync knows whether it will publish. */
+type FullSyncFetchResult = { status: 'ready' | 'absent' } | { status: 'unverified'; cause: string };
+
 interface SyncStatus {
   /** True only when the remote's tip was counted against and nothing differs from it. */
   synced: boolean;
@@ -1376,10 +1379,7 @@ class SyncHandler extends BaseCommand {
    * Recover when another fetch installed the advertised tip. Carry an unverified
    * failure back to full sync so it can still try to publish queued local work.
    */
-  private async fetchForFullSync(
-    syncBranch: string,
-    remote: string,
-  ): Promise<{ status: 'ready' | 'absent' } | { status: 'unverified'; cause: string }> {
+  private async fetchForFullSync(syncBranch: string, remote: string): Promise<FullSyncFetchResult> {
     try {
       await git('fetch', remote, trackingRefspec(remote, syncBranch));
     } catch (error) {
@@ -1408,7 +1408,7 @@ class SyncHandler extends BaseCommand {
     const spinner = this.output.spinner('Syncing with remote...');
     const summary: SyncSummary = emptySummary();
     const conflicts: ConflictEntry[] = [];
-    let unverifiedFetch: string | undefined;
+    let fetchResult: FullSyncFetchResult | undefined;
 
     try {
       // STEP 1: Commit local changes FIRST (before pulling)
@@ -1424,13 +1424,12 @@ class SyncHandler extends BaseCommand {
       }
 
       // STEP 2: Fetch remote
-      const fetch = await this.fetchForFullSync(syncBranch, remote);
-      if (fetch.status === 'unverified') {
-        unverifiedFetch = fetch.cause;
-        this.output.debug(`Could not verify remote after fetch failed: ${unverifiedFetch}`);
+      fetchResult = await this.fetchForFullSync(syncBranch, remote);
+      if (fetchResult.status === 'unverified') {
+        this.output.debug(`Could not verify remote after fetch failed: ${fetchResult.cause}`);
       }
 
-      if (fetch.status === 'ready') {
+      if (fetchResult.status === 'ready') {
         // Detect unrelated histories UP FRONT (post-fetch), before any merge or
         // conflict/retry work, so sync does no misleading work, diagnostics
         // point at the right phase, and pushWithRetry is never run against an
@@ -1586,10 +1585,15 @@ class SyncHandler extends BaseCommand {
         // current working branch (HEAD), not the tbd-sync branch.
         await this.showGitLogDebug('Commits sent', syncBranch, `-${aheadCommits}`);
       }
-    } else if (unverifiedFetch !== undefined) {
+    } else if (fetchResult?.status === 'unverified') {
       spinner.stop();
       throw new SyncError(
-        `Failed to fetch ${remote}/${syncBranch}: ${unverifiedFetch}\nRun tbd sync again to retry.`,
+        `Failed to fetch ${remote}/${syncBranch}: ${fetchResult.cause}\nRun tbd sync again to retry.`,
+      );
+    } else if (fetchResult?.status === 'absent') {
+      spinner.stop();
+      throw new SyncError(
+        `Remote branch ${remote}/${syncBranch} does not exist.\nRun tbd sync --push to publish the local sync branch.`,
       );
     } else {
       this.output.debug('No commits to push');
