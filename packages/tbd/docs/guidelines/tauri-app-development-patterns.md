@@ -1110,10 +1110,14 @@ became `uploadUpdaterJson`, `includeRelease`, `includeDebug`, and
 `.app.tar.gz` and `.sig` names now include the version, the `latest.json` download URLs
 changed form, and Tauri v1 and v2 prereleases are no longer supported.
 
+This publishing excerpt requires workflow-level `cache-mode: none`, effective in every
+release job. Follow [`release-engineering-rules`](release-engineering-rules.md) to
+separate normal validation and artifact production from publication authority.
+
+In validation CI, use `Swatinem/rust-cache` with `save-if` restricted to default-branch
+pushes and `cache-bin: false` to exclude installed tools in `$CARGO_HOME/bin`.
+
 ```yaml
-- uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-  with:
-    workspaces: src-tauri
 - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
   env:
     GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -1144,6 +1148,8 @@ A plain script calling `tauri build -- --locked` and uploading the `.dmg`,
 
 So a thin shell costs a few minutes per macOS job and a large Rust app tens of minutes;
 notarization cannot be cached, and its time depends on Apple’s queue.
+The heavy figure uses a warm cache.
+Release builds disable that cache and must budget for the cold path.
 Against a JavaScript-only pipeline this is a real multiple, and it is the cost that most
 surprises teams arriving from Electron.
 Locally, switching to the LLD linker is the single biggest win, taking one measured
@@ -1398,8 +1404,10 @@ Status on 2026-11-08, from crates.io, the `v3` branch, and the
   Reload, Back, Forward, zoom, Find, and the Edit items.
 - [ ] Re-measure Chromium-derived performance limits in WebKit before shipping on macOS.
 - [ ] Pin `ubuntu-22.04` in CI for WebKit compatibility.
-- [ ] Pin actions by commit SHA, cache Rust builds with `Swatinem/rust-cache`, and
-  expect notarization to stay uncached.
+- [ ] Pin actions by commit SHA. Cache Rust dependencies only in validation CI with
+  trusted default-branch saves, following
+  [`ci-and-gates-rules`](ci-and-gates-rules.md#make-caches-performance-only).
+  Keep release artifact builds and notarization uncached.
 - [ ] Test on real Linux hardware early if Linux matters.
 
 * * *

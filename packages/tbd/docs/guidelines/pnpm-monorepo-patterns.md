@@ -788,12 +788,18 @@ No NPM_TOKEN needed, no “Version Packages” PR workflow.
 
 **Release workflow** (`.github/workflows/release.yml`):
 
+Keep caching disabled for every release job.
+Follow [`release-engineering-rules`](release-engineering-rules.md) to separate normal
+validation and artifact production from publication authority in a production pipeline.
+
 ```yaml
 name: Release
 
 on:
   push:
     tags: ['v*']
+
+cache-mode: none
 
 permissions:
   contents: write
@@ -812,7 +818,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: pnpm
+          package-manager-cache: false
           registry-url: 'https://registry.npmjs.org'
 
       - run: pnpm install --frozen-lockfile
@@ -1241,6 +1247,8 @@ on:
   push:
     branches: [main]
 
+cache-mode: none
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -1252,7 +1260,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: pnpm
+          package-manager-cache: false
 
       - run: pnpm install --frozen-lockfile
       - run: pnpm format:check
@@ -1265,6 +1273,8 @@ jobs:
 **Multi-job CI with cross-platform testing** (recommended for CLI tools):
 
 ```yaml
+cache-mode: none
+
 jobs:
   test:
     name: Test (${{ matrix.os }})
@@ -1279,7 +1289,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: pnpm
+          package-manager-cache: false
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm test
@@ -1293,7 +1303,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: pnpm
+          package-manager-cache: false
       - run: pnpm install --frozen-lockfile
       - run: pnpm format:check
       - run: pnpm lint:check
@@ -1310,10 +1320,13 @@ jobs:
 - `actions/checkout@v6` requires Actions Runner v2.329.0+ (stores credentials under
   $RUNNER_TEMP)
 
-- `pnpm/action-setup@v6` includes built-in caching (no `version:` needed if
-  `packageManager` is set in `package.json`)
+- `pnpm/action-setup@v6` reads the version from `packageManager` in `package.json` when
+  `version:` is omitted.
+  Its pnpm-store cache is opt-in.
 
-- `actions/setup-node@v6` with `cache: pnpm` provides additional caching
+- These examples disable GitHub Actions caching.
+  For validation-only dependency caches with trusted default-branch saves, follow the
+  [cache pattern in `ci-and-gates-rules`](ci-and-gates-rules.md#make-caches-performance-only).
 
 - `--frozen-lockfile` ensures CI uses exact versions from lockfile
 
@@ -1337,12 +1350,18 @@ jobs:
 
 **`.github/workflows/release.yml`**:
 
+Keep caching disabled for every release job.
+Follow [`release-engineering-rules`](release-engineering-rules.md) to separate normal
+validation and artifact production from publication authority in a production pipeline.
+
 ```yaml
 name: Release
 
 on:
   push:
     branches: [main]
+
+cache-mode: none
 
 permissions:
   contents: write
@@ -1363,7 +1382,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: pnpm
+          package-manager-cache: false
           registry-url: 'https://registry.npmjs.org'
 
       - run: pnpm install --frozen-lockfile
