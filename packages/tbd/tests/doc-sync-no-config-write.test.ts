@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -176,13 +176,15 @@ describe('doc sync preserves tracked configuration', () => {
       const manualBase = join(root, '.tbd/doc-forks/base/reference/tbd-docs.md');
       const manual = await readFile(forkedManual, 'utf8');
       const base = await readFile(manualBase, 'utf8');
-      const previous = '# Bytes from a different document\n';
-      await writeFile(join(root, '.tbd/docs/references/tbd-docs.md'), previous);
+      const cachedManual = join(root, '.tbd/docs/references/tbd-docs.md');
+      const design = await readFile(join(root, '.tbd/docs/references/tbd-design.md'), 'utf8');
+      await writeFile(configPath, `${config}    references/tbd-docs.md: internal:tbd-design.md\n`);
+      tbd(['docs', 'sync']);
+      expect(await readFile(cachedManual, 'utf8')).toBe(design);
       await writeFile(
         configPath,
         `${config}    references/tbd-docs.md: internal:future-manual.md\n`,
       );
-      tbd(['docs', 'sync']);
       tbd(['docs', 'update', 'tbd-docs']);
       expect(await readFile(forkedManual, 'utf8')).toBe(manual);
       expect(await readFile(manualBase, 'utf8')).toBe(base);
@@ -191,7 +193,32 @@ describe('doc sync preserves tracked configuration', () => {
       await writeFile(configPath, config);
       const unverified = tbd(['docs', 'fork', 'tbd-docs', '--kind', 'reference', '--force'], 1);
       expect(unverified.stderr).toContain('cached source is unknown');
+      tbd(['docs', 'update', 'tbd-docs']);
       expect(await readFile(forkedManual, 'utf8')).toBe(manual);
+      expect(await readFile(manualBase, 'utf8')).toBe(base);
+
+      await writeFile(
+        configPath,
+        `${config}    references/tbd-docs.md: internal:future-manual.md\n`,
+      );
+      tbd(['docs', 'sync']);
+      expect(await readFile(cachedManual, 'utf8')).toBe(design);
+      await writeFile(configPath, config);
+      expect(
+        tbd(['docs', 'fork', 'tbd-docs', '--kind', 'reference', '--force'], 1).stderr,
+      ).toContain('cached source is unknown');
+      // Simulate a cache last populated by a client that did not record provenance.
+      for (const entry of await readdir(dirname(cachedManual))) {
+        if (entry.endsWith('.tbd-source')) {
+          await rm(join(dirname(cachedManual), entry));
+        }
+      }
+      expect(
+        tbd(['docs', 'fork', 'tbd-docs', '--kind', 'reference', '--force'], 1).stderr,
+      ).toContain('cached source is unknown');
+      tbd(['docs', 'update', 'tbd-docs']);
+      expect(await readFile(forkedManual, 'utf8')).toBe(manual);
+      expect(await readFile(manualBase, 'utf8')).toBe(base);
       tbd(['docs', 'sync']);
       tbd(['docs', 'fork', 'tbd-docs', '--kind', 'reference', '--force']);
       expect(await readFile(forkedManual, 'utf8')).toBe(manual);

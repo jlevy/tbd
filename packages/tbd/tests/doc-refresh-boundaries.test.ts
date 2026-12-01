@@ -3,8 +3,15 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 
-import { DocSync, internalDocExists, syncDocsWithDefaults } from '../src/file/doc-sync.js';
+import {
+  DocSync,
+  internalDocExists,
+  resolveEffectiveDocs,
+  syncDocsWithDefaults,
+} from '../src/file/doc-sync.js';
 import { initConfig, readLocalState, updateLocalState } from '../src/file/config.js';
+import { DocCache } from '../src/file/doc-cache.js';
+import { cachedDocSource } from '../src/cli/lib/doc-serve.js';
 
 let root: string;
 beforeEach(async () => {
@@ -38,6 +45,9 @@ it('preserves a case alias only when the alternate spelling denotes the same fil
     () => true,
     () => false,
   );
+  const resolved = await resolveEffectiveDocs(root, { [upper]: 'internal:tbd-docs.md' });
+  const resolvedPath = isAlias ? lower : upper;
+  expect(resolved.files[resolvedPath]).toBe('internal:tbd-docs.md');
 
   const result = await new DocSync(root, {}).sync({ retain: [upper] });
   if (isAlias) {
@@ -47,6 +57,22 @@ it('preserves a case alias only when the alternate spelling denotes the same fil
     expect(result.removed).toEqual([lower]);
     await expect(readFile(docPath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
   }
+
+  const configured = { [upper]: 'internal:tbd-docs.md' };
+  const configPath = join(root, '.tbd/config.yml');
+  const config = await readFile(configPath, 'utf8');
+  await writeFile(
+    configPath,
+    `${config}\ndocs_cache:\n  files:\n    ${upper}: internal:tbd-docs.md\n`,
+  );
+  expect((await syncDocsWithDefaults(root)).success).toBe(true);
+  const cache = new DocCache(['.tbd/docs/guidelines'], root);
+  await cache.load({ skipAutoSync: true });
+  const doc = cache.list().find((entry) => entry.name.toLowerCase() === 'newer-doc');
+  expect(doc?.path).toBe(join(root, '.tbd/docs', resolvedPath));
+  expect(cachedDocSource(root, (await resolveEffectiveDocs(root, configured)).files, doc!)).toBe(
+    'internal:tbd-docs.md',
+  );
 });
 
 it('rejects non-cache destinations while continuing an ordinary cache write', async () => {

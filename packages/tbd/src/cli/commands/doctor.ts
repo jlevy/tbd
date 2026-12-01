@@ -2340,7 +2340,10 @@ class DoctorHandler extends BaseCommand {
     if (!this.config) {
       return { complete: false, unavailable };
     }
-    const { files, unbundled } = await resolveEffectiveDocs(this.config.docs_cache?.files);
+    const { files, unbundled } = await resolveEffectiveDocs(
+      this.cwd,
+      this.config.docs_cache?.files,
+    );
     const lookupPaths = [...CACHE_SHORTCUT_PATHS, ...CACHE_GUIDELINES_PATHS];
     const unbundledPaths = new Set(unbundled);
     for (const destination of [...Object.keys(files), ...unbundled]) {

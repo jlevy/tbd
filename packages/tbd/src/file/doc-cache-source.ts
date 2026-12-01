@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { lstat } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 
 import { readBoundedRegularFileBytes, writeRegularFileAtomically } from './bounded-file.js';
@@ -14,31 +14,28 @@ function digest(content: string): string {
   return createHash('sha256').update(content).digest('hex');
 }
 
-/** A retained copy has unknown provenance until a refresh verifies its bytes. */
-export async function markRetainedDocSource(docPath: string): Promise<void> {
-  await writeRegularFileAtomically(sourceRecordPath(docPath), '{}');
+/** Remove the source record when pruning its cached document. */
+export async function removeDocSourceRecord(docPath: string): Promise<void> {
+  await rm(sourceRecordPath(docPath), { force: true });
 }
 
-/** Update provenance for a document that was previously retained. */
-export async function verifyRetainedDocSource(
+/** Record the source and content of a document fetched during refresh. */
+export async function verifyDocSource(
   docPath: string,
   source: string,
   content: string,
 ): Promise<void> {
-  const path = sourceRecordPath(docPath);
-  try {
-    await lstat(path);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      return;
-    }
-    throw error;
+  if ((await readDocSourceRecord(docPath, content)) === source) {
+    return;
   }
-  await writeRegularFileAtomically(path, JSON.stringify({ source, digest: digest(content) }));
+  await writeRegularFileAtomically(
+    sourceRecordPath(docPath),
+    JSON.stringify({ source, digest: digest(content) }),
+  );
 }
 
-/** Undefined means no retention record. Null means a record cannot verify these bytes. */
-export async function readRetainedDocSource(
+/** Undefined means no source record. Null means a record cannot verify these bytes. */
+export async function readDocSourceRecord(
   docPath: string,
   content: string,
 ): Promise<string | null | undefined> {

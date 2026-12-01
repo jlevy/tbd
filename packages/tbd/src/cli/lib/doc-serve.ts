@@ -99,7 +99,7 @@ export function servedEntryFor(
   kind: ForkKind,
   doc: ServedDocLike,
   manifest: Awaited<ReturnType<typeof readForkManifest>>,
-  files: Record<string, string> | undefined,
+  files: Record<string, string>,
   localDirs: string[] = [],
 ): ServedEntryInfo {
   const fork = findFork(manifest, doc.name, kind);
@@ -139,14 +139,14 @@ export function servedEntryFor(
 /** Load the shared context servedEntryFor needs (manifest + config maps). */
 export async function loadServeContext(tbdRoot: string): Promise<{
   manifest: Awaited<ReturnType<typeof readForkManifest>>;
-  files: Record<string, string> | undefined;
+  files: Record<string, string>;
   localDirs: string[];
 }> {
   const manifest = await readForkManifest(tbdRoot);
   const config = await readConfig(tbdRoot);
   return {
     manifest,
-    files: (await resolveEffectiveDocs(config.docs_cache?.files)).files,
+    files: (await resolveEffectiveDocs(tbdRoot, config.docs_cache?.files)).files,
     localDirs: sanitizeLocalDirs(config.docs_cache?.local_dirs),
   };
 }
@@ -154,11 +154,11 @@ export async function loadServeContext(tbdRoot: string): Promise<{
 /** Available sources only: retained unavailable bytes have unknown provenance. */
 export function cachedDocSource(
   tbdRoot: string,
-  files: Record<string, string> | undefined,
+  files: Record<string, string>,
   doc: Pick<ServedDocLike, 'path' | 'cacheSource'>,
 ): string | undefined {
   const cacheRoot = join(tbdRoot, TBD_DOCS_DIR);
   const rel = relative(cacheRoot, doc.path).split(sep).join('/');
-  const configured = files && Object.hasOwn(files, rel) ? files[rel] : undefined;
-  return doc.cacheSource === undefined || doc.cacheSource === configured ? configured : undefined;
+  const configured = Object.hasOwn(files, rel) ? files[rel] : undefined;
+  return doc.cacheSource === configured ? configured : undefined;
 }

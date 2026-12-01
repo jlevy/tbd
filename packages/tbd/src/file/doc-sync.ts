@@ -23,7 +23,7 @@ import {
   writeRegularFileAtomically,
 } from './bounded-file.js';
 import { assertSafeManagedArtifactTarget } from '../cli/lib/managed-artifact.js';
-import { markRetainedDocSource, verifyRetainedDocSource } from './doc-cache-source.js';
+import { removeDocSourceRecord, verifyDocSource } from './doc-cache-source.js';
 
 /** One portable, cache-relative identity for configuration, retention and writes. */
 export function normalizeDocCachePath(path: string): string {
@@ -345,13 +345,7 @@ export class DocSync {
     }
     const retainedPaths = new Set<string>();
     const files = new Map<string, string>();
-    const caseVariants = new Map<string, string[]>();
-    for (const path of currentPaths) {
-      const key = path.toLowerCase();
-      const variants = caseVariants.get(key) ?? [];
-      variants.push(path);
-      caseVariants.set(key, variants);
-    }
+    const caseVariants = groupCachePathSpellings(currentPaths);
     for (const [path, source] of Object.entries(this.config)) {
       try {
         const destination = await this.cacheDestination(path, currentPaths, caseVariants);
@@ -367,11 +361,6 @@ export class DocSync {
         const destination = await this.cacheDestination(path, currentPaths, caseVariants);
         retainedPaths.add(destination);
         files.delete(destination);
-        if (!options.dryRun && currentPaths.has(destination)) {
-          const fullPath = join(this.docsDir, destination);
-          await assertSafeManagedArtifactTarget(fullPath, { projectRoot: this.tbdRoot });
-          await markRetainedDocSource(fullPath);
-        }
       } catch (error) {
         result.errors.push({ path, error: (error as Error).message });
         result.success = false;
@@ -437,8 +426,8 @@ export class DocSync {
             }
             (exists ? result.updated : result.added).push(destPath);
           }
-          if (!options.dryRun) {
-            await verifyRetainedDocSource(fullPath, sourceStr, content);
+          if (!options.dryRun && destPath.endsWith('.md')) {
+            await verifyDocSource(fullPath, sourceStr, content);
           }
         } catch (err) {
           const message = (err as Error).message;
@@ -466,6 +455,7 @@ export class DocSync {
             const path = join(this.docsDir, existingPath);
             await assertSafeManagedArtifactTarget(path, { projectRoot: this.tbdRoot });
             await rm(path);
+            await removeDocSourceRecord(path);
           }
           result.removed.push(existingPath);
         } catch (err) {
@@ -478,6 +468,36 @@ export class DocSync {
       }
     }
 
+    return result;
+  }
+
+  /** Resolve configured and bundled paths against the same directory entries used by sync. */
+  async canonicalizeConfig(
+    ...configs: Record<string, string>[]
+  ): Promise<Record<string, string>[]> {
+    let currentPaths: Set<string>;
+    try {
+      currentPaths = await this.getCurrentState();
+    } catch {
+      // A regular sync reports the invalid cache root. Read-only callers keep the
+      // original mappings so documentation outside the cache still works.
+      return configs;
+    }
+    const variants = groupCachePathSpellings(currentPaths);
+    const result: Record<string, string>[] = [];
+    for (const config of configs) {
+      const files = new Map<string, string>();
+      for (const [path, source] of Object.entries(config)) {
+        let destination = path;
+        try {
+          destination = await this.cacheDestination(path, currentPaths, variants);
+        } catch {
+          // Invalid entries stay in the map so sync can report them.
+        }
+        files.set(destination, source);
+      }
+      result.push(Object.fromEntries(files));
+    }
     return result;
   }
 
@@ -520,6 +540,17 @@ export class DocSync {
   async status(): Promise<SyncResult> {
     return this.sync({ dryRun: true });
   }
+}
+
+function groupCachePathSpellings(paths: Set<string>): Map<string, string[]> {
+  const variants = new Map<string, string[]>();
+  for (const path of paths) {
+    const key = path.toLowerCase();
+    const known = variants.get(key) ?? [];
+    known.push(path);
+    variants.set(key, known);
+  }
+  return variants;
 }
 
 // =============================================================================
@@ -759,10 +790,15 @@ export async function partitionUnbundledInternals(
  * Resolve the docs this client can sync. Configured sources override the bundle.
  */
 export async function resolveEffectiveDocs(
+  tbdRoot: string,
   configuredFiles: Record<string, string> | undefined,
 ): Promise<{ files: Record<string, string>; unbundled: string[] }> {
-  const defaults = await generateDefaultDocCacheConfig();
-  return partitionUnbundledInternals(mergeDocCacheConfig(configuredFiles, defaults));
+  const bundled = await generateDefaultDocCacheConfig();
+  const [defaults = bundled, configured] = await new DocSync(tbdRoot, {}).canonicalizeConfig(
+    bundled,
+    configuredFiles ?? {},
+  );
+  return partitionUnbundledInternals(mergeDocCacheConfig(configured, defaults));
 }
 
 /** Format a one-line warning for explicit sync and background cache refreshes. */
@@ -788,9 +824,12 @@ export async function syncDocsWithDefaults(
   options: SyncDocsOptions = {},
 ): Promise<SyncDocsResult> {
   const config = await readConfig(tbdRoot);
-  const { files, unbundled } = await resolveEffectiveDocs(config.docs_cache?.files);
+  const { files, unbundled } = await resolveEffectiveDocs(tbdRoot, config.docs_cache?.files);
   const docSync = new DocSync(tbdRoot, files);
-  const syncResult = await docSync.sync({ dryRun: options.dryRun, retain: unbundled });
+  const syncResult = await docSync.sync({
+    dryRun: options.dryRun,
+    retain: unbundled,
+  });
 
   if (!options.dryRun) {
     try {

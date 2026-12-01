@@ -22,7 +22,7 @@ import {
 } from './doc-sync.js';
 import { VERSION } from '../cli/lib/version.js';
 import { TBD_DOCS_DIR } from '../lib/paths.js';
-import { DOC_CACHE_SOURCE_SUFFIX, readRetainedDocSource } from './doc-cache-source.js';
+import { DOC_CACHE_SOURCE_SUFFIX, readDocSourceRecord } from './doc-cache-source.js';
 import { estimateTokens } from '../lib/format-utils.js';
 import { hasMarkdownFrontmatter, parseMarkdownMatter } from '../utils/gray-matter.js';
 
@@ -70,7 +70,7 @@ export interface DocFrontmatter {
 export interface CachedDoc {
   /** Full filesystem path to the document */
   path: string;
-  /** Source verified by a retention record. Null denotes unknown provenance. */
+  /** Source verified for the loaded bytes. Null denotes unknown provenance. */
   cacheSource?: string | null;
   /** Filename without extension (used for lookups) */
   name: string;
@@ -259,7 +259,7 @@ export class DocCache {
         const sizeBytes = Buffer.byteLength(content, 'utf-8');
         const approxTokens = estimateTokens(content);
         const cacheSource = hasSourceRecords
-          ? await readRetainedDocSource(filePath, content)
+          ? await readDocSourceRecord(filePath, content)
           : undefined;
 
         const doc: CachedDoc = {

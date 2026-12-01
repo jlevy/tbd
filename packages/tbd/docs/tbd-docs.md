@@ -1911,7 +1911,8 @@ It writes only the local cache and sync timestamp, preserving `.tbd/config.yml`.
 `internal:` source that this version lacks is skipped with a warning.
 The entry stays in config and any cached copy remains available.
 The inventory uses the cache path when the source is unknown.
-Forking the doc requires a refresh with a tbd version that has the source.
+Forking or updating a fork requires a cache refresh that verifies the source, including
+when the cache was created by an older tbd that did not record provenance.
 `tbd docs add` explicitly records a source in `docs_cache.files`.
 
 Two further `docs_cache` keys:

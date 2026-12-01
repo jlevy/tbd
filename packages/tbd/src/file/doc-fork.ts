@@ -359,13 +359,11 @@ export async function computeForkDriftSummary(
       caches.set(entry.kind, cache);
     }
     const cached = cache.get(entry.name)?.doc;
-    const hasUpstream =
-      cached && (cached.cacheSource === undefined || cached.cacheSource === entry.source);
     const status = await forkStatusFor(
       tbdRoot,
       forkDir,
       entry,
-      hasUpstream ? cached.content : null,
+      cached?.cacheSource === entry.source ? cached.content : null,
     );
     if (status.customized) {
       summary.customized++;

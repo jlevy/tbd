@@ -106,7 +106,7 @@ async function buildKindCache(
 
 function forkUpstream(
   tbdRoot: string,
-  files: Record<string, string> | undefined,
+  files: Record<string, string>,
   entry: ForkEntry,
   cache: DocCache,
 ): string | null {
@@ -128,7 +128,7 @@ class DocsForkHandler extends BaseCommand {
     await this.execute(async () => {
       const tbdRoot = await requireInit();
       const config = await readConfig(tbdRoot);
-      const files = (await resolveEffectiveDocs(config.docs_cache?.files)).files;
+      const { files } = await resolveEffectiveDocs(tbdRoot, config.docs_cache?.files);
 
       const targets = await this.resolveTargets(tbdRoot, files, names, options);
       if (targets.length === 0) {
@@ -204,7 +204,7 @@ class DocsForkHandler extends BaseCommand {
 
   private async resolveTargets(
     tbdRoot: string,
-    files: Record<string, string> | undefined,
+    files: Record<string, string>,
     names: string[],
     options: ForkOptions,
   ): Promise<ResolvedDoc[]> {
