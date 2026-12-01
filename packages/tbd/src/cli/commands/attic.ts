@@ -21,7 +21,7 @@ import { now } from '../../utils/time-utils.js';
 import type { AtticEntry } from '../../lib/types.js';
 import { AtticEntrySchema } from '../../lib/schemas.js';
 import { loadDataContext, withDataSyncContext } from '../lib/data-context.js';
-import { writeAtticEntryFile } from '../../file/attic-entry.js';
+import { AMBIGUOUS_REVIEW_REBLOCK, writeAtticEntryFile } from '../../file/attic-entry.js';
 
 /** Parse attic entry filename into its filterable components. */
 export function parseAtticFilename(
@@ -50,6 +50,24 @@ export function decodeAtticTextValue(value: string): string | null {
     return typeof decoded === 'string' || decoded === null ? decoded : value;
   } catch {
     return value;
+  }
+}
+
+/** Recover a synthesized result from the f08 archive without changing its wire fields. */
+export function isReviewReblock(entry: Pick<AtticEntry, 'field' | 'lost_value'>): boolean {
+  if (entry.field !== 'review_lifecycle') {
+    return false;
+  }
+  try {
+    const decoded: unknown = JSON.parse(entry.lost_value);
+    return (
+      decoded !== null &&
+      typeof decoded === 'object' &&
+      'review_conflict' in decoded &&
+      decoded.review_conflict === AMBIGUOUS_REVIEW_REBLOCK
+    );
+  } catch {
+    return false;
   }
 }
 
@@ -157,7 +175,7 @@ class AtticListHandler extends BaseCommand {
         : formatDisplayId(e.entity_id, mapping, prefix),
       timestamp: e.timestamp,
       field: e.field,
-      winner: e.winner_source,
+      winner: isReviewReblock(e) ? 'reblocked' : e.winner_source,
     }));
 
     this.output.data(output, () => {
@@ -205,12 +223,18 @@ class AtticShowHandler extends BaseCommand {
       ? formatDebugId(entry.entity_id, mapping, prefix)
       : formatDisplayId(entry.entity_id, mapping, prefix);
 
-    this.output.data(entry, () => {
+    const reblocked = isReviewReblock(entry);
+    const output = reblocked ? { ...entry, winner_source: null, outcome: 'reblocked' } : entry;
+    this.output.data(output, () => {
       const colors = this.output.getColors();
       console.log(`${colors.bold('Entity:')} ${displayId}`);
       console.log(`${colors.bold('Timestamp:')} ${entry.timestamp}`);
       console.log(`${colors.bold('Field:')} ${entry.field}`);
-      console.log(`${colors.bold('Winner:')} ${entry.winner_source}`);
+      if (reblocked) {
+        console.log(`${colors.bold('Outcome:')} Conservative reblock`);
+      } else {
+        console.log(`${colors.bold('Winner:')} ${entry.winner_source}`);
+      }
       console.log(`${colors.bold('Loser:')} ${entry.loser_source}`);
       console.log('');
       console.log(colors.bold('Lost value:'));

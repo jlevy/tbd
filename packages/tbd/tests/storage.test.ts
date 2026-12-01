@@ -3,11 +3,25 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { mkdtemp, rm, readFile, writeFile as fsWriteFile, mkdir } from 'node:fs/promises';
+import {
+  mkdtemp,
+  rm,
+  readFile,
+  writeFile as fsWriteFile,
+  mkdir,
+  symlink,
+  readdir,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { writeFile } from 'atomically';
-import { readIssue, writeIssue, listIssues, deleteIssue } from '../src/file/storage.js';
+import {
+  readIssue,
+  writeIssue,
+  listIssues,
+  deleteIssue,
+  readIssueSnapshot,
+} from '../src/file/storage.js';
 import { ISSUE_TITLE_MAX_LENGTH } from '../src/lib/schemas.js';
 import type { Issue } from '../src/lib/types.js';
 import { TEST_ULIDS, testId } from './test-helpers.js';
@@ -293,4 +307,75 @@ describe('deleteIssue', () => {
     // Should not throw (valid ID format but doesn't exist)
     await expect(deleteIssue(tempDir, testId(TEST_ULIDS.ULID_9))).resolves.toBeUndefined();
   });
+});
+
+describe('conditional issue publication', () => {
+  let dir: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'tbd-selected-file-'));
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('replaces an unchanged selected entry and cleans temporary files', async () => {
+    const issue = makeIssue();
+    await writeIssue(dir, issue);
+    const snapshot = await readIssueSnapshot(dir, issue.id, 1024 * 1024);
+    await writeIssue(dir, { ...snapshot.issue, review: 'pending' }, snapshot);
+    expect((await readIssue(dir, issue.id)).review).toBe('pending');
+    expect(await readdir(join(dir, 'issues'))).toEqual([`${issue.id}.md`]);
+  });
+
+  it('does not publish output that exceeds the selected input byte limit', async () => {
+    const issue = makeIssue();
+    await writeIssue(dir, issue);
+    const path = join(dir, 'issues', `${issue.id}.md`);
+    const original = await readFile(path, 'utf-8');
+    const snapshot = await readIssueSnapshot(dir, issue.id, Buffer.byteLength(original) + 1);
+    await expect(
+      writeIssue(dir, { ...snapshot.issue, notes: 'Additional review context' }, snapshot),
+    ).rejects.toThrow('Serialized issue exceeds');
+    expect(await readFile(path, 'utf-8')).toBe(original);
+    expect(await readdir(join(dir, 'issues'))).toEqual([`${issue.id}.md`]);
+  });
+
+  it('refuses to overwrite an intervening edit and cleans temporary files', async () => {
+    const issue = makeIssue();
+    await writeIssue(dir, issue);
+    const snapshot = await readIssueSnapshot(dir, issue.id, 1024 * 1024);
+    await writeIssue(dir, { ...issue, title: 'Intervening edit' });
+    await expect(
+      writeIssue(dir, { ...snapshot.issue, review: 'pending' }, snapshot),
+    ).rejects.toThrow(/changed|exceeds/);
+    expect((await readIssue(dir, issue.id)).title).toBe('Intervening edit');
+    expect(await readdir(join(dir, 'issues'))).toEqual([`${issue.id}.md`]);
+  });
+
+  it.skipIf(process.platform === 'win32')('rejects a linked issue directory', async () => {
+    const issue = makeIssue();
+    await mkdir(join(dir, 'real-issues'));
+    await symlink(join(dir, 'real-issues'), join(dir, 'issues'));
+    await expect(readIssueSnapshot(dir, issue.id, 1024)).rejects.toThrow('real directory');
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'revalidates a selected entry replaced with a link before publication',
+    async () => {
+      const issue = makeIssue();
+      await writeIssue(dir, issue);
+      const snapshot = await readIssueSnapshot(dir, issue.id, 1024 * 1024);
+      const path = join(dir, 'issues', `${issue.id}.md`);
+      const fixture = join(dir, 'fixture.md');
+      const original = await readFile(path, 'utf-8');
+      await fsWriteFile(fixture, original);
+      await rm(path);
+      await symlink(fixture, path);
+      await expect(
+        writeIssue(dir, { ...snapshot.issue, review: 'pending' }, snapshot),
+      ).rejects.toThrow('regular file');
+      expect(await readFile(fixture, 'utf-8')).toBe(original);
+      expect(await readdir(join(dir, 'issues'))).toEqual([`${issue.id}.md`]);
+    },
+  );
 });

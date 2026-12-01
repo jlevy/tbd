@@ -151,6 +151,7 @@ $ tbd stats --json
   "total": 5,
   "active": 5,
   "closed": 0,
+  "pendingReview": 0,
   "byStatus": {
     "open": 5,
     "in_progress": 0,
@@ -392,6 +393,7 @@ $ tbd sync --status
 
 ```console
 $ tbd sync --status --issues --json
+{"remoteChecked":false,"reason":[..]}
 {
 ...
 }

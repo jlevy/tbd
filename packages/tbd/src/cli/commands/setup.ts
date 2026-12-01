@@ -41,6 +41,7 @@ import {
   markWelcomeSeen,
 } from '../../file/config.js';
 import { syncDocsWithDefaults } from '../../file/doc-sync.js';
+import { previewDocSync, printDocSyncWarnings } from '../lib/docs-sync-output.js';
 import { PINNED_NPM_VERSION, VERSION } from '../lib/version.js';
 import { tbdUpgradeAdvice } from '../../lib/install-advice.js';
 import {
@@ -53,10 +54,6 @@ import {
   DEFAULT_TEMPLATE_PATHS,
   DEFAULT_REFERENCE_PATHS,
   FORK_DIR,
-  TBD_SHORTCUTS_SYSTEM,
-  TBD_SHORTCUTS_STANDARD,
-  TBD_GUIDELINES_DIR,
-  TBD_TEMPLATES_DIR,
   resolveSharedTbdPaths,
 } from '../../lib/paths.js';
 import {
@@ -101,7 +98,9 @@ import {
   type ManagedBlockLocation,
 } from '../lib/managed-artifact.js';
 import {
+  POLICIES,
   POLICY_BLOCK_VERSION,
+  POLICY_NAMES,
   PolicyBlockError,
   RECOMMENDED_GRANTS,
   displayPolicyValue,
@@ -306,6 +305,12 @@ actions rather than telling them to run commands.
   \`github-stacked-prs\` is granted; otherwise propose separate PRs.
   A PR that is already stacked keeps its stack handling either way.
   Chained branch bases are not a formal stack.
+- When \`pr-delivery\` is \`autonomous\` and \`github-editing\` is granted, a request for a
+  change is also the request for its pull request: deliver it without asking, as a layer
+  on a GitHub-native stack when it builds on an unmerged PR and \`github-stacked-prs\` is
+  granted (or the user asked for a stack), and otherwise as a standalone PR. Merging
+  stays under \`github-merge\`. Without \`github-editing\`, ask before the first push; with
+  any other \`pr-delivery\` value, ask before opening a PR the user did not request.
 - Track all work as beads: \`tbd create\`, \`tbd ready\`, \`tbd start\`, \`tbd close\`, and
   \`tbd sync\`.
 - Before editing a bead, pull and re-read it, run \`tbd start <id>\`, then run \`tbd sync\`
@@ -3136,11 +3141,7 @@ class SetupAutoHandler extends BaseCommand {
     }
   }
 
-  /**
-   * Sync docs using syncDocsWithDefaults.
-   * Uses the shared function that merges bundled defaults, prunes stale entries,
-   * syncs files, and updates config.
-   */
+  /** Refresh the local docs cache using the bundled and configured sources. */
   private async syncDocs(cwd: string): Promise<void> {
     const colors = this.output.getColors();
 
@@ -3149,44 +3150,15 @@ class SetupAutoHandler extends BaseCommand {
       return;
     }
 
-    // Ensure docs directories exist
-    if (!this.ctx.dryRun) {
-      await mkdir(join(cwd, TBD_SHORTCUTS_SYSTEM), { recursive: true });
-      await mkdir(join(cwd, TBD_SHORTCUTS_STANDARD), { recursive: true });
-      await mkdir(join(cwd, TBD_GUIDELINES_DIR), { recursive: true });
-      await mkdir(join(cwd, TBD_TEMPLATES_DIR), { recursive: true });
-    }
-
-    // Use shared sync function that handles:
-    // - Merging bundled defaults with user config
-    // - Pruning stale internal entries
-    // - Syncing files to .tbd/docs/
-    // - Writing config if changed
-    // - Updating last_doc_sync_at in state
     const result = await syncDocsWithDefaults(cwd, { dryRun: this.ctx.dryRun });
 
     if (this.ctx.dryRun) {
-      if (
-        result.configChanged ||
-        result.added.length > 0 ||
-        result.updated.length > 0 ||
-        result.removed.length > 0 ||
-        result.pruned.length > 0
-      ) {
-        this.output.dryRun('Would sync docs to .tbd/docs/', {
-          added: result.added.length,
-          updated: result.updated.length,
-          removed: result.removed.length,
-          pruned: result.pruned.length,
-          configChanged: result.configChanged,
-        });
+      const { pending, counts } = previewDocSync(result);
+      if (pending) {
+        this.output.dryRun('Would sync docs to .tbd/docs/', counts);
       }
+      printDocSyncWarnings(this.output, result);
       return;
-    }
-
-    // Report sync results
-    if (result.configChanged) {
-      console.log(colors.dim('Updated docs_cache config'));
     }
 
     const total = result.added.length + result.updated.length;
@@ -3196,14 +3168,7 @@ class SetupAutoHandler extends BaseCommand {
     if (result.removed.length > 0) {
       console.log(colors.dim(`Removed ${result.removed.length} outdated doc(s)`));
     }
-    if (result.pruned.length > 0) {
-      console.log(colors.dim(`Pruned ${result.pruned.length} stale config entry/entries`));
-    }
-    if (result.errors.length > 0) {
-      for (const { path, error } of result.errors) {
-        console.log(colors.warn(`Warning: ${path}: ${error}`));
-      }
-    }
+    printDocSyncWarnings(this.output, result);
   }
 
   /**
@@ -3266,9 +3231,20 @@ class SetupAutoHandler extends BaseCommand {
       if (plan.added.length === 0) {
         console.log('  Every recommended policy is already answered; nothing recorded.');
       }
-      if (!plan.grants.some((grant) => grant.name === 'linear')) {
+      // Policies without a recommendation (linear, pr-delivery) are opt-in: the
+      // recommended set never records them, so the setup process asks about each.
+      const separate = POLICY_NAMES.filter(
+        (name) =>
+          POLICIES[name].recommended === null && !plan.grants.some((grant) => grant.name === name),
+      );
+      if (separate.length === 1) {
         console.log(
-          '  linear is not in the recommended set and stays unanswered; ask the user separately.',
+          `  ${separate[0]} is not in the recommended set and stays unanswered; ask the user separately.`,
+        );
+      } else if (separate.length > 1) {
+        const names = new Intl.ListFormat('en', { type: 'conjunction' }).format(separate);
+        console.log(
+          `  ${names} are not in the recommended set and stay unanswered; ask the user about each separately.`,
         );
       }
       if (plan.added.some((grant) => grant.name.startsWith('github-'))) {

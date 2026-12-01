@@ -15,22 +15,24 @@ before: |
   git add README.md
   git commit -m "Initial commit"
   tbd setup --auto --prefix=up --quiet
+  cp .tbd/docs/guidelines/python-rules.md upstream-python.md
+  tbd docs add ./upstream-python.md --kind guideline --name python-rules
   tbd docs fork python-rules
 ---
 # tbd docs update: Upgrade/Merge Golden Test
 
-Simulates a tbd upgrade by editing the gitignored cache copy (the upstream), then
-exercises `tbd docs update` across the refresh, clean-merge, and conflict paths.
+Changes a local upstream source and refreshes the cache, then exercises
+`tbd docs update` across the refresh, clean-merge, and conflict paths.
 The decision table itself is covered exhaustively by the `fork-update` unit tests.
 
 * * *
 
 ## Unmodified fork + upstream change → refresh
 
-# Test: simulate an upstream change to the cache copy
+# Test: refresh the cache from the changed source
 
 ```console
-$ printf '\n<!-- UPSTREAM CHANGE -->\n' >> .tbd/docs/guidelines/python-rules.md
+$ printf '\n<!-- UPSTREAM CHANGE -->\n' >> upstream-python.md && tbd docs sync --quiet
 ? 0
 ```
 
@@ -57,7 +59,7 @@ $ perl -pi -e '$_ = "<!-- FORK FIRST LINE -->\n" if $. == 1' docs/tbd/guidelines
 # Test: change the same line upstream
 
 ```console
-$ perl -pi -e '$_ = "<!-- UPSTREAM FIRST LINE -->\n" if $. == 1' .tbd/docs/guidelines/python-rules.md
+$ perl -pi -e '$_ = "<!-- UPSTREAM FIRST LINE -->\n" if $. == 1' upstream-python.md && tbd docs sync --quiet
 ? 0
 ```
 
@@ -88,7 +90,7 @@ Updated 1 forked doc(s):
 ```console
 $ tbd docs status
 NAME          KIND       STATE       SOURCE
-python-rules  guideline  conflicted  internal:guidelines/python-rules.md
+python-rules  guideline  conflicted  ./upstream-python.md
 
 1 forked: 1 customized, 1 conflict pending
 ? 0

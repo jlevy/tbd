@@ -127,6 +127,9 @@ Then order the work:
 - **Parallel work goes in separate worktrees,** one per PR or branch, created by the
   coordinator. Bead data is shared by every worktree of a clone, so sub-agents in
   different worktrees see the same beads.
+- **Collaborators who choose their own beads,** rather than receiving bounded
+  assignments from the coordinator, follow `tbd shortcut coordinate-collaborators`. It
+  defines distinct acting names, claim checks, and explicit takeover.
 - **Parallel writers in one checkout** are acceptable only with disjoint write sets and
   the coordinator as the only committer.
   Only one of them runs tests or builds that regenerate shared outputs (such as a
@@ -241,6 +244,11 @@ Each brief states:
   A sub-agent cannot hold a session confirmation, which happens in the conversation with
   the user, and the merge gate and the merge stay with the coordinator (steps 5 and 6 of
   `tbd shortcut review-and-merge-prs`), so a merge is not delegated.
+  Under `pr-delivery: autonomous` with `github-editing` granted, a writer’s brief says
+  that its deliverable is a PR and that it pushes, opens the PR, links the stack, and
+  updates the layers above without asking; the grant is the user’s standing
+  authorization, which the sub-agent can confirm with `tbd policy show`, and it covers
+  no merge.
 - **Report:** the fields the coordinator needs, such as URLs, SHAs, review letters, bead
   IDs, dispositions, CI run IDs, and changed files, condensed to a page or two.
   Ask for evidence rather than assertions: the commands it ran and their results, not

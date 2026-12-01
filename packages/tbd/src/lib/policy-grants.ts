@@ -1,5 +1,5 @@
 /**
- * Agent policy grants: the schema of the seven policies and their custom-value
+ * Agent policy grants: the schema of the eight policies and their custom-value
  * grammar, the policy block inside the AGENTS.md tbd block (parser, renderer,
  * insertion), and effective grants read from the default branch.
  *
@@ -24,6 +24,7 @@ import {
   integrationFormatNumber,
   parseManagedIntegrationFormat,
 } from '../cli/lib/managed-artifact.js';
+import { stripControlCharacters } from './format-utils.js';
 import { AGENTS_MD_REL, AGENT_INTEGRATION_FORMAT } from './integration-paths.js';
 import { tbdUpgradeAdvice } from './install-advice.js';
 
@@ -31,7 +32,11 @@ import { tbdUpgradeAdvice } from './install-advice.js';
 // Schema
 // =============================================================================
 
-/** The seven policies, in the order of the guideline's table. */
+/**
+ * The eight policies, in the order of the guideline's table, which is the order tbd
+ * writes grant lines in. A policy added in a release goes last: an older tbd writes
+ * names it does not know after the ones it does, so both write the same order.
+ */
 export const POLICY_NAMES = [
   'github-workflows',
   'github-editing',
@@ -40,6 +45,7 @@ export const POLICY_NAMES = [
   'subagents',
   'pr-review-requirements',
   'linear',
+  'pr-delivery',
 ] as const;
 
 export type PolicyName = (typeof POLICY_NAMES)[number];
@@ -145,6 +151,21 @@ export const POLICIES: Readonly<Record<PolicyName, PolicyDefinition>> = {
     grantValue: 'epics',
     revokeValue: 'not-granted',
     summary: 'syncing beads with Linear over the named selection',
+  },
+  // Opt-in, like linear: outside the recommended set and asked separately. It decides
+  // whether requested work is delivered as a PR without a confirmation step, not
+  // whether an agent may open PRs at all (github-editing) or build a new stack
+  // (github-stacked-prs), so `autonomous` acts only with github-editing granted.
+  // Asking is the fail-closed value, so an unanswered or revoked policy asks.
+  'pr-delivery': {
+    name: 'pr-delivery',
+    values: ['ask', 'autonomous'],
+    grammar: null,
+    recommended: null,
+    unansweredValue: 'ask',
+    grantValue: 'autonomous',
+    revokeValue: 'ask',
+    summary: 'delivering requested work as a PR without asking first',
   },
 };
 
@@ -1180,7 +1201,7 @@ function withPolicyBlockLf(agentsMd: string, block: string): string {
 /** What one policy is for agents, from one reading of a block. */
 export interface PolicyStatus {
   name: string;
-  /** One of the seven policies this tbd defines. */
+  /** One of the eight policies this tbd defines. */
   known: boolean;
   /** Listed in the block, whatever its value. */
   answered: boolean;
@@ -1201,7 +1222,26 @@ export interface PolicyStatus {
 }
 
 /**
- * Derive each policy's status from a parsed block: the seven known policies in
+ * Recorded values that cannot take effect as written, given the other grants, as
+ * one line each. `pr-delivery: autonomous` delivers work through the branch and PR
+ * actions `github-editing` covers, so without that grant agents still ask before
+ * the first push: the stricter grant wins, and the opt-in is inert until both are
+ * granted.
+ */
+export function inertPolicyCombinations(statuses: readonly PolicyStatus[]): string[] {
+  const effective = (name: PolicyName) =>
+    statuses.find((status) => status.name === name)?.effective ?? POLICIES[name].unansweredValue;
+  const lines: string[] = [];
+  if (effective('pr-delivery') === 'autonomous' && effective('github-editing') !== 'granted') {
+    lines.push(
+      `pr-delivery: autonomous needs github-editing: granted (now ${effective('github-editing')}); agents ask before the first push until it is`,
+    );
+  }
+  return lines;
+}
+
+/**
+ * Derive each policy's status from a parsed block: the eight known policies in
  * table order, then any unknown names in the block. A missing, malformed, or
  * unknown-version block leaves every policy unanswered.
  */
@@ -1329,7 +1369,7 @@ const POLICY_VALUE_DISPLAY_MAX = 60;
  * untrusted part and not on the explanation around it.
  */
 export function displayPolicyValue(value: string, maxLength = POLICY_VALUE_DISPLAY_MAX): string {
-  const stripped = value.replace(/[\p{Cc}\p{Cf}]/gu, '');
+  const stripped = stripControlCharacters(value);
   if (stripped.length <= maxLength) {
     return stripped;
   }

@@ -8,9 +8,10 @@
  * renderer in src/lib/policy-grants.ts, so a change to either side fails here.
  * They also check that the generated tbd block and the shortcuts that act on
  * grants link to the guideline, that the stacked-PR docs state the
- * `github-stacked-prs` condition, that setup-tbd follows the guideline's setup
- * questions, and that the documents added for review and delegation resolve by
- * name with valid frontmatter and the doc footer.
+ * `github-stacked-prs` condition, that the PR docs state the `pr-delivery`
+ * condition with its `github-editing` precondition and its limits, that setup-tbd
+ * follows the guideline's setup questions, and that the documents added for review
+ * and delegation resolve by name with valid frontmatter and the doc footer.
  *
  * The routing of `tbd setup` output to setup-tbd is covered in setup-flows.test.ts
  * and golden-output.test.ts.
@@ -108,6 +109,21 @@ function policyRows(markdown: string): Map<string, string[]> {
     }
   }
   return rows;
+}
+
+/**
+ * The sentences of each paragraph and list item, with line wrapping collapsed, so a
+ * phrase check can require two facts in one sentence rather than anywhere in the doc.
+ */
+function sentences(markdown: string): string[] {
+  return markdown
+    .split(/\n\s*\n|\n(?=[ \t]*(?:[-*+]|\d+\.) )/u)
+    .flatMap((block) =>
+      flat(block)
+        .trim()
+        .split(/(?<=[.!?](?:\*\*)?) /u),
+    )
+    .filter((sentence) => sentence !== '');
 }
 
 /** The contents of each inline code span, in order. */
@@ -300,6 +316,27 @@ describe('long-lived docs state the merge ladder and review invariance', () => {
     },
   );
 
+  it('the CLI manual and design doc leave every opt-in policy unanswered under --policies=recommended', async () => {
+    const optIn = POLICY_NAMES.filter((name) => POLICIES[name].recommended === null);
+    expect(optIn.length).toBeGreaterThan(1);
+    const manual = (await readDoc('tbd-docs.md'))
+      .split(/\n(?=- )/u)
+      .find((item) => item.startsWith('- `--policies <set>`'))
+      ?.split(/\n\s*\n/u)[0];
+    const design = (await readDoc('tbd-design.md'))
+      .split(/\n\s*\n/u)
+      .find((paragraph) => paragraph.startsWith('**Recording.**'));
+    for (const [rel, text] of [
+      ['tbd-docs.md', manual],
+      ['tbd-design.md', design],
+    ] as const) {
+      expect(text, rel).toBeDefined();
+      for (const name of optIn) {
+        expect(codeSpans(flat(text!)), `${rel}: ${name}`).toContain(name);
+      }
+    }
+  });
+
   it('tbd-design.md §6.4.9 describes the review lifecycle', async () => {
     const lifecycle = flat(section(await readDoc('tbd-design.md'), 4, 'PR Review Lifecycle'));
     expect(lifecycle).toContain('`tbd shortcut pr-review-workflows`');
@@ -354,11 +391,85 @@ describe('documents that act on grants link to agent-policy-grants', () => {
       expect(doc).toMatch(/`tbd sync`(:\*\*)? needs no grant, ever/u);
       expect(doc).toMatch(/no permission to ask for/u);
     }
-    // The obligation itself belongs to the closing protocol, in every tier.
-    for (const tier of ['skill-baseline', 'skill-brief', 'skill-minimal']) {
-      expect(flat(await readDoc(`shortcuts/system/${tier}.md`))).toContain('tbd sync');
+    expect(baseline).toContain('No policy value stops it, so it is never the step you pause on.');
+    expect(guideline).toContain(
+      'Running it is required by the session closing protocol in the skill',
+    );
+  });
+
+  // The obligation itself belongs to the closing protocol and the handoff, with no
+  // condition, on every always-on surface: an agent may read any one of them alone. The
+  // same-clone and cross-clone distinction lives only in the opt-in
+  // coordinate-collaborators shortcut.
+  it.each([
+    {
+      doc: 'shortcuts/system/skill-baseline.md',
+      step: /^\[ \] 5\. tbd sync$/mu,
+      rule: 'Work is not done until pushed, CI passes, and tbd is synced.',
+    },
+    {
+      doc: 'shortcuts/system/skill-brief.md',
+      step: /^4\. Sync: `tbd sync`$/mu,
+      rule: '**Before ending ANY session:**',
+    },
+    {
+      doc: 'shortcuts/system/skill-minimal.md',
+      step: /^4\. Sync: `tbd sync`$/mu,
+      rule: 'Before ending any session:',
+    },
+    {
+      doc: 'tbd-prime.md',
+      step: /^\[ \] 5\. While CI runs: tbd sync$/mu,
+      rule: 'Work is not done until pushed, CI passes, and tbd is synced.',
+    },
+    {
+      doc: 'tbd-closing.md',
+      step: /^\[ \] 5\. While CI runs: tbd sync$/mu,
+      rule: 'Work is not done until pushed, CI passes, and tbd is synced.',
+    },
+    {
+      doc: `${SHORTCUTS}/agent-handoff.md`,
+      step: /^The next agent needs the latest issue state\.$/mu,
+      rule: '**IMPORTANT**: Always run `tbd sync` before generating the handoff to ensure all issue updates are pushed to the remote.',
+    },
+  ])('$doc runs tbd sync at every session end or handoff', async ({ doc, step, rule }) => {
+    const text = await readDoc(doc);
+    expect(text).toMatch(step);
+    expect(flat(text)).toContain(rule);
+  });
+
+  it('every tier, tbd-prime, and the generated tbd block publish a claim with tbd sync', async () => {
+    const publish = /`tbd sync` so other replicas can see the (?:accepted )?claim/u;
+    for (const doc of [
+      'shortcuts/system/skill-baseline.md',
+      'shortcuts/system/skill-brief.md',
+      'shortcuts/system/skill-minimal.md',
+      'tbd-prime.md',
+    ]) {
+      expect(flat(await readDoc(doc)), doc).toMatch(publish);
     }
-    expect(baseline).toContain('Work is not done until pushed, CI passes, and tbd is synced.');
+    expect(flat(getCodexTbdSection())).toMatch(publish);
+  });
+
+  it('coordinate-collaborators defines claim visibility by clone, and the always-on docs route to it', async () => {
+    const shortcut = flat(await readDoc(`${SHORTCUTS}/coordinate-collaborators.md`));
+    expect(shortcut).toContain('**Linked worktrees of one clone**');
+    expect(shortcut).toContain('**Separate clones** see each other’s claims only after both sync');
+    expect(shortcut).toContain('Run them by default.');
+    expect(shortcut).toContain(
+      'the merge keeps one `delegate` and archives the other in the attic',
+    );
+    expect(shortcut).toContain('Do not predict the result; read `delegate`.');
+    for (const doc of [
+      'shortcuts/system/skill-baseline.md',
+      'shortcuts/system/skill-brief.md',
+      'shortcuts/system/skill-minimal.md',
+      'tbd-prime.md',
+      `${SHORTCUTS}/agent-handoff.md`,
+      `${SHORTCUTS}/delegate-to-subagents.md`,
+    ]) {
+      expect(flat(await readDoc(doc)), doc).toContain('`tbd shortcut coordinate-collaborators`');
+    }
   });
 
   it.each(['setup-tbd', 'delegate-to-subagents', 'review-and-merge-prs', 'stacked-prs'])(
@@ -389,6 +500,173 @@ describe('stacked-PR documents state the github-stacked-prs condition', () => {
     'setup-github-cli',
   ])('%s states it', async (name) => {
     expect(flat(await readDoc(`${SHORTCUTS}/${name}.md`))).toMatch(CONDITION);
+  });
+});
+
+describe('the pr-delivery policy delivers requested work as PRs and nothing more', () => {
+  /** Delivery without asking is conditioned on the value, not merely mentioned. */
+  const CONDITION = /`pr-delivery(?:: |` is `)autonomous`/;
+  /** A statement of the autonomous condition, including "follows `pr-delivery`: under `autonomous`". */
+  const STATES_AUTONOMOUS =
+    /`pr-delivery(?:: |` is `)autonomous`|`pr-delivery`: under `autonomous`/u;
+  /** The guideline's precondition: `autonomous` acts only with `github-editing: granted`. */
+  const PRECONDITION = /`github-editing(?:: granted`|` (?:is )?granted)/u;
+  /** A delivery shape that builds a stack. */
+  const STACKED = /\bstack(?:ed)?\b/u;
+  /** The `github-stacked-prs` condition, as the stacked-PR documents state it. */
+  const STACKED_CONDITION = /`github-stacked-prs` (?:is (?:not )?granted|grant(?:ed)?\b)/u;
+
+  /** Every sentence of `doc` that states the autonomous condition, each of which must carry the precondition. */
+  function autonomousStatements(doc: string): string[] {
+    return sentences(doc).filter((sentence) => STATES_AUTONOMOUS.test(sentence));
+  }
+
+  it('the guideline defines both values, the standing authorization, and the limits', async () => {
+    const delivery = flat(section(await readDoc(GUIDELINE), 2, 'PR Delivery'));
+    const rows = tableRows(section(await readDoc(GUIDELINE), 2, 'PR Delivery'));
+    expect(rows.slice(1).map((row) => codeSpans(row[0]!)[0])).toEqual([
+      ...POLICIES['pr-delivery'].values,
+    ]);
+    expect(delivery).toContain('a request for a change is also the request for its PR');
+    expect(delivery).toContain('standalone PR');
+    expect(delivery).toMatch(/GitHub-native stack/);
+    expect(delivery).toContain('`create-or-update-pr-simple`');
+    expect(delivery).toContain('`stacked-prs`');
+    expect(delivery).toContain('standing authorization');
+    expect(delivery).toContain('`delegate-to-subagents`');
+    // Updating a layer from the one below is a branch update, never a PR merge.
+    expect(delivery).toContain('not the merge of a PR');
+    const limits = delivery.slice(delivery.indexOf('It does not cover'));
+    expect(limits.length).toBeLessThan(delivery.length);
+    for (const excluded of [
+      '`github-merge`',
+      '`pr-review-requirements`',
+      '`github-workflows`',
+      'settings, secrets, and workflow files',
+      'Work the user did not ask for',
+    ]) {
+      expect(limits, excluded).toContain(excluded);
+    }
+    expect(delivery).toContain('authorizes no merge');
+    expect(delivery).toContain('It acts only with `github-editing: granted`');
+    expect(delivery).toContain('A grant never bypasses a tool permission or sandbox');
+    expect(delivery).toContain(`Unanswered means \`${POLICIES['pr-delivery'].unansweredValue}\``);
+  });
+
+  it('the generated tbd block states the condition and leaves merging to github-merge', () => {
+    const block = flat(getCodexTbdSection());
+    expect(block).toMatch(CONDITION);
+    expect(block).toContain('without asking');
+    expect(block).toContain('Merging stays under `github-merge`');
+    // Without the editing grant the stricter grant wins, as the guideline says.
+    expect(block).toContain('Without `github-editing`, ask before the first push');
+  });
+
+  // An agent may read any one of these alone (AGENTS.md is always on), so every
+  // sentence that grants delivery without asking also names the grant it acts through.
+  it.each([
+    'the generated tbd block',
+    `${SHORTCUTS}/create-or-update-pr-simple.md`,
+    `${SHORTCUTS}/create-or-update-pr-with-validation-plan.md`,
+    `${SHORTCUTS}/stacked-prs.md`,
+    `${SHORTCUTS}/delegate-to-subagents.md`,
+    SETUP_TBD,
+    'shortcuts/system/skill-baseline.md',
+    'shortcuts/system/skill-brief.md',
+    'shortcuts/system/skill-minimal.md',
+  ])('%s states the condition with its github-editing precondition', async (rel) => {
+    const doc = rel === 'the generated tbd block' ? getCodexTbdSection() : await readDoc(rel);
+    expect(flat(doc)).toMatch(CONDITION);
+    const statements = autonomousStatements(doc);
+    expect(statements.length, rel).toBeGreaterThan(0);
+    for (const statement of statements) {
+      expect(statement, rel).toMatch(PRECONDITION);
+    }
+  });
+
+  // A sentence that gives the stacked delivery shape inline also names the grant that
+  // permits a stack, as the guideline's `github-stacked-prs` rules require. stacked-prs
+  // states the shape in the sentence after its autonomous one, skill-brief and
+  // skill-minimal defer it to "those rules", and delegate-to-subagents describes a brief.
+  it.each([
+    'the generated tbd block',
+    `${SHORTCUTS}/create-or-update-pr-simple.md`,
+    `${SHORTCUTS}/create-or-update-pr-with-validation-plan.md`,
+    'shortcuts/system/skill-baseline.md',
+  ])('%s conditions a stacked delivery on github-stacked-prs', async (rel) => {
+    const doc = rel === 'the generated tbd block' ? getCodexTbdSection() : await readDoc(rel);
+    const stacked = autonomousStatements(doc).filter((statement) => STACKED.test(statement));
+    expect(stacked.length, rel).toBeGreaterThan(0);
+    for (const statement of stacked) {
+      expect(statement, rel).toMatch(STACKED_CONDITION);
+    }
+  });
+
+  it('checks each statement of the condition, not the doc as a whole', () => {
+    const doc = [
+      '- With `pr-delivery: autonomous` and `github-editing` granted, deliver it.',
+      '- Under `pr-delivery: autonomous`, stack it.',
+      '',
+      'Opening a PR follows `pr-delivery`: under `autonomous` it needs no question.',
+    ].join('\n');
+    expect(autonomousStatements(doc).map((statement) => PRECONDITION.test(statement))).toEqual([
+      true,
+      false,
+      false,
+    ]);
+  });
+
+  it.each(['README.md', 'tbd-docs.md', 'tbd-design.md'])(
+    '%s names github-editing wherever it summarizes the autonomous value',
+    async (rel) => {
+      const doc =
+        rel === 'README.md'
+          ? await readFile(join(PACKAGE_DIR, '..', '..', rel), 'utf-8')
+          : await readDoc(rel);
+      const paragraphs = doc
+        .replace(/\r\n?/gu, '\n')
+        .split(/\n\s*\n/u)
+        .map(flat)
+        // A summary of what `pr-delivery: autonomous` does: delivery with no question first.
+        .filter(
+          (paragraph) =>
+            paragraph.includes('`pr-delivery`') &&
+            /`autonomous`.*without (?:asking|a confirmation step)/u.test(paragraph),
+        );
+      expect(paragraphs.length, rel).toBeGreaterThan(0);
+      for (const paragraph of paragraphs) {
+        expect(paragraph, rel).toContain('`github-editing');
+      }
+    },
+  );
+
+  it('the delegation brief keeps the merge with the coordinator', async () => {
+    const brief = flat(section(await readDoc(`${SHORTCUTS}/delegate-to-subagents.md`), 2, 'Brief'));
+    expect(brief).toMatch(/`pr-delivery: autonomous`[^.]*deliverable is a PR/);
+    expect(brief).toContain('covers no merge');
+  });
+
+  it('the guideline and setup-tbd ask separately and record the schema values', async () => {
+    const questions = flat(section(await readDoc(GUIDELINE), 2, 'Setup Questions'));
+    expect(questions).toMatch(/Ask about PR delivery separately/);
+    expect(/“Yes” records `pr-delivery: ([^`]+)`/.exec(questions)?.[1]).toBe(
+      POLICIES['pr-delivery'].grantValue,
+    );
+    expect(/“No” records `pr-delivery: ([^`]+)`/.exec(questions)?.[1]).toBe(
+      POLICIES['pr-delivery'].revokeValue,
+    );
+
+    const setup = await readDoc(SETUP_TBD);
+    expect(flat(section(setup, 2, 'Unanswered'))).toMatch(
+      /Ask about PR delivery as its own question/,
+    );
+    const record = tableRows(section(setup, 2, 'Record'));
+    const commandFor = (answerText: string) => record.find((row) => row[0] === answerText)?.[1];
+    expect(commandFor('PR delivery: yes')).toContain('`tbd policy grant pr-delivery`');
+    expect(commandFor('PR delivery: yes')).toContain(`\`${POLICIES['pr-delivery'].grantValue}\``);
+    expect(commandFor('PR delivery: no')).toContain('`tbd policy revoke pr-delivery`');
+    expect(commandFor('PR delivery: no')).toContain(`\`${POLICIES['pr-delivery'].revokeValue}\``);
+    expect(flat(section(setup, 2, 'Record'))).toContain('except `pr-delivery` and `linear`');
   });
 });
 

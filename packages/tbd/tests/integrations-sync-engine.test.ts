@@ -4,14 +4,15 @@
  * exactly-once reports, and inbound report/import.
  */
 
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { readIssue, writeIssue } from '../src/file/storage.js';
 import { clearLink, readLink, writeLink } from '../src/integrations/core/link-store.js';
-import { readLinkRecord } from '../src/integrations/core/bridge-state.js';
+import { readLinkRecord, writeLinkRecord } from '../src/integrations/core/bridge-state.js';
 import { readComments } from '../src/integrations/core/comment-store.js';
 import { appendLocalComment, recordPushedComment } from '../src/integrations/core/comment-store.js';
 import { listIntentFiles, writeIntentFile } from '../src/integrations/core/intents.js';
@@ -806,6 +807,122 @@ describe('the sync engine', () => {
     expect(store.get(epic.id)?.status).toBe('in_progress');
     expect(description).toContain('· in_progress ·');
     expect(description).not.toContain('· open ·');
+  });
+
+  it.each(['completed', 'canceled'] as const)(
+    'pulls %s onto pending review through strict storage, then settles',
+    async (terminalState) => {
+      const policy = PolicyDefinitionSchema.parse({
+        outbound: {
+          kinds: ['epic'],
+          statuses: ['open', 'in_progress'],
+          specs: 'none',
+          linked: true,
+        },
+        field_sync: { fields: { status: 'remote' } },
+      });
+      const epic = bead('is-01hx5zzkbkactav9wevgemmvrz', {
+        status: 'in_progress',
+        review: 'pending',
+        hold: 'paused',
+        hold_until: '2026-12-01T00:00:00.000Z',
+      });
+      await mkdir(join(dir, 'issues'), { recursive: true });
+      await writeIssue(dir, epic);
+      store.set(epic.id, epic);
+      callbacks.readBead = (id) => readIssue(dir, id);
+      const write = vi.fn(async (issue: Issue) => {
+        await writeIssue(dir, issue);
+        store.set(issue.id, issue);
+      });
+      callbacks.writeBead = write;
+      expect((await run([epic], policy)).failures).toEqual([]);
+      const linked = await readIssue(dir, epic.id);
+      const externalId = readLink(linked, 'linear')!.id;
+      const remote = server.issues.get(externalId)!;
+      remote.state = server.states.find((state) => state.type === terminalState)!;
+      remote.updatedAt = new Date(Date.now() + 60_000).toISOString();
+
+      const pulled = await run([linked], policy);
+      expect(pulled.failures).toEqual([]);
+      expect(pulled.pulled).toEqual(['mvrz']);
+      const stored = await readIssue(dir, epic.id);
+      expect(stored.status).toBe('closed');
+      expect(stored.review ?? null).toBeNull();
+      expect(stored.hold ?? null).toBeNull();
+      expect(stored.hold_until ?? null).toBeNull();
+      expect(stored.resolution).toBe(terminalState);
+      expect(stored.review_changed_at).toBe(stored.updated_at);
+
+      const writesAfterPull = write.mock.calls.length;
+      const requestsAfterPull = server.requests.length;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const settled = await run([await readIssue(dir, epic.id)], policy);
+        expect(settled.failures).toEqual([]);
+        expect(settled.pulled).toEqual([]);
+        expect(settled.pushed).toEqual([]);
+      }
+      expect(write).toHaveBeenCalledTimes(writesAfterPull);
+      expect(
+        server.requests
+          .slice(requestsAfterPull)
+          .filter((request) => request.query.includes('mutation')),
+      ).toEqual([]);
+    },
+  );
+
+  it('advances a previously rejected bead through tracker close and reopen without metadata edits moving its clock', async () => {
+    const policy = PolicyDefinitionSchema.parse({
+      outbound: { kinds: ['epic'], statuses: ['open', 'in_progress'], specs: 'none', linked: true },
+      field_sync: { fields: { status: 'remote' } },
+    });
+    const epic = bead('is-01hx5zzkbkactav9wevgemmvrz', {
+      status: 'in_progress',
+      review: null,
+      review_changed_at: '2026-11-30T00:00:00.000Z',
+    });
+    await mkdir(join(dir, 'issues'), { recursive: true });
+    await writeIssue(dir, epic);
+    store.set(epic.id, epic);
+    callbacks.readBead = (id) => readIssue(dir, id);
+    callbacks.writeBead = async (issue) => {
+      await writeIssue(dir, issue);
+      store.set(issue.id, issue);
+    };
+    let clock = new Date(Date.now() + 120_000).toISOString();
+    const sync = () =>
+      runSync({
+        provider: 'linear',
+        adapter,
+        policy,
+        dataSyncDir: dir,
+        allIssues: [...store.values()],
+        displayId: (id) => id.slice(-4),
+        mirrorLabels: 'none',
+        callbacks,
+        dryRun: false,
+        now: () => clock,
+      });
+    expect((await sync()).failures).toEqual([]);
+    const remote = server.issues.get(readLink(store.get(epic.id)!, 'linear')!.id)!;
+    for (const state of ['completed', 'unstarted'] as const) {
+      clock = new Date(Date.parse(clock) + 60_000).toISOString();
+      remote.state = server.states.find((candidate) => candidate.type === state)!;
+      remote.updatedAt = clock;
+      const result = await sync();
+      expect(result.failures).toEqual([]);
+      const stored = await readIssue(dir, epic.id);
+      expect(stored.status).toBe(state === 'completed' ? 'closed' : 'open');
+      expect(stored.review_changed_at).toBe(clock);
+      expect(stored.updated_at).toBe(clock);
+    }
+    const transition = clock;
+    clock = new Date(Date.parse(clock) + 60_000).toISOString();
+    remote.title = 'Only tracker metadata changed';
+    remote.updatedAt = clock;
+    expect((await sync()).failures).toEqual([]);
+    expect((await readIssue(dir, epic.id)).review_changed_at).toBe(transition);
+    expect((await sync()).pulled).toEqual([]);
   });
 
   it('fails a linked pair closed before any write when managed markers are malformed', async () => {
@@ -2053,21 +2170,30 @@ describe('the sync engine', () => {
       inbound: { mode: 'off', as_kind: 'feature' },
     });
 
-    const imported = await runSync({
-      provider: 'linear',
-      adapter,
-      policy: offPolicy,
-      dataSyncDir: dir,
-      allIssues: [],
-      displayId: (id) => id.slice(-4),
-      mirrorLabels: 'none',
-      callbacks,
-      direction: 'inbound',
-      externalIssueIds: ['explicit-external'],
-      dryRun: false,
-      now: () => new Date().toISOString(),
-    });
+    const select = (allIssues: Issue[], dryRun = false) =>
+      runSync({
+        provider: 'linear',
+        adapter,
+        policy: offPolicy,
+        dataSyncDir: dir,
+        allIssues,
+        displayId: (id) => id.slice(-4),
+        mirrorLabels: 'none',
+        callbacks,
+        direction: 'inbound',
+        externalIssueIds: ['explicit-external', 'explicit-external'],
+        dryRun,
+        now: () => new Date().toISOString(),
+      });
+    server.addIssue({ id: 'unselected-external', identifier: 'FIN-89', title: 'Unselected' });
+    const preview = await select([], true);
+    expect(preview.selectedInbound).toEqual([]);
+    expect(preview.importable).toEqual([
+      expect.objectContaining({ id: 'explicit-external', key: 'FIN-78' }),
+    ]);
+    expect(store.size).toBe(0);
 
+    const imported = await select([]);
     expect(imported.importedInbound).toHaveLength(1);
     expect([...store.values()].find((issue) => issue.title === 'Explicitly selected')?.kind).toBe(
       'feature',
@@ -2084,6 +2210,24 @@ describe('the sync engine', () => {
     const importedBead = [...store.values()].find(
       (issue) => issue.title === 'Explicitly selected',
     )!;
+    const selection = {
+      externalId: 'explicit-external',
+      externalKey: 'FIN-78',
+      beadId: importedBead.id.slice(-4),
+    };
+    expect(imported.selectedInbound).toEqual([{ ...selection, disposition: 'imported' }]);
+    expect(imported.importedInbound).toEqual([selection.beadId]);
+    expect(store.size).toBe(1);
+    const repeated = await select([...store.values()]);
+    expect(repeated.selectedInbound).toEqual([{ ...selection, disposition: 'existing' }]);
+    expect(repeated.importedInbound).toEqual([]);
+    expect(repeated.nothingToDo).toBe(true);
+    expect((await select([...store.values()], true)).selectedInbound).toEqual(
+      repeated.selectedInbound,
+    );
+    expect(server.attachments).toHaveLength(0);
+    expect(server.comments).toHaveLength(0);
+    expect(server.requests.filter((request) => /\bmutation\b/.test(request.query))).toEqual([]);
     const full = await runSync({
       provider: 'linear',
       adapter,
@@ -2096,9 +2240,108 @@ describe('the sync engine', () => {
       dryRun: false,
       now: () => new Date().toISOString(),
     });
+    expect(full.selectedInbound).toEqual([]);
     expect(full.replayedOps).toBe(1);
     expect(server.attachments).toHaveLength(1);
     expect(await listIntentFiles(dir, 'linear')).toHaveLength(0);
+  });
+
+  it('omits unselected, quarantined, orphaned, and failed explicit results', async () => {
+    const malformed = `${MANAGED_BLOCK_MARKERS.begin}\n${MANAGED_BLOCK_MARKERS.begin}\n${MANAGED_BLOCK_MARKERS.end}`;
+    for (const [id, identifier, description] of [
+      ['selected-safe', 'FIN-301', ''],
+      ['unselected-link', 'FIN-302', ''],
+      ['selected-duplicate', 'FIN-303', ''],
+      ['selected-malformed', 'FIN-304', malformed],
+      ['selected-import-failure', 'FIN-305', ''],
+      ['selected-stale-record', 'FIN-306', ''],
+      ['selected-pull-failure', 'FIN-307', ''],
+    ] as const) {
+      server.addIssue({ id, identifier, title: id, description });
+    }
+    const linked = (
+      [
+        ['0001', 'selected-safe'],
+        ['0002', 'unselected-link'],
+        ['0003', 'selected-duplicate'],
+        ['0004', 'selected-duplicate'],
+        ['0005', 'selected-malformed'],
+        ['0006', 'selected-missing'],
+        ['0007', 'selected-pull-failure'],
+      ] as const
+    ).map(([suffix, externalId]) =>
+      writeLink(bead(`is-01hx5zzkbkactav9wevgem${suffix}`, { title: externalId }), {
+        provider: 'linear',
+        id: externalId,
+        linked_at: '2026-08-10T00:00:00.000Z',
+      }),
+    );
+    for (const issue of linked) {
+      store.set(issue.id, issue);
+    }
+    // A bridge record alone is no longer a link after the bead was unlinked.
+    await writeLinkRecord(dir, 'linear', {
+      type: 'lk',
+      bead_id: 'is-01hx5zzkbkactav9wevgem0999',
+      external_id: 'selected-stale-record',
+      external_key: 'FIN-306',
+      external_url: null,
+      base: {
+        title: 'Stale bridge record',
+        status: 'open',
+        priority: 2,
+        labels: [],
+        assignee: null,
+        description_hash: '',
+      },
+      remote_updated_at: '2026-08-10T00:00:00.000Z',
+      synced_at: '2026-08-10T00:00:00.000Z',
+      state: 'linked',
+    });
+    const result = await runSync({
+      provider: 'linear',
+      adapter,
+      policy: POLICY,
+      dataSyncDir: dir,
+      allIssues: linked,
+      displayId: (id) => `tbd-${id.slice(-4)}`,
+      mirrorLabels: 'none',
+      callbacks: {
+        ...callbacks,
+        readBead: (id) =>
+          id.endsWith('0007')
+            ? Promise.reject(new Error('could not read selected bead'))
+            : callbacks.readBead(id),
+        createBead: () => Promise.reject(new Error('could not create selected bead')),
+      },
+      direction: 'inbound',
+      externalIssueIds: [
+        'selected-safe',
+        'selected-duplicate',
+        'selected-malformed',
+        'selected-missing',
+        'selected-import-failure',
+        'selected-stale-record',
+        'selected-pull-failure',
+      ],
+      dryRun: false,
+      now: () => new Date().toISOString(),
+    });
+
+    expect(result.selectedInbound).toEqual([
+      {
+        externalId: 'selected-safe',
+        externalKey: 'FIN-301',
+        beadId: 'tbd-0001',
+        disposition: 'existing',
+      },
+    ]);
+    expect(result.failures).toHaveLength(5);
+    expect(result.orphaned).toEqual(['tbd-0006']);
+    expect(result.importedInbound).toEqual([]);
+    expect(server.attachments).toHaveLength(0);
+    expect(server.comments).toHaveLength(0);
+    expect(server.requests.filter((request) => /\bmutation\b/.test(request.query))).toEqual([]);
   });
 
   it('imports an explicitly selected Linear parent before its child and preserves hierarchy', async () => {
@@ -2162,6 +2405,7 @@ describe('the sync engine', () => {
       now: () => new Date().toISOString(),
     });
 
+    expect(result.selectedInbound).toEqual([]);
     expect(result.importedInbound).toEqual([]);
     expect(result.failures).toEqual([
       expect.objectContaining({
@@ -2201,6 +2445,7 @@ describe('the sync engine', () => {
       now: () => new Date().toISOString(),
     });
 
+    expect(result.selectedInbound).toEqual([]);
     expect(result.importedInbound).toEqual([]);
     expect(result.failures[0]?.error).toContain('already linked by another tbd repository');
     expect(store.size).toBe(0);

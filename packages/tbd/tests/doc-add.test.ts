@@ -24,6 +24,7 @@ vi.mock('../src/file/github-fetch.js', async (importOriginal) => {
 });
 
 import { validateDocContent, getDocTypeSubdir, addDoc } from '../src/file/doc-add.js';
+import { initConfig, readConfig } from '../src/file/config.js';
 
 import { githubBlobToRawUrl, fetchWithGhFallback } from '../src/file/github-fetch.js';
 
@@ -258,6 +259,21 @@ describe('addDoc', () => {
 
     const configContent = await readFile(join(tempDir, '.tbd', 'config.yml'), 'utf-8');
     expect(configContent).toContain('.tbd/docs/shortcuts/custom');
+  });
+
+  it('keeps the default shortcut lookup paths when adding the first custom shortcut', async () => {
+    await initConfig(tempDir, '0.11.0', 'test');
+    await addDoc(tempDir, {
+      url: 'https://example.com/doc.md',
+      name: 'test-shortcut',
+      docType: 'shortcut',
+    });
+
+    expect((await readConfig(tempDir)).docs_cache?.lookup_path).toEqual([
+      '.tbd/docs/shortcuts/system',
+      '.tbd/docs/shortcuts/standard',
+      '.tbd/docs/shortcuts/custom',
+    ]);
   });
 
   it('does not duplicate lookup_path entry on second add', async () => {

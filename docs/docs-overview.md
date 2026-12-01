@@ -47,6 +47,11 @@ Project-specific specifications, architecture, and research docs:
     sequences stabilization, native storage, Git-only transport, linked Linear
     conversation, and portable workers with separate release and recovery gates.
 
+  - [Decision beads and review state](project/specs/active/plan-2026-11-30-decision-beads-and-review-state.md)
+    adds `review: pending` (an outcome awaiting sign-off that releases the work it
+    blocks), a single kind registry, and the planned decision kind with scoped agent
+    decision autonomy.
+
   - [PR review lifecycle and sub-agent delegation](project/specs/active/plan-2026-09-16-pr-review-lifecycle-and-agent-delegation.md)
     defines the review-state contract and request vocabulary, policy grants in
     `AGENTS.md` with `tbd policy`, the `setup-tbd` process, model tiers and generated

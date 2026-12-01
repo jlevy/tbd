@@ -13,6 +13,7 @@ import type {
   IssueStatus,
   IssueResolution,
   IssueHold,
+  IssueReview,
   IssueKind,
   Priority,
   Dependency,
@@ -68,6 +69,11 @@ export type IssueResolutionType = z.infer<typeof IssueResolution>;
  * Hold values: why open work is not moving.
  */
 export type IssueHoldType = z.infer<typeof IssueHold>;
+
+/**
+ * Review values: whether an outcome awaits sign-off.
+ */
+export type IssueReviewType = z.infer<typeof IssueReview>;
 
 /**
  * Issue kind enum values.

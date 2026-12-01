@@ -87,7 +87,7 @@ class ShortcutHandler extends BaseCommand {
 
       // Create and load the doc cache with proper base directory
       const cache = new DocCache(lookupPaths, tbdRoot);
-      await cache.load({ quiet: this.ctx.quiet });
+      await cache.load(this.docCacheOptions);
 
       // Refresh mode: regenerate cache and update skill files
       if (options.refresh) {
