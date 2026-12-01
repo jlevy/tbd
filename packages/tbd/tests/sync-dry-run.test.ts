@@ -437,6 +437,44 @@ function cloneRemote(fixture: Fixture, name: string): string {
   return clone;
 }
 
+describe('tbd sync with a contended tracking ref', () => {
+  it(
+    'fails if Git cannot fetch an incoming commit and succeeds after the lock clears',
+    async () => {
+      const fixture = await initRepo();
+      const other = cloneRemote(fixture, 'other');
+      const localTip = () => git(fixture.dir, 'rev-parse', 'refs/heads/tbd-sync');
+      const initialTip = localTip();
+      runTbd(other, ['create', 'Remote issue']);
+      runTbd(other, ['sync', '--issues']);
+      const remoteTip = git(fixture.origin, 'rev-parse', 'refs/heads/tbd-sync');
+      expect(remoteTip).not.toBe(initialTip);
+
+      const lock = git(
+        fixture.dir,
+        'rev-parse',
+        '--path-format=absolute',
+        '--git-path',
+        'refs/remotes/origin/tbd-sync.lock',
+      );
+      await writeFile(lock, '', { flag: 'wx' });
+      try {
+        const blocked = spawnTbd(fixture.dir, ['sync', '--issues']);
+        expect(blocked.status).not.toBe(0);
+        expect(blocked.stderr).toContain('Failed to fetch origin/tbd-sync');
+        expect(blocked.stdout).not.toContain('Already in sync');
+        expect(localTip()).toBe(initialTip);
+      } finally {
+        await rm(lock);
+      }
+
+      runTbd(fixture.dir, ['sync', '--issues']);
+      expect(localTip()).toBe(remoteTip);
+    },
+    TIMEOUT_MS,
+  );
+});
+
 /** Run the built CLI without waiting, so two can overlap. */
 function startTbd(
   cwd: string,

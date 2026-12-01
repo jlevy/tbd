@@ -1372,6 +1372,27 @@ class SyncHandler extends BaseCommand {
     }
   }
 
+  /**
+   * Recover when another fetch installed the same remote tip. If the remote still
+   * has a tip that our tracking ref lacks, the caller must report a failed fetch.
+   */
+  private async fetchForFullSync(syncBranch: string, remote: string): Promise<void> {
+    try {
+      await git('fetch', remote, trackingRefspec(remote, syncBranch));
+    } catch (error) {
+      const observed = await observeRemoteTip(this.tbdRoot, remote, syncBranch);
+      if (observed.status === 'absent' || observed.status === 'check-failed') {
+        throw error;
+      }
+      const trackedTip = await this.resolveCommit(`refs/remotes/${remote}/${syncBranch}`);
+      if (trackedTip !== observed.tip) {
+        throw new SyncError(
+          `Failed to fetch ${remote}/${syncBranch}: ${describeGitFailure(error)}. Retry tbd sync.`,
+        );
+      }
+    }
+  }
+
   private async fullSync(
     syncBranch: string,
     remote: string,
@@ -1395,7 +1416,7 @@ class SyncHandler extends BaseCommand {
       }
 
       // STEP 2: Fetch remote
-      await git('fetch', remote, trackingRefspec(remote, syncBranch));
+      await this.fetchForFullSync(syncBranch, remote);
 
       // Detect unrelated histories UP FRONT (post-fetch), before any merge or
       // conflict/retry work, so sync does no misleading work, diagnostics
