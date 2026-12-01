@@ -55,6 +55,10 @@ const GUIDELINE_PATH = join(__dirname, '..', 'docs', 'guidelines', 'agent-model-
 const AGENT_SURFACES = 'claude-agents,codex-agents';
 const SKILL_SURFACES = 'portable,agents-md,claude,codex';
 const NAMES = ['tbd-strong-max', 'tbd-strong', 'tbd-moderate', 'tbd-fast'];
+const COMMON_DOC_FOOTER =
+  '<!-- This document follows common-doc-guidelines.md.\n' +
+  'See github.com/jlevy/practical-prose and review guidelines before editing.\n' +
+  '-->\n';
 
 interface DiagnosticResult {
   name: string;
@@ -167,6 +171,10 @@ describe('setup tier agent definitions', { timeout: subprocessTestTimeout(45_000
       the brief says so; tbd sync is ordinary bead bookkeeping and needs no permission.
       Report evidence, not assertions: the commands you ran and their results, and the
       URLs, SHAs, and IDs of what you published.
+
+      <!-- This document follows common-doc-guidelines.md.
+      See github.com/jlevy/practical-prose and review guidelines before editing.
+      -->
       "
     `);
     expect(await readFile(claudeFile('tbd-strong'), 'utf-8')).toMatchInlineSnapshot(`
@@ -187,6 +195,10 @@ describe('setup tier agent definitions', { timeout: subprocessTestTimeout(45_000
       the brief says so; tbd sync is ordinary bead bookkeeping and needs no permission.
       Report evidence, not assertions: the commands you ran and their results, and the
       URLs, SHAs, and IDs of what you published.
+
+      <!-- This document follows common-doc-guidelines.md.
+      See github.com/jlevy/practical-prose and review guidelines before editing.
+      -->
       "
     `);
     expect(await readFile(claudeFile('tbd-moderate'), 'utf-8')).toMatchInlineSnapshot(`
@@ -207,6 +219,10 @@ describe('setup tier agent definitions', { timeout: subprocessTestTimeout(45_000
       the brief says so; tbd sync is ordinary bead bookkeeping and needs no permission.
       Report evidence, not assertions: the commands you ran and their results, and the
       URLs, SHAs, and IDs of what you published.
+
+      <!-- This document follows common-doc-guidelines.md.
+      See github.com/jlevy/practical-prose and review guidelines before editing.
+      -->
       "
     `);
     expect(await readFile(claudeFile('tbd-fast'), 'utf-8')).toMatchInlineSnapshot(`
@@ -227,6 +243,10 @@ describe('setup tier agent definitions', { timeout: subprocessTestTimeout(45_000
       the brief says so; tbd sync is ordinary bead bookkeeping and needs no permission.
       Report evidence, not assertions: the commands you ran and their results, and the
       URLs, SHAs, and IDs of what you published.
+
+      <!-- This document follows common-doc-guidelines.md.
+      See github.com/jlevy/practical-prose and review guidelines before editing.
+      -->
       "
     `);
     expect(await readFile(codexFile('tbd-strong-max'), 'utf-8')).toMatchInlineSnapshot(`
@@ -337,7 +357,7 @@ describe('setup tier agent definitions', { timeout: subprocessTestTimeout(45_000
       const claudeProse = body.split(def.name).join('');
       expect(claudeProse).not.toContain(def.level);
       expect(claudeProse).not.toContain(TIER_MODELS.claude[def.tier]);
-      expect(body.split('\n').length).toBeLessThan(12);
+      expect(body.replace(COMMON_DOC_FOOTER, '').split('\n').length).toBeLessThan(12);
 
       const codex = await readFile(codexFile(def.name), 'utf-8');
       expect(
@@ -728,6 +748,15 @@ describe('tier agent definitions match the agent-model-tiers guideline', () => {
 });
 
 describe('committed tier agent files match the generator', () => {
+  it('ends generated Claude definitions with exactly one Common Docs footer', () => {
+    for (const def of TIER_AGENT_DEFINITIONS) {
+      const content = renderTierAgentDefinition('claude', def);
+      expect(content.endsWith(COMMON_DOC_FOOTER), def.name).toBe(true);
+      expect(content.match(/This document follows common-doc-guidelines\.md\./gu)).toHaveLength(1);
+      expect(renderTierAgentDefinition('codex', def)).not.toContain('common-doc-guidelines.md');
+    }
+  });
+
   const repoRoot = join(__dirname, '..', '..', '..');
 
   async function readCommitted(rel: string): Promise<string> {

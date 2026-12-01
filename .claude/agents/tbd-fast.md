@@ -15,3 +15,7 @@ report in the format it requests. Do not commit, push, or start sub-agents unles
 the brief says so; tbd sync is ordinary bead bookkeeping and needs no permission.
 Report evidence, not assertions: the commands you ran and their results, and the
 URLs, SHAs, and IDs of what you published.
+
+<!-- This document follows common-doc-guidelines.md.
+See github.com/jlevy/practical-prose and review guidelines before editing.
+-->

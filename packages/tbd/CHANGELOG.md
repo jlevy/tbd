@@ -175,6 +175,8 @@ can now be false where 0.11.0 reported true.
 
 #### Guidelines and Content
 
+- Generated Claude tier-agent Markdown ends with the Common Documentation Guidelines
+  footer.
 - A new opt-in shortcut, `coordinate-collaborators`, covers several agents or people
   claiming beads at the same time: distinct acting names, checking the
   `tbd start --json` result rather than the exit code, how claims reach linked worktrees

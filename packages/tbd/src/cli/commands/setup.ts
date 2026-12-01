@@ -1445,7 +1445,10 @@ export function renderTierAgentDefinition(
     case 'claude':
       return (
         `---\nname: ${def.name}\ndescription: ${description}\nmodel: ${model}\neffort: ${def.level}\n---\n` +
-        `${SKILL_DO_NOT_EDIT_MARKER}\n\n${body}`
+        `${SKILL_DO_NOT_EDIT_MARKER}\n\n${body}\n` +
+        '<!-- This document follows common-doc-guidelines.md.\n' +
+        'See github.com/jlevy/practical-prose and review guidelines before editing.\n' +
+        '-->\n'
       );
     case 'codex':
       return (
