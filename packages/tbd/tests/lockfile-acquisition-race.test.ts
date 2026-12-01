@@ -33,6 +33,11 @@ const ownerInstall = vi.hoisted(() => ({
   removeDestinationParentOnFailure: false,
   removeSourceOnFailure: false,
 }));
+const staleOwnerOpen = vi.hoisted(() => ({
+  path: '',
+  attemptsBeforePause: 0,
+  pause: (): Promise<void> => Promise.resolve(),
+}));
 const hardLink = vi.hoisted(() => ({ attempts: 0 }));
 const staleRename = vi.hoisted(() => ({
   source: '',
@@ -63,6 +68,12 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return {
     ...actual,
     open: vi.fn(async (path: string, flags: string | number, mode?: number | string) => {
+      if (path === staleOwnerOpen.path && staleOwnerOpen.attemptsBeforePause > 0) {
+        staleOwnerOpen.attemptsBeforePause -= 1;
+        if (staleOwnerOpen.attemptsBeforePause === 0) {
+          await staleOwnerOpen.pause();
+        }
+      }
       if (preparedOwnerOpen.prefix !== '' && path.startsWith(preparedOwnerOpen.prefix)) {
         preparedOwnerOpen.attempts += 1;
         if (preparedOwnerOpen.failuresRemaining > 0) {
@@ -179,6 +190,9 @@ describe('withLockfile acquisition ownership race', () => {
     ownerInstall.failureCode = 'EIO';
     ownerInstall.removeDestinationParentOnFailure = false;
     ownerInstall.removeSourceOnFailure = false;
+    staleOwnerOpen.path = '';
+    staleOwnerOpen.attemptsBeforePause = 0;
+    staleOwnerOpen.pause = () => Promise.resolve();
     hardLink.attempts = 0;
     staleRename.source = '';
     staleRename.destination = '';
@@ -473,6 +487,80 @@ describe('withLockfile acquisition ownership race', () => {
     releaseSecond.resolve();
     await expect(second).resolves.toBe('second');
     await expect(first).resolves.toBe('first');
+  });
+
+  it('retries when another waiter replaces the legacy owner file with an owner directory', async () => {
+    const lockPath = join(tempDir, 'owner-layout-change.lock');
+    const ownerPath = join(lockPath, 'owner');
+    await mkdir(lockPath);
+    await writeFile(
+      ownerPath,
+      JSON.stringify({
+        version: 1,
+        token: '00000000-0000-4000-8000-000000000005',
+        host: hostname(),
+        pid: 2_147_483_647,
+      }),
+    );
+    const old = new Date(Date.now() - 60_000);
+    await utimes(lockPath, old, old);
+
+    const readingLegacyOwner = deferred();
+    const resumeLegacyRead = deferred();
+    const legacyReadResumed = deferred();
+    const successorStarted = deferred();
+    const releaseSuccessor = deferred();
+    const order: string[] = [];
+    staleOwnerOpen.path = ownerPath;
+    staleOwnerOpen.attemptsBeforePause = 2; // Pause the re-read in the dead-owner check.
+    staleOwnerOpen.pause = async () => {
+      readingLegacyOwner.resolve();
+      await resumeLegacyRead.promise;
+      const openedOwner = await stat(ownerPath);
+      legacyReadResumed.resolve();
+      // Linux reports EISDIR when reading the replacement directory through the
+      // legacy owner-file path. Model that errno on every test platform.
+      if (openedOwner.isDirectory()) {
+        throw Object.assign(new Error('owner path now contains a directory'), { code: 'EISDIR' });
+      }
+    };
+
+    const options = { timeoutMs: 2_000, pollMs: 5, staleMs: 0 };
+    const waiter = withLockfile(
+      lockPath,
+      () => {
+        order.push('waiter');
+        return Promise.resolve();
+      },
+      options,
+    );
+    const waiterOutcome = Promise.allSettled([waiter]);
+    await readingLegacyOwner.promise;
+
+    const successor = withLockfile(
+      lockPath,
+      async () => {
+        order.push('successor entered');
+        successorStarted.resolve();
+        await releaseSuccessor.promise;
+        order.push('successor left');
+      },
+      options,
+    );
+    try {
+      await successorStarted.promise;
+      resumeLegacyRead.resolve();
+      await legacyReadResumed.promise;
+      expect(order).toEqual(['successor entered']);
+    } finally {
+      resumeLegacyRead.resolve();
+      releaseSuccessor.resolve();
+      await Promise.allSettled([waiter, successor]);
+    }
+
+    expect(await waiterOutcome).toEqual([{ status: 'fulfilled', value: undefined }]);
+    await expect(successor).resolves.toBeUndefined();
+    expect(order).toEqual(['successor entered', 'successor left', 'waiter']);
   });
 
   it('polls when a stale generation cannot enter its occupied quarantine', async () => {
