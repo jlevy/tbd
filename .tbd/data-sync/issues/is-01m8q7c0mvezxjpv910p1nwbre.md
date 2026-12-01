@@ -3,9 +3,9 @@ type: is
 id: is-01m8q7c0mvezxjpv910p1nwbre
 title: "Address PR #347 reviews A–D and first-principles decision-bead design"
 kind: task
-status: in_progress
+status: closed
 priority: 1
-version: 30
+version: 31
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -41,8 +41,13 @@ child_order_hints:
   - is-01m8qag6va7jbd3b8jrbxgknhq
 hold: null
 hold_until: null
+review: null
 created_at: 2026-11-30T21:56:55.577Z
-updated_at: 2026-11-30T22:51:38.712Z
+updated_at: 2026-12-01T00:28:24.511Z
 started_at: 2026-11-30T21:57:37.279Z
+closed_at: 2026-12-01T00:28:24.511Z
+close_reason: "PR #347 is merge-ready at df4ccb4c. Astra approved the exact head and 28 review finding dispositions are published. All six GitHub Actions jobs and DeepSource Secrets passed, including the Windows sync and CLI tests and the help golden. https://github.com/jlevy/tbd/pull/347#pullrequestreview-6122870443 https://github.com/jlevy/tbd/actions/runs/46543372754"
+resolution: null
+duplicate_of: null
 ---
 Address the senior, correctness, defensive security, and performance reviews. Ground the proposed decision kind in existing use cases, validate design invariants, and update shipped Phase 1 guidance and Phase 2 documentation plan.
