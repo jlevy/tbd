@@ -177,6 +177,7 @@ describe('setup surface refusals', { timeout: subprocessTestTimeout(60_000) }, (
               command: expect.stringMatching(
                 /^bash -c 'repo_root=\$\(pwd -P\);.* exec bash "\$repo_root\/\.codex\/tbd-session\.sh"'$/u,
               ),
+              commandWindows: expect.stringMatching(/^node -e "/u),
             },
           ],
         },

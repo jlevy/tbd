@@ -43,6 +43,7 @@ import {
 import { syncDocsWithDefaults } from '../../file/doc-sync.js';
 import { previewDocSync, printDocSyncWarnings } from '../lib/docs-sync-output.js';
 import { PINNED_NPM_VERSION, VERSION } from '../lib/version.js';
+import { NODE_RUNTIME_GUARD_JS, VERSION_COMPARISON_JS } from '../lib/node-runtime.cjs';
 import { tbdUpgradeAdvice } from '../../lib/install-advice.js';
 import {
   TBD_DIR,
@@ -485,10 +486,43 @@ const TBD_FALLBACK_COOL_OFF_DAYS = 14;
  * environment variables, so an inherited `NPM_CONFIG_BEFORE` or
  * `NPM_CONFIG_IGNORE_SCRIPTS` (in either case) cannot loosen it. npx keys its cache by
  * the package spec alone and reuses a cached copy without re-resolving, so the fallback
- * uses a dedicated cache that only these constrained runs fill. Without a working node
+ * uses a dedicated cache that only these constrained runs fill. A separate empty prefix
+ * prevents repository node_modules or .npmrc from supplying the fallback package or
+ * changing its registry. npm still starts the CLI in the original repository. Without a working node
  * the cutoff cannot be computed, and the fallback fails closed.
  */
-const TBD_REPOSITORY_RUNNER_FUNCTIONS = `tbd_configured_fallback_version() {
+const TBD_REPOSITORY_RUNNER_FUNCTIONS = `tbd_require_node() {
+  if ! command -v node &> /dev/null; then
+    echo "[tbd] Node.js is required to run tbd." >&2
+    return 1
+  fi
+  node -e '${NODE_RUNTIME_GUARD_JS.replaceAll("'", "'\\''")}'
+}
+
+# Older full prime refreshes the doc cache and can rewrite tracked configuration.
+# Its brief path and custom PRIME.md override are safe reads. Keep custom orientation
+# unless the caller explicitly requests exported defaults or a brief view.
+tbd_prime_requires_brief() {
+  local version=$1
+  shift
+  local export_requested=0
+  for arg in "$@"; do
+    case "$arg" in
+      --brief) return 1 ;;
+      --export) export_requested=1 ;;
+    esac
+  done
+  if [ "$export_requested" -eq 0 ] && [ -f .tbd/PRIME.md ]; then
+    return 1
+  fi
+  if node -e 'process.exit((${VERSION_COMPARISON_JS.replaceAll("'", "'\\''")})(process.argv[1], "0.12.0") ? 0 : 1)' "$version"; then
+    return 1
+  fi
+  echo "[tbd] get-tbd@$version uses brief orientation to preserve tracked configuration. Full orientation and review operations require tbd 0.12.0 or newer." >&2
+  return 0
+}
+
+tbd_configured_fallback_version() {
   local config_path=$1
   local line configured_fallback_version
   local version_pattern='^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$'
@@ -518,7 +552,7 @@ tbd_fallback_cutoff() {
     echo "[tbd] node is required to compute the cool-off cutoff for the npx fallback." >&2
     return 1
   fi
-  if ! cutoff=$(node -e 'console.log(new Date(Date.now() - Number(process.argv[1]) * 86400000).toISOString())' "$TBD_FALLBACK_COOL_OFF_DAYS") ||
+  if ! cutoff=$(node -e 'require("node:fs").mkdirSync(process.argv[2], {recursive: true}); console.log(new Date(Date.now() - Number(process.argv[1]) * 86400000).toISOString())' "$TBD_FALLBACK_COOL_OFF_DAYS" "\${XDG_CACHE_HOME:-$HOME/.cache}/tbd-fallback-prefix") ||
     [[ ! $cutoff =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$ ]]; then
     echo "[tbd] node failed to compute the cool-off cutoff for the npx fallback." >&2
     return 1
@@ -558,7 +592,15 @@ tbd_run_configured_fallback() {
   if ! cutoff=$(tbd_fallback_cutoff); then
     return 1
   fi
-  npx --yes --before="$cutoff" --ignore-scripts --cache="\${XDG_CACHE_HOME:-$HOME/.cache}/tbd-fallback-npm" "get-tbd@$configured_fallback_version" "$@"
+  if [ "$1" = prime ]; then
+    shift
+    if tbd_prime_requires_brief "$configured_fallback_version" "$@"; then
+      set -- prime "$@" --brief
+    else
+      set -- prime "$@"
+    fi
+  fi
+  npx --yes --before="$cutoff" --ignore-scripts --cache="\${XDG_CACHE_HOME:-$HOME/.cache}/tbd-fallback-npm" --prefix="\${XDG_CACHE_HOME:-$HOME/.cache}/tbd-fallback-prefix" "get-tbd@$configured_fallback_version" "$@"
   status=$?
   if [ "$status" -ne 0 ]; then
     echo "[tbd] The get-tbd@$configured_fallback_version fallback exited with status $status." >&2
@@ -568,14 +610,17 @@ tbd_run_configured_fallback() {
 }`;
 
 /**
- * Prepend common user-local bin directories to PATH. `TBD_HOOK_PATH_PREFIX` replaces
- * the list, and an empty value leaves PATH unchanged (hermetic environments and tests).
+ * Append common user-local bin directories while preserving the session runtime. An
+ * explicit `TBD_HOOK_PATH_PREFIX` prepends its list, and an empty value preserves PATH.
  */
-const TBD_HOOK_PATH_SETUP = `# Prefer common user-local bin directories. TBD_HOOK_PATH_PREFIX replaces this list; an
-# empty value leaves PATH unchanged.
-tbd_hook_path_prefix=\${TBD_HOOK_PATH_PREFIX-"$HOME/.local/bin:$HOME/bin:/usr/local/bin"}
-if [ -n "$tbd_hook_path_prefix" ]; then
-  export PATH="$tbd_hook_path_prefix:$PATH"
+const TBD_HOOK_PATH_SETUP = `# Keep the session's selected Node and npm ahead of additional search locations.
+# An explicit TBD_HOOK_PATH_PREFIX intentionally overrides that search order.
+if [ "\${TBD_HOOK_PATH_PREFIX+x}" = x ]; then
+  if [ -n "$TBD_HOOK_PATH_PREFIX" ]; then
+    export PATH="$TBD_HOOK_PATH_PREFIX:$PATH"
+  fi
+else
+  export PATH="$PATH:$HOME/.local/bin:$HOME/bin:/usr/local/bin"
 fi`;
 
 /**
@@ -640,6 +685,8 @@ fi
 
 ${TBD_REPOSITORY_RUNNER_FUNCTIONS}
 
+tbd_require_node || exit $?
+
 if tbd_local_can_read_repository; then
   # Mint this working directory's agent id once, before priming, so tbd start has an
   # identity to claim under. Idempotent: SessionStart fires again on resume, clear, and
@@ -647,7 +694,12 @@ if tbd_local_can_read_repository; then
   # Failure here is never fatal - identity resolution falls back to a derived name, and
   # an agent that cannot name itself precisely should still get its briefing.
   tbd whoami --ensure-id --quiet >/dev/null 2>&1 || true
-  tbd prime "$@"
+  local_version=$(tbd --version 2>/dev/null) || local_version=unknown
+  if tbd_prime_requires_brief "$local_version" "$@"; then
+    tbd prime "$@" --brief
+  else
+    tbd prime "$@"
+  fi
   exit $?
 fi
 
@@ -660,8 +712,9 @@ exit $?
  * Always uses project-relative paths so hooks work in any environment
  * (local dev, Claude Code Cloud, etc.).
  */
-const CLAUDE_TBD_SESSION_COMMAND = 'bash .claude/scripts/tbd-session.sh';
+const CLAUDE_TBD_SESSION_COMMAND = 'bash "$CLAUDE_PROJECT_DIR"/.claude/scripts/tbd-session.sh';
 const CLAUDE_TBD_PRECOMPACT_COMMAND = `${CLAUDE_TBD_SESSION_COMMAND} --brief`;
+const CLAUDE_TBD_GH_COMMAND = 'bash "$CLAUDE_PROJECT_DIR"/.claude/scripts/ensure-gh-cli.sh';
 // Invoke via bash (like every other hook) so the hook still runs when a checkout drops
 // the script's executable bit.
 const CLAUDE_TBD_CLOSING_COMMAND =
@@ -674,6 +727,10 @@ const CLAUDE_TBD_CLOSING_COMMAND =
  * beside it; it replaces an unanchored one.
  */
 const CLAUDE_TBD_COMMAND_SPELLINGS: ReadonlyMap<string, ScriptInvocationSpellings> = new Map([
+  [
+    CLAUDE_TBD_GH_COMMAND,
+    scriptInvocationSpellings('.claude/scripts/ensure-gh-cli.sh', [], CLAUDE_HOOK_ANCHORS),
+  ],
   [
     CLAUDE_TBD_SESSION_COMMAND,
     scriptInvocationSpellings(TBD_SESSION_SCRIPT_REL, [], CLAUDE_HOOK_ANCHORS),
@@ -758,6 +815,7 @@ function mergeClaudeTbdHookEvent(
   const generatedCommand = generatedEntry?.hooks?.[0]?.command ?? '';
   const anchored = CLAUDE_TBD_COMMAND_SPELLINGS.get(generatedCommand)?.anchored ?? new Set();
   const kept: string[] = [];
+  let filled = false;
   const entries: ClaudeHookEntry[] = [];
   for (const entry of existing ?? []) {
     if (!Array.isArray(entry.hooks)) {
@@ -770,14 +828,11 @@ function mergeClaudeTbdHookEvent(
       if (typeof command !== 'string' || !command.includes(scriptMarker)) {
         return true;
       }
-      if (
-        sameMatcher &&
-        hook.type === 'command' &&
-        command !== generatedCommand &&
-        anchored.has(command) &&
-        kept.length === 0
-      ) {
-        kept.push(command);
+      if (sameMatcher && hook.type === 'command' && anchored.has(command) && !filled) {
+        filled = true;
+        if (command !== generatedCommand) {
+          kept.push(command);
+        }
         return true;
       }
       return false;
@@ -788,7 +843,7 @@ function mergeClaudeTbdHookEvent(
       entries.push({ ...entry, hooks });
     }
   }
-  return { entries: kept.length > 0 ? entries : [...entries, ...generated], kept };
+  return { entries: filled ? entries : [...entries, ...generated], kept };
 }
 
 /**
@@ -836,6 +891,8 @@ fi
 
 ${TBD_REPOSITORY_RUNNER_FUNCTIONS}
 
+tbd_require_node || exit $?
+
 # Same local-first selection and cool-off fallback as tbd-session.sh. Failures propagate,
 # so a reminder that cannot run is visible instead of silently skipped.
 if tbd_local_can_read_repository; then
@@ -853,7 +910,7 @@ exit $?
  */
 const GH_CLI_HOOK_ENTRY = {
   matcher: '',
-  hooks: [{ type: 'command', command: 'bash .claude/scripts/ensure-gh-cli.sh', timeout: 120 }],
+  hooks: [{ type: 'command', command: CLAUDE_TBD_GH_COMMAND, timeout: 120 }],
 };
 
 /**
@@ -971,6 +1028,30 @@ function codexBoundaryCommand(label: string, scriptRel: string, args: readonly s
   return codexWalkCommand('[ ! -e "$repo_root/.git" ]', label, scriptRel, args);
 }
 
+/** Windows command overrides use Node so cmd.exe never parses the Bash wrapper. */
+function codexWindowsCommand(label: string, scriptRel: string, args: readonly string[]): string {
+  const program = [
+    "const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process');",
+    'let root=process.cwd();',
+    "while(!fs.existsSync(path.join(root,'.git'))){const parent=path.dirname(root);if(parent===root)process.exit(0);root=parent;}",
+    "if(!fs.existsSync(path.join(root,'.codex/hooks.json')))process.exit(0);",
+    `const script=path.join(root,'${scriptRel}');`,
+    `if(!fs.existsSync(script)){console.error('[tbd] Cannot locate the Codex ${label} hook.');process.exit(1);}`,
+    `const result=cp.spawnSync('bash',[script.replaceAll(String.fromCharCode(92),'/')${args.map((arg) => `,'${arg}'`).join('')}],{stdio:'inherit'});`,
+    "if(result.error)console.error('[tbd] Cannot run the Codex hook: '+result.error.message);",
+    'process.exit(result.status??1);',
+  ].join('');
+  return `node -e "${program}"`;
+}
+
+function codexHookHandler(label: string, scriptRel: string, args: readonly string[] = []) {
+  return {
+    type: 'command',
+    command: codexBoundaryCommand(label, scriptRel, args),
+    commandWindows: codexWindowsCommand(label, scriptRel, args),
+  };
+}
+
 const CODEX_SESSION_COMMAND = codexBoundaryCommand('session', CODEX_SESSION_SCRIPT_REL, []);
 const CODEX_PRECOMPACT_COMMAND = codexBoundaryCommand('session', CODEX_SESSION_SCRIPT_REL, [
   '--brief',
@@ -1038,22 +1119,25 @@ interface CodexHooksFile extends Record<string, unknown> {
 
 function getCodexHooksConfig(useGhCli: boolean): { hooks: Record<string, CodexHookEntry[]> } {
   const sessionStart: CodexHookEntry[] = [
-    { matcher: '', hooks: [{ type: 'command', command: CODEX_SESSION_COMMAND }] },
+    { matcher: '', hooks: [codexHookHandler('session', CODEX_SESSION_SCRIPT_REL)] },
   ];
   if (useGhCli) {
     sessionStart.push({
       matcher: '',
-      hooks: [{ type: 'command', command: CODEX_GH_CLI_COMMAND, timeout: 120 }],
+      hooks: [{ ...codexHookHandler('gh CLI', CODEX_GH_CLI_SCRIPT_REL), timeout: 120 }],
     });
   }
   return {
     hooks: {
       SessionStart: sessionStart,
       PreCompact: [
-        { matcher: '', hooks: [{ type: 'command', command: CODEX_PRECOMPACT_COMMAND }] },
+        {
+          matcher: '',
+          hooks: [codexHookHandler('session', CODEX_SESSION_SCRIPT_REL, ['--brief'])],
+        },
       ],
       PostToolUse: [
-        { matcher: 'Bash', hooks: [{ type: 'command', command: CODEX_CLOSING_COMMAND }] },
+        { matcher: 'Bash', hooks: [codexHookHandler('closing', CODEX_CLOSING_REMINDER_REL)] },
       ],
     },
   };
@@ -1132,6 +1216,38 @@ function selectCodexHooks(entries: CodexHookEntry[], owned: boolean): CodexHookE
     }
     return [{ ...entry, hooks }];
   });
+}
+
+/** What setup prints when it changes a Codex hook that tbd had already installed. */
+const CODEX_HOOK_REVIEW_NOTICE = 'Codex will ask you to review the updated tbd hooks: run /hooks';
+
+/**
+ * Whether the generated entries replace a tbd handler the file already holds. Codex
+ * records trust against a hook's event, matcher, command, and timeout, and skips a new or
+ * changed hook until the user reviews it, so such a handler stops running until then.
+ */
+function replacesInstalledCodexHooks(
+  existing: Record<string, CodexHookEntry[]>,
+  generated: Record<string, CodexHookEntry[]>,
+): boolean {
+  const key = (event: string, entry: CodexHookEntry, hook: Record<string, unknown>) =>
+    JSON.stringify([
+      event,
+      entry.matcher ?? '',
+      hook.command,
+      hook.commandWindows ?? null,
+      hook.timeout ?? null,
+    ]);
+  const regenerated = new Set(
+    Object.entries(generated).flatMap(([event, entries]) =>
+      entries.flatMap((entry) => entry.hooks.map((hook) => key(event, entry, hook))),
+    ),
+  );
+  return Object.entries(existing).some(([event, entries]) =>
+    entries.some((entry) =>
+      entry.hooks.some((hook) => isTbdCodexHook(hook) && !regenerated.has(key(event, entry, hook))),
+    ),
+  );
 }
 
 async function useGhCliForProject(cwd: string): Promise<boolean> {
@@ -1871,17 +1987,15 @@ class SetupClaudeHandler extends BaseCommand {
       const finalHooks = settings.hooks as Record<string, unknown>;
       let sessionStartEntries = (finalHooks.SessionStart as Record<string, unknown>[]) || [];
 
-      if (useGhCli) {
-        // Add gh CLI hook if not already present
-        const hasGhCliHook = sessionStartEntries.some((h: Record<string, unknown>) =>
-          (h.hooks as { command?: string }[])?.some((hook) =>
-            hook.command?.includes(GH_CLI_HOOK_COMMAND_PATTERN),
-          ),
-        );
-        if (!hasGhCliHook) {
-          sessionStartEntries = [...sessionStartEntries, GH_CLI_HOOK_ENTRY];
-        }
+      const ghEntries = mergeClaudeTbdHookEvent(
+        sessionStartEntries as ClaudeHookEntry[],
+        useGhCli ? [GH_CLI_HOOK_ENTRY] : [],
+        GH_CLI_HOOK_COMMAND_PATTERN,
+      );
+      sessionStartEntries = ghEntries.entries;
+      keptCommands.push(...ghEntries.kept);
 
+      if (useGhCli) {
         // Install the script file
         await mkdir(claudePaths.scriptsDir, { recursive: true });
         const ghScriptContent = await loadGhCliScript('claude-code');
@@ -1889,14 +2003,6 @@ class SetupClaudeHandler extends BaseCommand {
         await chmod(claudePaths.ghCliScript, 0o755);
         this.output.success('Installed gh CLI setup script');
       } else {
-        // Remove gh CLI hook entries
-        sessionStartEntries = sessionStartEntries.filter(
-          (h: Record<string, unknown>) =>
-            !(h.hooks as { command?: string }[])?.some((hook) =>
-              hook.command?.includes(GH_CLI_HOOK_COMMAND_PATTERN),
-            ),
-        );
-
         // Remove the script file
         try {
           await rm(claudePaths.ghCliScript);
@@ -2054,11 +2160,12 @@ class SetupCodexHandler extends BaseCommand {
     }
 
     // Remove only tbd's handlers, including those in mixed user entries.
+    const tbdHooks = getCodexHooksConfig(useGhCli).hooks;
     const merged: Record<string, CodexHookEntry[]> = {};
     for (const [event, entries] of Object.entries(existing.hooks ?? {})) {
       merged[event] = selectCodexHooks(entries, false);
     }
-    for (const [event, entries] of Object.entries(getCodexHooksConfig(useGhCli).hooks)) {
+    for (const [event, entries] of Object.entries(tbdHooks)) {
       merged[event] = [...(merged[event] ?? []), ...entries];
     }
 
@@ -2067,6 +2174,9 @@ class SetupCodexHandler extends BaseCommand {
       JSON.stringify({ ...existing, hooks: merged }, null, 2) + '\n',
     );
     this.output.success('Installed Codex hooks (.codex/hooks.json)');
+    if (replacesInstalledCodexHooks(existing.hooks ?? {}, tbdHooks)) {
+      this.output.notice(CODEX_HOOK_REVIEW_NOTICE);
+    }
   }
 
   private async installCodexSection(agentsPath: string): Promise<void> {

@@ -27,11 +27,14 @@ if [ ! -d "$repo_root/.tbd" ]; then
   exit 0
 fi
 
-# Prefer common user-local bin directories. TBD_HOOK_PATH_PREFIX replaces this list; an
-# empty value leaves PATH unchanged.
-tbd_hook_path_prefix=${TBD_HOOK_PATH_PREFIX-"$HOME/.local/bin:$HOME/bin:/usr/local/bin"}
-if [ -n "$tbd_hook_path_prefix" ]; then
-  export PATH="$tbd_hook_path_prefix:$PATH"
+# Keep the session's selected Node and npm ahead of additional search locations.
+# An explicit TBD_HOOK_PATH_PREFIX intentionally overrides that search order.
+if [ "${TBD_HOOK_PATH_PREFIX+x}" = x ]; then
+  if [ -n "$TBD_HOOK_PATH_PREFIX" ]; then
+    export PATH="$TBD_HOOK_PATH_PREFIX:$PATH"
+  fi
+else
+  export PATH="$PATH:$HOME/.local/bin:$HOME/bin:/usr/local/bin"
 fi
 
 # Print yes when the hook input's command runs git push, and no otherwise. The parser
@@ -46,14 +49,19 @@ tbd_detect_git_push() {
   if ! node -e 'const fs = require("node:fs");
 const SINGLE_QUOTE = String.fromCharCode(39);
 const SEPARATORS = new Set(["\n", ";", "&", "(", ")", "{", "|", "}"]);
-const DECORATORS = new Set(["command", "env", "exec", "nohup", "sudo", "time"]);
+const DECORATORS = new Set(["command", "env", "exec", "nohup", "sudo", "time", "timeout", "nice", "xargs"]);
 const SHELLS = new Set(["bash", "dash", "ksh", "sh", "zsh"]);
 const KEYWORDS = new Set(["!", "coproc", "do", "elif", "else", "if", "then", "until", "while"]);
-const DECORATOR_VALUE_OPTIONS = new Set([
-  "-C", "-D", "-R", "-S", "-T", "-a", "-g", "-h", "-p", "-u", "--argv0", "--chdir",
-  "--chroot", "--command-timeout", "--group", "--host", "--prompt", "--split-string",
-  "--unset", "--user",
-]);
+const DECORATOR_VALUE_OPTIONS = {
+  nice: new Set(["-n", "--adjustment"]),
+  xargs: new Set(["-a", "-d", "-E", "-e", "-I", "-i", "-L", "-l", "-n", "-P", "-s", "--arg-file", "--delimiter", "--eof", "--replace", "--max-lines", "--max-args", "--max-procs", "--max-chars"]),
+  env: new Set(["-C", "-S", "-u", "--chdir", "--split-string", "--unset"]),
+  exec: new Set(["-a", "--argv0"]),
+  sudo: new Set(["-C", "-D", "-R", "-T", "-g", "-h", "-p", "-u", "--chdir",
+    "--chroot", "--command-timeout", "--group", "--host", "--prompt", "--user"]),
+  time: new Set(["-f", "-o", "--format", "--output"]),
+  timeout: new Set(["-k", "-s", "--kill-after", "--signal"]),
+};
 const GIT_VALUE_OPTIONS = new Set([
   "-C", "-c", "--config-env", "--exec-path", "--git-dir", "--namespace",
   "--super-prefix", "--work-tree",
@@ -125,7 +133,8 @@ function containsGitPush(command, depth) {
     depth < MAX_NESTING ? containsGitPush(script, depth + 1) : TEXT_PUSH.test(script);
   let atCommandStart = true;
   let scanningGit = false;
-  let sawDecorator = false;
+  let decorator = "";
+  let timeoutDuration = false;
   let skipDecoratorValue = false;
   let skipGitValue = false;
   let script = null;
@@ -134,7 +143,8 @@ function containsGitPush(command, depth) {
       if (script !== null && nestedPush(script.of(script.words))) return true;
       atCommandStart = true;
       scanningGit = false;
-      sawDecorator = false;
+      decorator = "";
+      timeoutDuration = false;
       skipDecoratorValue = false;
       skipGitValue = false;
       script = null;
@@ -150,9 +160,12 @@ function containsGitPush(command, depth) {
       if (skipDecoratorValue) skipDecoratorValue = false;
       else if (/^[A-Za-z_][A-Za-z0-9_]*=/u.test(token) || KEYWORDS.has(token)) continue;
       else if (token === "eval") script = { of: evalScript, words: [] };
-      else if (DECORATORS.has(token)) sawDecorator = true;
-      else if (sawDecorator && DECORATOR_VALUE_OPTIONS.has(token)) skipDecoratorValue = true;
-      else if (sawDecorator && token.startsWith("-")) continue;
+      else if (DECORATORS.has(token)) {
+        decorator = token;
+        timeoutDuration = token === "timeout";
+      } else if (DECORATOR_VALUE_OPTIONS[decorator]?.has(token)) skipDecoratorValue = true;
+      else if (decorator !== "" && token.startsWith("-")) continue;
+      else if (timeoutDuration) timeoutDuration = false;
       else if (token === "git" || token.endsWith("/git")) {
         scanningGit = true;
         atCommandStart = false;
@@ -190,6 +203,51 @@ if ! cd -- "$repo_root"; then
   exit 1
 fi
 
+tbd_require_node() {
+  if ! command -v node &> /dev/null; then
+    echo "[tbd] Node.js is required to run tbd." >&2
+    return 1
+  fi
+  node -e 'if (!(function supportsVersion(version, minimumVersion) {
+		const match = /^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/u.exec(version);
+		if (match === null) return false;
+		const current = match.slice(1, 4).map(Number);
+		const minimum = minimumVersion.split(".").map(Number);
+		for (let index = 0; index < minimum.length; index += 1) if (current[index] !== minimum[index]) return current[index] > minimum[index];
+		return !match[4]?.startsWith("-");
+	})(process.versions.node, "22.12.0")) {console.error('\''[tbd] tbd requires Node.js 22.12.0 or newer; current runtime is '\'' + process.versions.node + '\''. Upgrade Node.js before running tbd.'\''); process.exit(1);}'
+}
+
+# Older full prime refreshes the doc cache and can rewrite tracked configuration.
+# Its brief path and custom PRIME.md override are safe reads. Keep custom orientation
+# unless the caller explicitly requests exported defaults or a brief view.
+tbd_prime_requires_brief() {
+  local version=$1
+  shift
+  local export_requested=0
+  for arg in "$@"; do
+    case "$arg" in
+      --brief) return 1 ;;
+      --export) export_requested=1 ;;
+    esac
+  done
+  if [ "$export_requested" -eq 0 ] && [ -f .tbd/PRIME.md ]; then
+    return 1
+  fi
+  if node -e 'process.exit((function supportsVersion(version, minimumVersion) {
+		const match = /^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/u.exec(version);
+		if (match === null) return false;
+		const current = match.slice(1, 4).map(Number);
+		const minimum = minimumVersion.split(".").map(Number);
+		for (let index = 0; index < minimum.length; index += 1) if (current[index] !== minimum[index]) return current[index] > minimum[index];
+		return !match[4]?.startsWith("-");
+	})(process.argv[1], "0.12.0") ? 0 : 1)' "$version"; then
+    return 1
+  fi
+  echo "[tbd] get-tbd@$version uses brief orientation to preserve tracked configuration. Full orientation and review operations require tbd 0.12.0 or newer." >&2
+  return 0
+}
+
 tbd_configured_fallback_version() {
   local config_path=$1
   local line configured_fallback_version
@@ -220,7 +278,7 @@ tbd_fallback_cutoff() {
     echo "[tbd] node is required to compute the cool-off cutoff for the npx fallback." >&2
     return 1
   fi
-  if ! cutoff=$(node -e 'console.log(new Date(Date.now() - Number(process.argv[1]) * 86400000).toISOString())' "$TBD_FALLBACK_COOL_OFF_DAYS") ||
+  if ! cutoff=$(node -e 'require("node:fs").mkdirSync(process.argv[2], {recursive: true}); console.log(new Date(Date.now() - Number(process.argv[1]) * 86400000).toISOString())' "$TBD_FALLBACK_COOL_OFF_DAYS" "${XDG_CACHE_HOME:-$HOME/.cache}/tbd-fallback-prefix") ||
     [[ ! $cutoff =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$ ]]; then
     echo "[tbd] node failed to compute the cool-off cutoff for the npx fallback." >&2
     return 1
@@ -260,7 +318,15 @@ tbd_run_configured_fallback() {
   if ! cutoff=$(tbd_fallback_cutoff); then
     return 1
   fi
-  npx --yes --before="$cutoff" --ignore-scripts --cache="${XDG_CACHE_HOME:-$HOME/.cache}/tbd-fallback-npm" "get-tbd@$configured_fallback_version" "$@"
+  if [ "$1" = prime ]; then
+    shift
+    if tbd_prime_requires_brief "$configured_fallback_version" "$@"; then
+      set -- prime "$@" --brief
+    else
+      set -- prime "$@"
+    fi
+  fi
+  npx --yes --before="$cutoff" --ignore-scripts --cache="${XDG_CACHE_HOME:-$HOME/.cache}/tbd-fallback-npm" --prefix="${XDG_CACHE_HOME:-$HOME/.cache}/tbd-fallback-prefix" "get-tbd@$configured_fallback_version" "$@"
   status=$?
   if [ "$status" -ne 0 ]; then
     echo "[tbd] The get-tbd@$configured_fallback_version fallback exited with status $status." >&2
@@ -268,6 +334,8 @@ tbd_run_configured_fallback() {
   fi
   return "$status"
 }
+
+tbd_require_node || exit $?
 
 # Same local-first selection and cool-off fallback as tbd-session.sh. Failures propagate,
 # so a reminder that cannot run is visible instead of silently skipped.

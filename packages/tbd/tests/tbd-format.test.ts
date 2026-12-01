@@ -23,11 +23,19 @@ import {
   parseManagedIntegrationFormat,
 } from '../src/cli/lib/managed-artifact.js';
 import { TBD_COOL_OFF_NOTE, TBD_INSTALL_COMMAND } from '../src/lib/install-advice.js';
+import { PINNED_NPM_VERSION } from '../src/cli/lib/version.js';
 
 describe('tbd-format', () => {
   describe('constants', () => {
     it('has current format', () => {
       expect(CURRENT_FORMAT).toBe('f08');
+    });
+
+    it('pins an already-published fallback that can read the current repository format', () => {
+      expect(PINNED_NPM_VERSION).toBe('0.11.0');
+      const supported = supportedFormatForVersion(PINNED_NPM_VERSION);
+      expect(supported).toBeDefined();
+      expect(isFormatCompatibleWithSupported(CURRENT_FORMAT, supported!)).toBe(true);
     });
 
     it('has initial format', () => {
@@ -460,8 +468,8 @@ describe('tbd-format', () => {
       return integrationFormatNumber(found);
     }
 
-    it('starts the integration series at f100 while the repository format stays f08', () => {
-      expect(AGENT_INTEGRATION_FORMAT).toBe('f100');
+    it('is at f101 in the integration series while the repository format stays f08', () => {
+      expect(AGENT_INTEGRATION_FORMAT).toBe('f101');
       expect(CURRENT_FORMAT).toBe('f08');
     });
 

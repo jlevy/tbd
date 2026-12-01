@@ -795,7 +795,7 @@ exec /bin/mv "$@"
           BASH_ENV: bashPath(bashEnvironment),
           GH_TOKEN: '',
           HOME: bashPath(homeDirectory),
-          PATH: bashPathWith(fixtureBin),
+          PATH: `${bashPath(localBin)}:${bashPath(join(homeDirectory, 'bin'))}:${bashPathWith(fixtureBin)}`,
           TMPDIR: bashPath(tempDirectory),
         },
       });

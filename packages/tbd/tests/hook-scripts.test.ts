@@ -53,6 +53,23 @@ interface RunOptions {
 }
 
 describe('git push detector source', () => {
+  it.each([
+    'command -p git push origin HEAD',
+    'time -p git push origin HEAD',
+    'sudo -p password git push origin HEAD',
+    'timeout 60 git push origin HEAD',
+    'timeout --kill-after 5 60 git push origin HEAD',
+    'nice -n 5 git push origin HEAD',
+    'xargs -n 1 git push origin HEAD',
+  ])('recognizes decorator options in %s', (command) => {
+    const result = spawnSync(process.execPath, ['-e', GIT_PUSH_DETECTOR_JS], {
+      input: JSON.stringify({ tool_input: { command } }),
+      encoding: 'utf-8',
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toBe('yes');
+  });
+
   it('embeds safely in a single-quoted Bash argument', () => {
     expect(GIT_PUSH_DETECTOR_JS).not.toContain("'");
     expect(GIT_PUSH_DETECTOR_JS).not.toContain('`');
@@ -129,6 +146,7 @@ describeUnix('generated hook scripts', { timeout: subprocessTestTimeout(60_000) 
             path,
             '#!/bin/bash\n' +
               'case "$1" in\n' +
+              '  --version) echo "${HOOK_TEST_TBD_VERSION:-0.12.0}"; exit 0 ;;\n' +
               '  config) [ "$2 $3" = "get tbd_format" ] && exit "${HOOK_TEST_TBD_READ_STATUS:-0}"; exit 1 ;;\n' +
               '  whoami) exit 0 ;;\n' +
               '  prime|closing) printf "tbd %s\\n" "$*" >> "$HOOK_TEST_LOG"; exit "${HOOK_TEST_TBD_STATUS:-0}" ;;\n' +
@@ -224,12 +242,13 @@ describeUnix('generated hook scripts', { timeout: subprocessTestTimeout(60_000) 
    */
   async function expectFallbackArgv(args: string[], cache: string): Promise<void> {
     const argv = (await readFile(npxArgv, 'utf-8')).split('\n').slice(0, -1);
-    const [yes, before, ignoreScripts, cacheFlag, ...command] = argv;
+    const [yes, before, ignoreScripts, cacheFlag, prefixFlag, ...command] = argv;
     expect(yes).toBe('--yes');
     expect(before?.startsWith('--before=')).toBe(true);
     expect(isCurrentCutoff(before?.slice('--before='.length)), String(before)).toBe(true);
     expect(ignoreScripts).toBe('--ignore-scripts');
     expect(cacheFlag).toBe(`--cache=${cache}`);
+    expect(prefixFlag).toBe(`--prefix=${join(dirname(cache), 'tbd-fallback-prefix')}`);
     expect(command).toEqual([`get-tbd@${PIN}`, ...args]);
   }
 
@@ -287,6 +306,73 @@ describeUnix('generated hook scripts', { timeout: subprocessTestTimeout(60_000) 
 
   const PIN_CONFIG = `tbd_format: f08\ntbd_fallback_version: ${PIN}\n`;
 
+  it('keeps the selected Node ahead of common install directories by default', async () => {
+    const extra = join(fakeHome, '.local/bin');
+    await mkdir(extra, { recursive: true });
+    await writeExecutable(join(extra, 'node'), '#!/bin/bash\nexit 91\n');
+    const dir = await makeFixture('selected-node-path', PIN_CONFIG);
+    const selectedEnv = env(bins.full);
+    delete selectedEnv.TBD_HOOK_PATH_PREFIX;
+    for (const rel of [...SESSION_SCRIPTS, ...CLOSING_SCRIPTS]) {
+      await resetRecords();
+      const result = spawnSync(BASH, [join(dir, rel)], {
+        env: selectedEnv,
+        encoding: 'utf8',
+        input: hookInput('git push'),
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(await tbdLog()).toBe(rel.includes('session') ? 'tbd prime' : 'tbd closing');
+    }
+  });
+
+  it('reports an unsupported Node and skips local tbd and npx', async () => {
+    const dir = await makeFixture('unsupported-node', PIN_CONFIG);
+    const bin = await makeBin('unsupported-node-bin', ['bash', 'tbd', 'npx']);
+    await writeExecutable(
+      join(bin, 'node'),
+      '#!/bin/bash\n' +
+        `exec "${process.execPath}" -e 'Object.defineProperty(process.versions,"node",{value:"20.20.2"});eval(process.argv[1]);' "$2"\n`,
+    );
+    for (const rel of [...SESSION_SCRIPTS, ...CLOSING_SCRIPTS]) {
+      await resetRecords();
+      const result = run(join(dir, rel), bin, { input: hookInput('git push') });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('requires Node.js 22.12.0 or newer');
+      expect(result.stderr).toContain('current runtime is 20.20.2');
+      expect(result.stderr).not.toContain('cannot read this repository format');
+      expect(await tbdLog()).toBe('');
+      expect(existsSync(npxArgv)).toBe(false);
+    }
+  });
+
+  it('uses safe brief orientation with an older local CLI or registry fallback', async () => {
+    const dir = await makeFixture('legacy-safe-prime', PIN_CONFIG.replace(PIN, '0.11.0'));
+    for (const rel of SESSION_SCRIPTS) {
+      await resetRecords();
+      const local = run(join(dir, rel), bins.full, { env: { HOOK_TEST_TBD_VERSION: '0.11.0' } });
+      expect(local.status, local.stderr).toBe(0);
+      expect(local.stderr).toContain('uses brief orientation to preserve tracked configuration');
+      expect(await tbdLog()).toBe('tbd prime --brief');
+      expect(existsSync(npxArgv)).toBe(false);
+      await resetRecords();
+      const fallback = run(join(dir, rel), bins.npxOnly);
+      expect(fallback.status, fallback.stderr).toBe(0);
+      expect(fallback.stderr).toContain('uses brief orientation to preserve tracked configuration');
+      expect((await readFile(npxArgv, 'utf8')).trim().split('\n').slice(-3)).toEqual([
+        'get-tbd@0.11.0',
+        'prime',
+        '--brief',
+      ]);
+      await writeFile(join(dir, '.tbd/PRIME.md'), 'Custom orientation');
+      await resetRecords();
+      const custom = run(join(dir, rel), bins.full, { env: { HOOK_TEST_TBD_VERSION: '0.11.0' } });
+      expect(custom.status, custom.stderr).toBe(0);
+      expect(custom.stderr).not.toContain('uses brief orientation');
+      expect(await tbdLog()).toBe('tbd prime');
+      await rm(join(dir, '.tbd/PRIME.md'));
+    }
+  });
+
   describe.each(SESSION_SCRIPTS)('%s', (rel) => {
     const fixtureName = rel.replace(/[/.]/gu, '-');
 
@@ -342,7 +428,7 @@ describeUnix('generated hook scripts', { timeout: subprocessTestTimeout(60_000) 
       await resetRecords();
       const noNode = run(join(dir, rel), bins.noNode);
       expect(noNode.status).toBe(1);
-      expect(noNode.stderr).toContain('node is required to compute the cool-off cutoff');
+      expect(noNode.stderr).toContain('Node.js is required to run tbd');
       expect(existsSync(npxArgv)).toBe(false);
       for (const mode of ['fail', 'garbage']) {
         const broken = run(join(dir, rel), bins.brokenNode, {
@@ -369,10 +455,7 @@ describeUnix('generated hook scripts', { timeout: subprocessTestTimeout(60_000) 
 
       const withoutNode = run(join(dir, rel), bins.bashOnly);
       expect(withoutNode.status).toBe(1);
-      expect(withoutNode.stderr).toContain(
-        `Install it with: npm install -g --ignore-scripts get-tbd@${PIN}\n`,
-      );
-      expect(withoutNode.stderr).toContain('published at least 14 days ago');
+      expect(withoutNode.stderr).toContain('Node.js is required to run tbd');
     });
 
     it.each([

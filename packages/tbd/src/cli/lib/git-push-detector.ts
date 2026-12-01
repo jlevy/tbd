@@ -31,14 +31,19 @@
 export const GIT_PUSH_DETECTOR_JS = String.raw`const fs = require("node:fs");
 const SINGLE_QUOTE = String.fromCharCode(39);
 const SEPARATORS = new Set(["\n", ";", "&", "(", ")", "{", "|", "}"]);
-const DECORATORS = new Set(["command", "env", "exec", "nohup", "sudo", "time"]);
+const DECORATORS = new Set(["command", "env", "exec", "nohup", "sudo", "time", "timeout", "nice", "xargs"]);
 const SHELLS = new Set(["bash", "dash", "ksh", "sh", "zsh"]);
 const KEYWORDS = new Set(["!", "coproc", "do", "elif", "else", "if", "then", "until", "while"]);
-const DECORATOR_VALUE_OPTIONS = new Set([
-  "-C", "-D", "-R", "-S", "-T", "-a", "-g", "-h", "-p", "-u", "--argv0", "--chdir",
-  "--chroot", "--command-timeout", "--group", "--host", "--prompt", "--split-string",
-  "--unset", "--user",
-]);
+const DECORATOR_VALUE_OPTIONS = {
+  nice: new Set(["-n", "--adjustment"]),
+  xargs: new Set(["-a", "-d", "-E", "-e", "-I", "-i", "-L", "-l", "-n", "-P", "-s", "--arg-file", "--delimiter", "--eof", "--replace", "--max-lines", "--max-args", "--max-procs", "--max-chars"]),
+  env: new Set(["-C", "-S", "-u", "--chdir", "--split-string", "--unset"]),
+  exec: new Set(["-a", "--argv0"]),
+  sudo: new Set(["-C", "-D", "-R", "-T", "-g", "-h", "-p", "-u", "--chdir",
+    "--chroot", "--command-timeout", "--group", "--host", "--prompt", "--user"]),
+  time: new Set(["-f", "-o", "--format", "--output"]),
+  timeout: new Set(["-k", "-s", "--kill-after", "--signal"]),
+};
 const GIT_VALUE_OPTIONS = new Set([
   "-C", "-c", "--config-env", "--exec-path", "--git-dir", "--namespace",
   "--super-prefix", "--work-tree",
@@ -110,7 +115,8 @@ function containsGitPush(command, depth) {
     depth < MAX_NESTING ? containsGitPush(script, depth + 1) : TEXT_PUSH.test(script);
   let atCommandStart = true;
   let scanningGit = false;
-  let sawDecorator = false;
+  let decorator = "";
+  let timeoutDuration = false;
   let skipDecoratorValue = false;
   let skipGitValue = false;
   let script = null;
@@ -119,7 +125,8 @@ function containsGitPush(command, depth) {
       if (script !== null && nestedPush(script.of(script.words))) return true;
       atCommandStart = true;
       scanningGit = false;
-      sawDecorator = false;
+      decorator = "";
+      timeoutDuration = false;
       skipDecoratorValue = false;
       skipGitValue = false;
       script = null;
@@ -135,9 +142,12 @@ function containsGitPush(command, depth) {
       if (skipDecoratorValue) skipDecoratorValue = false;
       else if (/^[A-Za-z_][A-Za-z0-9_]*=/u.test(token) || KEYWORDS.has(token)) continue;
       else if (token === "eval") script = { of: evalScript, words: [] };
-      else if (DECORATORS.has(token)) sawDecorator = true;
-      else if (sawDecorator && DECORATOR_VALUE_OPTIONS.has(token)) skipDecoratorValue = true;
-      else if (sawDecorator && token.startsWith("-")) continue;
+      else if (DECORATORS.has(token)) {
+        decorator = token;
+        timeoutDuration = token === "timeout";
+      } else if (DECORATOR_VALUE_OPTIONS[decorator]?.has(token)) skipDecoratorValue = true;
+      else if (decorator !== "" && token.startsWith("-")) continue;
+      else if (timeoutDuration) timeoutDuration = false;
       else if (token === "git" || token.endsWith("/git")) {
         scanningGit = true;
         atCommandStart = false;

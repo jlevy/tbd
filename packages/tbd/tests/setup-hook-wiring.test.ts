@@ -12,7 +12,7 @@
 
 import { execSync, spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { tmpdir, platform } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -29,6 +29,9 @@ const FSQLITE_CODEX_CLOSING_COMMAND =
   `repo_root=/; done; if [ ! -f "$repo_root/.codex/hooks.json" ]; then exit 0; fi; if [ ! -f ` +
   `"$repo_root/.codex/tbd-closing-reminder.sh" ]; then echo "[tbd] Cannot locate the Codex closing ` +
   `hook." >&2; exit 1; fi; exec bash "$repo_root/.codex/tbd-closing-reminder.sh"'`;
+
+/** The line setup prints when it changes a Codex hook command tbd had installed. */
+const CODEX_REVIEW_NOTICE = 'Codex will ask you to review the updated tbd hooks: run /hooks';
 
 /** fsqlite's validated Claude wiring: every script resolved through CLAUDE_PROJECT_DIR. */
 const CUSTOMIZED_CLAUDE_SETTINGS = {
@@ -78,7 +81,7 @@ const CUSTOMIZED_CLAUDE_SETTINGS = {
 
 interface HookEntry {
   matcher?: string;
-  hooks: { type?: string; command?: string; timeout?: number }[];
+  hooks: { type?: string; command?: string; commandWindows?: string; timeout?: number }[];
 }
 
 type HooksFile = { hooks: Record<string, HookEntry[]> } & Record<string, unknown>;
@@ -144,7 +147,7 @@ describe('setup keeps equivalent hook wiring', { timeout: subprocessTestTimeout(
       expect(result.status, result.stderr).toBe(0);
       const output = result.stdout + result.stderr;
       expect(output).not.toContain('Cleaned up legacy');
-      expect(output).toContain('Claude Code (3 customized hook commands kept)');
+      expect(output).toContain('Claude Code (1 customized hook command kept)');
       expect(await readFile(join(projectDir, '.claude/settings.json'), 'utf-8')).toBe(customized);
     }
   });
@@ -274,11 +277,11 @@ describe('setup keeps equivalent hook wiring', { timeout: subprocessTestTimeout(
     const settings = await readJson('.claude/settings.json');
     expect(commands(settings, 'SessionStart')).toEqual([
       'echo user-hook',
-      'bash .claude/scripts/tbd-session.sh',
-      'bash .claude/scripts/ensure-gh-cli.sh',
+      'bash "$CLAUDE_PROJECT_DIR"/.claude/scripts/tbd-session.sh',
+      'bash "$CLAUDE_PROJECT_DIR"/.claude/scripts/ensure-gh-cli.sh',
     ]);
     expect(commands(settings, 'PreCompact')).toEqual([
-      'bash .claude/scripts/tbd-session.sh --brief',
+      'bash "$CLAUDE_PROJECT_DIR"/.claude/scripts/tbd-session.sh --brief',
     ]);
   });
 
@@ -421,9 +424,74 @@ describe('setup keeps equivalent hook wiring', { timeout: subprocessTestTimeout(
     });
     expect(codexCheck()?.status).toBe('warn');
 
-    expect(runTbd(['setup', '--auto', '--surfaces=codex']).status).toBe(0);
+    const upgrade = runTbd(['setup', '--auto', '--surfaces=codex']);
+    expect(upgrade.status, upgrade.stderr).toBe(0);
+    expect(upgrade.stdout).toContain(CODEX_REVIEW_NOTICE);
     expect(await readJson('.codex/hooks.json')).toEqual(generated);
   });
+
+  it('asks for a Codex hook review only when setup changes a tbd hook command', async () => {
+    const fresh = runTbd(['setup', '--auto', '--prefix=test', '--surfaces=codex']);
+    expect(fresh.status, fresh.stderr).toBe(0);
+    expect(fresh.stdout + fresh.stderr).not.toContain(CODEX_REVIEW_NOTICE);
+
+    // A user hook beside tbd's, and a script refresh, leave tbd's commands as they are.
+    const generated = await readJson('.codex/hooks.json');
+    generated.hooks.PostToolUse!.unshift({
+      matcher: 'Edit',
+      hooks: [{ type: 'command', command: 'echo user-hook' }],
+    });
+    await writeJson('.codex/hooks.json', generated);
+    await writeFile(join(projectDir, '.codex/tbd-session.sh'), '#!/bin/bash\n');
+    const refresh = runTbd(['setup', '--auto', '--surfaces=codex']);
+    expect(refresh.status, refresh.stderr).toBe(0);
+    expect(refresh.stdout + refresh.stderr).toContain('Installed Codex hooks');
+    expect(refresh.stdout + refresh.stderr).not.toContain(CODEX_REVIEW_NOTICE);
+    expect(await readJson('.codex/hooks.json')).toEqual(generated);
+
+    // tbd's closing command under another matcher is a changed hook to Codex.
+    const moved = structuredClone(generated);
+    moved.hooks.PostToolUse = [
+      { matcher: 'Edit', hooks: [{ type: 'command', command: 'echo user-hook' }] },
+      { matcher: '', hooks: moved.hooks.PostToolUse![1]!.hooks },
+    ];
+    await writeJson('.codex/hooks.json', moved);
+    const rewired = runTbd(['setup', '--auto', '--surfaces=codex']);
+    expect(rewired.status, rewired.stderr).toBe(0);
+    expect(rewired.stdout).toContain(CODEX_REVIEW_NOTICE);
+    expect(await readJson('.codex/hooks.json')).toEqual(generated);
+  });
+
+  it.skipIf(platform() !== 'win32')(
+    'runs native Windows Codex overrides from a subdirectory with spaces',
+    async () => {
+      runTbd(['setup', '--auto', '--prefix=test', '--surfaces=codex']);
+      const generated = await readJson('.codex/hooks.json');
+      const nested = join(projectDir, 'nested space');
+      await mkdir(join(nested, '.codex'), { recursive: true });
+      await writeFile(join(nested, '.codex/hooks.json'), '{}');
+      await writeFile(join(nested, '.codex/tbd-session.sh'), 'echo NESTED_SHOULD_NOT_RUN\n');
+      for (const script of ['tbd-session.sh', 'tbd-closing-reminder.sh', 'ensure-gh-cli.sh']) {
+        await writeFile(join(projectDir, '.codex', script), `printf 'ROOT:%s\\n' "$*"\n`);
+      }
+      for (const [event, expectedArgs] of [
+        ['SessionStart', ''],
+        ['PreCompact', '--brief'],
+        ['PostToolUse', ''],
+      ]) {
+        const handlers = (generated.hooks[event!] ?? []).flatMap((entry) => entry.hooks);
+        for (const handler of handlers) {
+          const result = spawnSync(handler.commandWindows!, {
+            cwd: nested,
+            shell: true,
+            encoding: 'utf8',
+          });
+          expect(result.status, result.stderr).toBe(0);
+          expect(result.stdout.trim()).toBe(`ROOT:${expectedArgs}`);
+        }
+      }
+    },
+  );
 
   it('upgrades the earlier boundary wrappers that also stopped at .codex/hooks.json', async () => {
     runTbd(['setup', '--auto', '--prefix=test', '--surfaces=codex']);
@@ -444,7 +512,9 @@ describe('setup keeps equivalent hook wiring', { timeout: subprocessTestTimeout(
     await writeJson('.codex/hooks.json', earlier);
     expect(codexCheck()?.status).toBe('warn');
 
-    expect(runTbd(['setup', '--auto', '--surfaces=codex']).status).toBe(0);
+    const result = runTbd(['setup', '--auto', '--surfaces=codex']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain(CODEX_REVIEW_NOTICE);
     expect(await readJson('.codex/hooks.json')).toEqual(generated);
     expect(codexCheck()?.status).toBe('ok');
   });
