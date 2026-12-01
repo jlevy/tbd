@@ -40,11 +40,13 @@ If unclear, ask the user if they want you to create a spec first using
    ```
 
    Use blocker dependencies when work needs another bead’s outcome.
-   Record an open design question as its own bead when the answer gates work.
-   Include the options, recommendation, and accountable decider, and link the work that
-   needs the answer. Keep the question open when the decider must sign off first.
-   Use `tbd review request` on the proposed outcome when the user authorizes all
-   dependents to proceed provisionally.
+   Record key decisions in task beads by default when operator input or further review
+   is likely to matter, including decisions that remain after implementation.
+   Include the options, recommendation and rationale, and accountable decider when
+   known. Link the work that needs the answer.
+   Keep the decision open when no answer has been chosen or approval must come first.
+   Use `tbd review request` on a usable tentative answer when the user has authorized
+   provisional use by all dependents.
    For example, a prototype can proceed on a temporary file format while the release
    bead depends on a separate approval for the public format.
 

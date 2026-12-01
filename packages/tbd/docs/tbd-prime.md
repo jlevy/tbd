@@ -31,7 +31,11 @@ all checks passed.
 Every session must end with tbd in a clean state:
 - Update **every issue** you worked on.
   Close those authorized to finalize.
-  Keep outcomes awaiting sign-off open, and use review when dependents may proceed.
+  Record key decisions in beads by default when operator input or further review is
+  likely to matter, even after implementation finishes.
+  Keep each decision open when it needs an answer or approval before use.
+  Use `tbd review request <id>` when the answer is ready for sign-off and the user has
+  authorized provisional use by all dependents.
 - Run `tbd sync` and confirm it completed
 
 **Work is not done until pushed, CI passes, and tbd is synced.**

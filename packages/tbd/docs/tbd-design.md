@@ -3637,7 +3637,8 @@ tbd review reject <ids...> --reason <text> [--ignore-missing]
   assumed is stored.
 
 `accept` and `reject` skip beads that are not pending review.
-The
+The [CLI manual](tbd-docs.md#review) explains which decisions to record and when to
+request review. The
 [decision-bead plan](../../../docs/project/specs/active/plan-2026-11-30-decision-beads-and-review-state.md)
 describes the planned decision kind.
 The separate review axis lets the scheduler release a provisional outcome and retain the

@@ -83,6 +83,13 @@ Plain `tbd sync` also runs trackers according to `integrations.on_tbd_sync`; use
 When several collaborators may claim beads in parallel, follow
 `tbd shortcut coordinate-collaborators`.
 
+Record key decisions in beads by default when operator input or further review is likely
+to matter, even after implementation finishes.
+Keep each decision open when it needs an answer or approval before use.
+Use `tbd review request <id>` when the answer is ready for sign-off and the user has
+authorized provisional use by all dependents.
+See `review` in `tbd docs manual commands`.
+
 ## Key Shortcuts
 
 | Command | Purpose |

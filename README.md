@@ -110,6 +110,10 @@ prerequisites.
 ## Talking to Your Agent
 
 Your agent operates tbd on your behalf.
+By default it records key decisions that are likely to need your input or further
+review, even after implementation finishes.
+[Recording decisions and requesting review](packages/tbd/docs/tbd-docs.md#review).
+
 These examples show both small tasks and fuller workflows; the installed skill and
 [request vocabulary](packages/tbd/docs/shortcuts/standard/pr-review-workflows.md#request-vocabulary)
 provide the complete routing.

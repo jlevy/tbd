@@ -275,9 +275,10 @@ actions.
 
 **Work is not done until pushed, CI passes, and tbd is synced.**
 
-Leave outcomes awaiting required sign-off open.
-Put an outcome in review when provisional use is authorized, and sync its state with the
-other work.
+Before closing implementation, check for key decisions that still need operator input or
+further review.
+Follow [Record Key Decisions](#record-key-decisions) and sync their state
+with the other work.
 
 Step 2 is a GitHub action: `git push` needs `github-editing`. Without that grant, ask
 once before the first push rather than treating the checklist as the authorization, and
@@ -360,13 +361,22 @@ to persist a local ID and friendly name.
 When several collaborators may claim beads in parallel, follow
 `tbd shortcut coordinate-collaborators`.
 
-### Outcomes That Need Sign-Off
+### Record Key Decisions
 
-Record a decision or other outcome and its rationale on the bead.
-Use `tbd review request` when the outcome is usable and the user has authorized
-dependent work to proceed before sign-off.
-All work blocked by that bead may proceed if its other blockers are satisfied.
-Keep a blocker that needs final approval open with the recommendation recorded.
+By default, record a decision in a bead when operator input or further review is likely
+to matter, even if the analysis or implementation can finish first.
+Use a task bead for the decision.
+Record the question, what is at stake, the recommendation or tentative answer and
+rationale, and who should decide when known.
+Link any work that needs the answer.
+Record routine implementation choices in the work’s existing notes when useful.
+
+Keep unanswered decisions and proposals that require prior approval open.
+When the answer is ready for sign-off, run `tbd review request <id>`. If other work
+depends on the decision, first verify that the user has authorized provisional use by
+all dependents. The decision stays in the sign-off queue.
+Dependents may proceed once their other blockers clear.
+Close completed implementation separately when its own acceptance criteria are met.
 Use `tbd list --review pending` for the sign-off queue.
 When rejecting an outcome, inspect the reported dependents and record any rework they
 need.
@@ -486,6 +496,10 @@ for tracker health.
 - **Status**: open, in_progress, blocked, deferred, closed
 - **JSON output**: Data-oriented commands honor `--json`; raw document commands such as
   `readme`, `prime`, `skill`, and `closing` remain text
+
+<!-- This document follows common-doc-guidelines.md.
+See github.com/jlevy/practical-prose and review guidelines before editing.
+-->
 
 <!-- BEGIN SHORTCUT DIRECTORY -->
 ## Available Shortcuts

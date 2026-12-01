@@ -32,9 +32,12 @@ Create a to-do list with the following items then perform all of them:
    If unsure about a bead, let the user know at the end of all work which beads had
    problems.
 
-5. Close the work that can be finalized, using one `tbd close` call per group that
-   shares a reason. Leave outcomes awaiting sign-off in the review queue if downstream
-   work may use them provisionally.
+5. Before closing implementation, record any key decisions that still need operator
+   input or further review.
+   Keep each decision open pending an answer or prior approval.
+   If a tentative answer is ready for review and the user has authorized provisional use
+   by all dependents, use `tbd review request`. Close the work that can be finalized,
+   using one `tbd close` call per group that shares a reason.
    Push the branch and create or update its PR
    (`tbd shortcut create-or-update-pr-simple`), then run `tbd sync`. Several beads may
    share one PR. For spec-driven incremental work, consolidate into larger reviewable

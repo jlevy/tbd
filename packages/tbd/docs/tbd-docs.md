@@ -530,8 +530,9 @@ tbd list --review=pending                            # The review queue
 
 - **request:** Sets `review: pending` and `status: in_progress`, and records
   `started_at` if it is unset.
-  A blocker in review releases the beads it blocks, so `tbd ready` offers them while the
-  outcome waits. The bead itself stays open, so `closed` still means final.
+  A blocker in review releases its outgoing `blocks` edges.
+  `tbd ready` offers each dependent when it meets the other readiness conditions.
+  The bead itself joins the sign-off queue.
 - **accept:** Clears `review` and closes the bead as completed.
   `--reason` sets `close_reason`.
 - **reject:** Requires `--reason`. Clears `review`, reopens the bead with the reason
@@ -548,10 +549,22 @@ outgoing `blocks` edges.
 Repair missing or unreadable records on that path before retrying.
 A leaf rejection needs only the selected record.
 
-Request bead review when dependent work may use the provisional outcome.
-Each outgoing `blocks` edge releases.
-When dependent work needs final sign-off, keep its blocker open and record the proposed
-outcome in the description.
+Record key decisions in task beads by default when operator input or further review is
+likely to matter, even when implementation is complete.
+A public interface or a costly migration may need that record.
+Routine local choices can stay in the implementation bead’s notes.
+Record the question, what is at stake, the recommended or tentative answer, its
+rationale, and the reviewer when known.
+Link any work that needs the answer.
+
+Keep the decision open when it still needs an answer or approval before use.
+Use `tbd review request` when a tentative answer is ready for sign-off and the user has
+authorized provisional use by all dependents.
+The decision stays in the sign-off queue.
+Dependents may proceed once their other blockers clear.
+A decision with no dependents can enter review as soon as its answer is ready for
+sign-off. A task that requires final sign-off keeps a separate open approval blocker if
+other work may proceed provisionally.
 GitHub PR review uses `tbd shortcut pr-review-workflows`.
 
 Older f08 clients preserve the field on ordinary edits without understanding review.
@@ -1667,8 +1680,9 @@ tbd ready --json                            # Find available work
 tbd start proj-xxxx                          # Guarded local advisory claim
 # ... do the work ...
 tbd close proj-xxxx --reason="Fixed in commit abc123"
-# Outcome needs someone's sign-off, and other work depends on it? Request review instead:
-tbd review request proj-xxxx
+# Record key decisions separately. Leave proposals that need approval before use open.
+# Request review on a tentative answer when the user has authorized all dependents to use it:
+tbd review request proj-choice
 # Finished several beads? Close them in ONE call — never a shell loop:
 tbd close proj-a1 proj-b2 proj-c3 --reason="Sprint work"
 tbd sync                                    # Push changes

@@ -35,6 +35,21 @@ Who can authorize provisional or final use?
   The phase needs a format boundary and an approval rule that applies to every decision
   transition.
 
+### Which Decisions to Track
+
+Record key decisions in beads by default when operator input or further review is likely
+to matter. A decision can outlast the investigation or implementation that produced a
+recommendation. Track those separately when their completion conditions differ.
+A published format or a choice that changes shared external state can warrant a decision
+bead. Record routine local choices in existing work notes when useful.
+
+Use a task bead for the decision in Phase 1. Keep it open when it still needs an answer
+or prior approval.
+Put an answer in review when it is ready for sign-off and the user has
+authorized provisional use by all dependents.
+Phase 2 gives the same workflow a dedicated kind, a structured answer, and rules for who
+may authorize its use.
+
 ## Goals
 
 - Track open questions and their answers as beads that can block epics and tasks.
@@ -473,8 +488,8 @@ Two phases, split at the format boundary.
 - Phase 1 ships in a normal release; the fields are additive under f08.
 - Phase 2 follows the release sequencing in `docs/tbd-format-versioning.md`: publish the
   client before any repository is stamped.
-- Pilot on this repository’s existing decision beads before documenting decisions in the
-  shipped shortcuts.
+- Pilot the dedicated decision kind on this repository’s existing decision records
+  before teaching the shipped shortcuts to use `tbd decide`.
 
 ## Settled for Phase 1
 

@@ -6,7 +6,7 @@
 [ ] 1. Stage and commit: git add + git commit
 [ ] 2. Push to remote: git push
 [ ] 3. Start CI watch (BLOCKS until done): gh pr checks <PR> --watch 2>&1
-[ ] 4. While CI runs: tbd close <id1> <id2> ... --reason "..." — one bulk call per group sharing a reason (never a per-ID loop)
+[ ] 4. While CI runs: close beads ready to finalize with tbd close <id1> <id2> ... --reason "..." — one bulk call per shared reason
 [ ] 5. While CI runs: tbd sync
 [ ] 6. Return to step 3 and CONFIRM CI passed
 [ ] 7. If CI failed: fix, re-push, restart from step 3
@@ -23,9 +23,15 @@ all checks passed.
 ### tbd: Update issues and sync
 
 Every session must end with tbd in a clean state:
-- Close/update **every issue** you worked on — group the IDs that share a reason (or the
-  same field changes) and make one bulk `tbd close`/`tbd update` call per group, never a
-  per-ID loop
+- Update every issue you worked on.
+  Close those ready to finalize.
+  Use one bulk `tbd close` or `tbd update` call per group that shares a reason or field
+  change.
+- Record key decisions in beads by default when operator input or further review is
+  likely to matter. Keep decisions open when an answer or prior approval is missing.
+  Request review for a tentative answer ready for sign-off when the user has authorized
+  provisional use by all dependents.
+  See `review` in `tbd docs manual commands`.
 - Run `tbd sync` and confirm it completed
 
 **Work is not done until pushed, CI passes, and tbd is synced.**
