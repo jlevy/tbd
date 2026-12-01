@@ -3,9 +3,9 @@ type: is
 id: is-01m8qbp30xf9nqra7mxb8z5n3h
 title: "Address PR #348 reviews A, B, C: preserve doc refresh boundaries"
 kind: task
-status: in_progress
+status: closed
 priority: 1
-version: 15
+version: 16
 delegate: codex@f251a08bfebe
 labels: []
 dependencies: []
@@ -27,7 +27,11 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-30T23:12:19.996Z
-updated_at: 2026-11-30T23:12:41.277Z
+updated_at: 2026-12-01T00:08:13.426Z
 started_at: 2026-11-30T23:12:30.809Z
+closed_at: 2026-12-01T00:08:13.425Z
+close_reason: Published dispositions for all round-one findings. The two deferred follow-ups remain open.
+resolution: null
+duplicate_of: null
 ---
 Address all 13 findings in published round-1 reviews A/B/C. C2 retry semantics and C3 unknown-state preservation await separate contract work outside this PR.

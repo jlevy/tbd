@@ -3,9 +3,9 @@ type: is
 id: is-01m8qbpk09y3hedbh3etsz2xsv
 title: "PR #348 B1: `packages/tbd/src/file/doc-sync.ts:661` and `packages/tbd/src/file/config.ts:420`. Every applied refresh also publishes the sync timestamp. `writeLocalState` checks that "
 kind: bug
-status: in_progress
+status: closed
 priority: 1
-version: 2
+version: 3
 delegate: codex@f251a08bfebe
 labels: []
 dependencies: []
@@ -13,8 +13,12 @@ parent_id: is-01m8qbp30xf9nqra7mxb8z5n3h
 hold: null
 hold_until: null
 created_at: 2026-11-30T23:12:36.361Z
-updated_at: 2026-11-30T23:12:36.897Z
+updated_at: 2026-12-01T00:08:12.919Z
 started_at: 2026-11-30T23:12:36.897Z
+closed_at: 2026-12-01T00:08:12.919Z
+close_reason: "Fixed on PR #348. The round-one dispositions were verified on GitHub, and the focused follow-up rechecked the high-severity fixes."
+resolution: null
+duplicate_of: null
 ---
 B1 (High), PR #348, https://github.com/jlevy/tbd/pull/348#pullrequestreview-6122163375
 
