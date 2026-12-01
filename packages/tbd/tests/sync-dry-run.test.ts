@@ -437,7 +437,7 @@ function cloneRemote(fixture: Fixture, name: string): string {
   return clone;
 }
 
-describe('tbd sync with a contended tracking ref', () => {
+describe('tbd sync after a failed fetch', () => {
   it(
     'fails if Git cannot fetch an incoming commit and succeeds after the lock clears',
     async () => {
@@ -470,6 +470,20 @@ describe('tbd sync with a contended tracking ref', () => {
 
       runTbd(fixture.dir, ['sync', '--issues']);
       expect(localTip()).toBe(remoteTip);
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    'does not report in sync when the remote cannot be verified and no push runs',
+    async () => {
+      const fixture = await initRepo();
+      git(fixture.dir, 'remote', 'set-url', 'origin', join(fixture.dir, 'missing.git'));
+
+      const blocked = spawnTbd(fixture.dir, ['sync', '--issues']);
+      expect(blocked.status).not.toBe(0);
+      expect(blocked.stderr).toContain('Failed to fetch origin/tbd-sync');
+      expect(blocked.stdout).not.toContain('Already in sync');
     },
     TIMEOUT_MS,
   );
