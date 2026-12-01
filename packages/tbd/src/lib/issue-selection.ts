@@ -50,11 +50,27 @@ function deferralPending(issue: Issue, now: number): boolean {
 }
 
 /**
+ * Whether a blocker has stopped holding back the work it blocks.
+ *
+ * A closed blocker releases. So does one with `review: pending`: it has an
+ * outcome that awaits sign-off, and proceeding on a reviewable outcome (a tentative
+ * decision, a change in review) is what the review axis exists for. A rejection reopens
+ * the blocker, which blocks again.
+ *
+ * The one definition `tbd ready`, `tbd blocked`, and the prime summary share, so the
+ * views cannot disagree about whether something is blocked.
+ */
+export function blockerReleases(blocker: Issue): boolean {
+  return blocker.status === 'closed' || blocker.review === 'pending';
+}
+
+/**
  * Compute ready issue IDs from one complete issue snapshot.
  *
  * A `blocks` relation is stored on the blocker and points to its blocked target.
  *
- * Ready means: open, unheld, unblocked, and nobody acting on it.
+ * Ready means: open, unheld, unblocked, and nobody acting on it. Unblocked means every
+ * blocker passes {@link blockerReleases}.
  *
  * "Nobody acting" reads `delegate`, not `assignee`. The two stopped being the same
  * question when the actor axis landed: `assignee` is who is *accountable*, which in an
@@ -105,7 +121,12 @@ export function readyIssueIds(issues: Iterable<Issue>, now: number): ReadonlySet
           return false;
         }
         const blockerIds = blockerIdsByTarget.get(issue.id) ?? [];
-        return !blockerIds.some((blockerId) => issueById.get(blockerId)?.status !== 'closed');
+        return blockerIds.every((blockerId) => {
+          const blocker = issueById.get(blockerId);
+          // Blocker ids come from this same snapshot, so the lookup cannot miss; if it
+          // ever did, the edge would block.
+          return blocker !== undefined && blockerReleases(blocker);
+        });
       })
       .map((issue) => issue.id),
   );

@@ -110,6 +110,10 @@ prerequisites.
 ## Talking to Your Agent
 
 Your agent operates tbd on your behalf.
+By default it records key decisions that are likely to need your input or further
+review, even after implementation finishes.
+[Recording decisions and requesting review](packages/tbd/docs/tbd-docs.md#review).
+
 These examples show both small tasks and fuller workflows; the installed skill and
 [request vocabulary](packages/tbd/docs/shortcuts/standard/pr-review-workflows.md#request-vocabulary)
 provide the complete routing.
@@ -118,6 +122,7 @@ provide the complete routing.
 | --- | --- | --- |
 | “There’s a bug where …” | Creates a durable task | `tbd create "..." --type=bug` |
 | “Show my beads in a browser” | Starts the live, read-only viewer and keeps it running | `tbd web --open` |
+| “Build on your best guess; I’ll review that call later” | Records the outcome as pending review, so work that depends on it proceeds | `tbd review request <id>` |
 | “Plan a new feature” | Writes a spec before implementation | [`tbd shortcut new-plan-spec`](packages/tbd/docs/shortcuts/standard/new-plan-spec.md) |
 | “Review PR #N” | Publishes a review | [`tbd shortcut review-github-pr`](packages/tbd/docs/shortcuts/standard/review-github-pr.md) |
 | “Address the reviews on PR #N” | Fixes or dispositions the findings and verifies the result | [`tbd shortcut address-pr-review`](packages/tbd/docs/shortcuts/standard/address-pr-review.md) |
@@ -328,6 +333,7 @@ tbd create "Fix login" --type=bug
 tbd show myapp-a1b2
 tbd start myapp-a1b2           # Claim work under the current agent identity
 tbd close myapp-a1b2 --reason="Fixed and verified"
+tbd review request myapp-c3d4  # Another outcome awaits sign-off; dependents may proceed
 tbd sync                      # Exchange bead state with the remote
 tbd web --open                # Live local viewer
 tbd status                    # Repository and installation status

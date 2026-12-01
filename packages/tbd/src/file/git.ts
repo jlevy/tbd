@@ -13,6 +13,7 @@ import { execFile } from 'node:child_process';
 
 import { gitSafeEnv } from '../lib/git-env.js';
 import { stripControlCharacters } from '../lib/format-utils.js';
+import { reviewOutcome } from '../lib/issue-review.js';
 import { mkdir, mkdtemp } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { basename, dirname, join, normalize } from 'node:path';
@@ -23,6 +24,7 @@ import type { IssueFieldName } from '../lib/schemas.js';
 import type { Issue } from '../lib/types.js';
 import { now, nowFilenameTimestamp } from '../utils/time-utils.js';
 import { parseIssue, serializeIssue } from './parser.js';
+import { AMBIGUOUS_REVIEW_REBLOCK } from './attic-entry.js';
 import { listIssues, writeIssue } from './storage.js';
 
 const execFileAsync = promisify(execFile);
@@ -487,6 +489,8 @@ const FIELD_STRATEGIES: Record<IssueFieldName, MergeStrategy> = {
   deferred_until: 'lww',
   hold: 'lww',
   hold_until: 'lww',
+  review: 'lww',
+  review_changed_at: 'lww',
   // Earliest wins, never cleared: two clones that both started the work should keep
   // the first start, and LWW would let a later touch erase the fact entirely.
   started_at: 'min_timestamp',
@@ -1015,6 +1019,137 @@ function createConflictEntry(
   };
 }
 
+/** Lifecycle fields that must describe the same review decision. */
+const REVIEW_LIFECYCLE_FIELDS = [
+  'status',
+  'review',
+  'review_changed_at',
+  'closed_at',
+  'close_reason',
+  'resolution',
+  'duplicate_of',
+] as const;
+
+function reviewLifecycle(issue: Issue): Record<string, unknown> {
+  return Object.fromEntries(REVIEW_LIFECYCLE_FIELDS.map((field) => [field, issue[field] ?? null]));
+}
+
+/** A synthetic comparison baseline cannot establish which review transition changed. */
+export interface MergeOptions {
+  baseIsApproximate?: boolean;
+}
+
+function canonicalReviewWinner(local: Issue, remote: Issue): 'local' | 'remote' {
+  return JSON.stringify(reviewLifecycle(local)) >= JSON.stringify(reviewLifecycle(remote))
+    ? 'local'
+    : 'remote';
+}
+
+function reviewClock(issue: Issue, base: Issue, approximateBase: boolean): number | null {
+  const clock = issue.review_changed_at == null ? null : Date.parse(issue.review_changed_at);
+  const baseClock = base.review_changed_at == null ? null : Date.parse(base.review_changed_at);
+  // Older lifecycle writers preserve unknown metadata. An inherited clock cannot
+  // prove that the same writer subsequently changed that review outcome.
+  if (
+    !approximateBase &&
+    reviewOutcome(issue) !== reviewOutcome(base) &&
+    (clock === null || (baseClock !== null && clock <= baseClock))
+  ) {
+    return null;
+  }
+  return clock;
+}
+
+/**
+ * Order review decisions by their transition evidence, never an unrelated issue edit.
+ * Null means contradictory release states cannot be ordered: the caller reblocks work
+ * and archives both inputs. A genuine base still proves single-sided lifecycle edits.
+ */
+function reviewLifecycleWinner(
+  base: Issue,
+  local: Issue,
+  remote: Issue,
+  approximateBase: boolean,
+): 'local' | 'remote' | null {
+  const localLifecycle = reviewLifecycle(local);
+  const remoteLifecycle = reviewLifecycle(remote);
+  if (deepEqual(localLifecycle, remoteLifecycle)) {
+    return canonicalReviewWinner(local, remote);
+  }
+  if (!approximateBase) {
+    const baseLifecycle = reviewLifecycle(base);
+    if (deepEqual(localLifecycle, baseLifecycle)) {
+      return 'remote';
+    }
+    if (deepEqual(remoteLifecycle, baseLifecycle)) {
+      return 'local';
+    }
+    // A new request cannot reopen a concurrently closed bead. This rule needs a
+    // genuine nonterminal ancestor; a workspace's older copy is not that ancestor.
+    if (base.review !== 'pending' && base.status !== 'closed') {
+      if (local.status === 'closed' && remote.review === 'pending') {
+        return 'local';
+      }
+      if (remote.status === 'closed' && local.review === 'pending') {
+        return 'remote';
+      }
+    }
+  }
+
+  const localClock = reviewClock(local, base, approximateBase);
+  const remoteClock = reviewClock(remote, base, approximateBase);
+  const localOutcome = reviewOutcome(local);
+  const remoteOutcome = reviewOutcome(remote);
+  if (localClock !== null && remoteClock !== null && localClock !== remoteClock) {
+    return localClock > remoteClock ? 'local' : 'remote';
+  }
+  if (localOutcome === remoteOutcome) {
+    // Both sides agree on release. A missing clock does not turn two approvals or
+    // two pending requests into a rejection; retain one whole tuple deterministically.
+    if ((localClock === null) !== (remoteClock === null)) {
+      return localClock !== null ? 'local' : 'remote';
+    }
+    return canonicalReviewWinner(local, remote);
+  }
+  // An unstamped nonterminal baseline can receive a stamped release. A legacy
+  // release can also be superseded if its entire record predates the new transition.
+  if (approximateBase) {
+    if (
+      localOutcome !== 'reblocked' &&
+      localClock !== null &&
+      remoteClock === null &&
+      (remoteOutcome === 'reblocked' || localClock > Date.parse(remote.updated_at))
+    ) {
+      return 'local';
+    }
+    if (
+      remoteOutcome !== 'reblocked' &&
+      remoteClock !== null &&
+      localClock === null &&
+      (localOutcome === 'reblocked' || remoteClock > Date.parse(local.updated_at))
+    ) {
+      return 'remote';
+    }
+  }
+  // Rival dispositions with tied/missing evidence cannot safely grant approval.
+  if (localOutcome === 'reblocked' || remoteOutcome === 'reblocked') {
+    return localOutcome === 'reblocked' ? 'local' : 'remote';
+  }
+  return null;
+}
+
+/** Retain a deterministic reconciliation cutoff without using the merge wall clock. */
+function reviewReblockBarrier(local: Issue, remote: Issue): string {
+  const clocks = [local.review_changed_at, remote.review_changed_at].filter(
+    (clock): clock is string => clock != null,
+  );
+  // Legacy inputs have no review clock. Their observed issue times establish only
+  // a conservative reconciliation barrier, not evidence of a reviewer's decision.
+  return (clocks.length > 0 ? clocks : [local.updated_at, remote.updated_at])
+    .sort((a, b) => Date.parse(a) - Date.parse(b) || a.localeCompare(b))
+    .at(-1)!;
+}
+
 /**
  * Three-way merge algorithm for issues.
  * See: tbd-design.md §3.4 Conflict Detection and Resolution
@@ -1041,8 +1176,14 @@ export function trackingRefspec(remote: string, branch: string): string {
   return `refs/heads/${branch}:refs/remotes/${remote}/${branch}`;
 }
 
-export function mergeIssues(base: Issue | null, local: Issue, remote: Issue): MergeResult {
+export function mergeIssues(
+  base: Issue | null,
+  local: Issue,
+  remote: Issue,
+  options: MergeOptions = {},
+): MergeResult {
   const conflicts: ConflictEntry[] = [];
+  let approximateBase = options.baseIsApproximate ?? false;
 
   // If no base, check if these are versions of the same issue or independent creations
   if (!base) {
@@ -1055,6 +1196,7 @@ export function mergeIssues(base: Issue | null, local: Issue, remote: Issue): Me
       // Use the one with the lower version as a synthetic base
       // This forces field-by-field comparison
       base = local.version <= remote.version ? local : remote;
+      approximateBase = true;
       // Fall through to field-by-field merge below
     } else {
       // Different creation times - truly independent issues
@@ -1139,6 +1281,91 @@ export function mergeIssues(base: Issue | null, local: Issue, remote: Issue): Me
     }
   };
 
+  // Review is a lifecycle transition, including field-only pending on an open base.
+  // Independent status/closure merges would mistake a rejection back to that base status
+  // for no edit, or combine a close with a concurrent pending request.
+  const reviewSides = [base, local, remote];
+  const hasPendingReview = reviewSides.some((issue) => issue.review === 'pending');
+  const hasReviewClock = reviewSides.some((issue) => issue.review_changed_at != null);
+  const reviewClocks = hasReviewClock
+    ? reviewSides.map((issue) =>
+        issue.review_changed_at == null ? null : Date.parse(issue.review_changed_at),
+      )
+    : null;
+  const reconcilesReview =
+    hasPendingReview ||
+    (reviewClocks !== null &&
+      (new Set(reviewClocks).size > 1 ||
+        (approximateBase && reviewOutcome(local) !== reviewOutcome(remote))));
+  const decision = reconcilesReview
+    ? reviewLifecycleWinner(base, local, remote, approximateBase)
+    : 'local';
+  const lifecycleWinnerSource = decision ?? canonicalReviewWinner(local, remote);
+  const winnerInput = lifecycleWinnerSource === 'remote' ? remote : local;
+  const lifecycleWinner: Issue =
+    decision === null
+      ? {
+          ...winnerInput,
+          status: 'open',
+          review: null,
+          review_changed_at: reviewReblockBarrier(local, remote),
+          closed_at: null,
+          close_reason: null,
+          resolution: null,
+          duplicate_of: null,
+        }
+      : winnerInput;
+  const reviewCloses = reconcilesReview && lifecycleWinner.status === 'closed';
+  const localLifecycle = reconcilesReview ? reviewLifecycle(local) : null;
+  const remoteLifecycle = reconcilesReview ? reviewLifecycle(remote) : null;
+  const baseLifecycle = reconcilesReview ? reviewLifecycle(base) : null;
+  const competingReview =
+    reconcilesReview &&
+    !deepEqual(localLifecycle, remoteLifecycle) &&
+    (approximateBase ||
+      decision === null ||
+      (!deepEqual(localLifecycle, baseLifecycle) && !deepEqual(remoteLifecycle, baseLifecycle)));
+  const preservesRejectionNotes =
+    competingReview &&
+    decision !== null &&
+    reviewOutcome(winnerInput) === 'reblocked' &&
+    reviewOutcome(local) !== reviewOutcome(remote) &&
+    reviewClock(winnerInput, base, approximateBase) !== null;
+  if (preservesRejectionNotes) {
+    merged.notes = lifecycleWinner.notes;
+  }
+  if (reconcilesReview) {
+    for (const field of REVIEW_LIFECYCLE_FIELDS) {
+      (merged as Record<string, unknown>)[field] = lifecycleWinner[field];
+    }
+    if (competingReview) {
+      const losers =
+        decision === null ? [local, remote] : [lifecycleWinnerSource === 'local' ? remote : local];
+      for (const loser of losers) {
+        conflicts.push(
+          createConflictEntry(
+            local.id,
+            'review_lifecycle',
+            {
+              ...reviewLifecycle(loser),
+              notes: loser.notes ?? null,
+              ...(decision === null ? { review_conflict: AMBIGUOUS_REVIEW_REBLOCK } : {}),
+            },
+            { ...reviewLifecycle(lifecycleWinner), notes: lifecycleWinner.notes ?? null },
+            local.version,
+            remote.version,
+            'lww',
+            // A synthesized winner has no single input source. Keep the archived
+            // loser's actual placement truthful; the payload names the ambiguity.
+            decision === null ? (loser === local ? 'remote' : 'local') : lifecycleWinnerSource,
+            local.updated_at,
+            remote.updated_at,
+          ),
+        );
+      }
+    }
+  }
+
   // Unknown keys (f08+) merge by the same rules, with a default strategy. Building the
   // pair list this way — rather than iterating FIELD_STRATEGIES alone — is what stops a
   // field a newer tbd added from being dropped here after the schema preserved it.
@@ -1150,6 +1377,13 @@ export function mergeIssues(base: Issue | null, local: Issue, remote: Issue): Me
   ];
 
   for (const [field, strategy] of strategyPairs) {
+    if (
+      (reconcilesReview && REVIEW_LIFECYCLE_FIELDS.some((key) => key === field)) ||
+      (reviewCloses && (field === 'hold' || field === 'hold_until')) ||
+      (preservesRejectionNotes && field === 'notes')
+    ) {
+      continue;
+    }
     const key: keyof Issue = field;
     const localVal = local[key];
     const remoteVal = remote[key];
@@ -1280,6 +1514,32 @@ export function mergeIssues(base: Issue | null, local: Issue, remote: Issue): Me
           nsLocalTime >= nsRemoteTime,
         );
         break;
+      }
+    }
+  }
+
+  if (reviewCloses) {
+    // A concurrent hold cannot survive terminal work. Skip its independent LWW rule
+    // above so the attic records only the final decision, once per discarded field.
+    const loser = lifecycleWinnerSource === 'local' ? remote : local;
+    merged.hold = lifecycleWinner.hold;
+    merged.hold_until = lifecycleWinner.hold_until;
+    for (const field of ['hold', 'hold_until'] as const) {
+      if (loser[field] != null) {
+        conflicts.push(
+          createConflictEntry(
+            local.id,
+            field,
+            loser[field],
+            lifecycleWinner[field] ?? null,
+            local.version,
+            remote.version,
+            'lww',
+            lifecycleWinnerSource,
+            local.updated_at,
+            remote.updated_at,
+          ),
+        );
       }
     }
   }
@@ -1658,7 +1918,6 @@ import {
   WORKTREE_DIR_NAME,
   LEGACY_WORKTREE_DIR,
   TBD_DIR,
-  DATA_SYNC_DIR,
   DATA_SYNC_DIR_NAME,
   SYNC_BRANCH,
   resolveSharedTbdPaths,
@@ -2117,6 +2376,7 @@ export async function pushFreshOrphan(
   }
 }
 
+// Git tree paths and pathspecs always use forward slashes.
 const DATA_SYNC_RELATIVE_PATH = `${TBD_DIR}/${DATA_SYNC_DIR_NAME}`;
 const GIT_PATH_BATCH_SIZE = 128;
 
@@ -2790,7 +3050,7 @@ async function readBranchIssues(baseDir: string, ref: string): Promise<Issue[]> 
       '--name-only',
       ref,
       '--',
-      `${DATA_SYNC_DIR}/issues/`,
+      `${DATA_SYNC_RELATIVE_PATH}/issues/`,
     );
   } catch {
     return [];
@@ -2810,7 +3070,12 @@ async function readBranchIssues(baseDir: string, ref: string): Promise<Issue[]> 
 /** Read the ID mapping from a git ref's ids.yml (empty if absent). */
 async function readBranchMapping(baseDir: string, ref: string): Promise<IdMapping> {
   try {
-    const content = await git('-C', baseDir, 'show', `${ref}:${DATA_SYNC_DIR}/mappings/ids.yml`);
+    const content = await git(
+      '-C',
+      baseDir,
+      'show',
+      `${ref}:${DATA_SYNC_RELATIVE_PATH}/mappings/ids.yml`,
+    );
     return parseIdMappingFromYaml(content);
   } catch {
     return { shortToUlid: new Map(), ulidToShort: new Map() };
@@ -2840,7 +3105,7 @@ export async function mergeBeadAcrossRefs(
   oursRef: string,
   theirsRef: string,
 ): Promise<MergeResult | null> {
-  const path = `${DATA_SYNC_DIR}/issues/${issueId}.md`;
+  const path = `${DATA_SYNC_RELATIVE_PATH}/issues/${issueId}.md`;
 
   const ours = parseIssue(await git('-C', repoDir, 'show', `${oursRef}:${path}`));
 
@@ -2962,7 +3227,7 @@ export async function resolveBridgeConflicts(
     '--name-only',
     '--diff-filter=U',
     '--',
-    `${DATA_SYNC_DIR}/bridge`,
+    `${DATA_SYNC_RELATIVE_PATH}/bridge`,
   );
   const paths = conflictedList
     .split('\n')
@@ -3021,10 +3286,14 @@ export async function resolveBridgeConflicts(
 }
 
 /** Preserve a losing issue version explicitly under attic/conflicts/. */
-async function preserveLosingVersion(dataSyncPath: string, loser: Issue): Promise<void> {
+async function preserveLosingVersion(
+  dataSyncPath: string,
+  loser: Issue,
+  source: 'local' | 'remote',
+): Promise<void> {
   const conflictsDir = join(dataSyncPath, 'attic', 'conflicts');
   await mkdir(conflictsDir, { recursive: true });
-  const filename = `${loser.id}__${nowFilenameTimestamp()}.md`;
+  const filename = `${loser.id}__${nowFilenameTimestamp()}__${source}.md`;
   await writeFile(join(conflictsDir, filename), serializeIssue(loser));
 }
 
@@ -3072,7 +3341,15 @@ export async function rescueUnrelatedHistory(
     // outside it is dirty, do not auto-commit foreign changes; refuse clearly.
     // Let git do the filtering (an exclude pathspec) rather than parse porcelain.
     const foreign = (
-      await git('-C', worktreePath, 'status', '--porcelain', '--', '.', `:!${DATA_SYNC_DIR}`)
+      await git(
+        '-C',
+        worktreePath,
+        'status',
+        '--porcelain',
+        '--',
+        '.',
+        `:!${DATA_SYNC_RELATIVE_PATH}`,
+      )
     ).trim();
     if (foreign) {
       throw new Error(
@@ -3124,9 +3401,12 @@ export async function rescueUnrelatedHistory(
     // conflict.
     const { merged } = mergeIssues(null, local, remoteIssue);
     await writeIssue(dataSyncPath, merged);
-    for (const side of [local, remoteIssue]) {
+    for (const [source, side] of [
+      ['local', local],
+      ['remote', remoteIssue],
+    ] as const) {
       if (!issuesSubstantivelyEqual(side, merged)) {
-        await preserveLosingVersion(dataSyncPath, side);
+        await preserveLosingVersion(dataSyncPath, side, source);
         conflicts++;
       }
     }
@@ -3195,7 +3475,7 @@ export async function countRemoteIssues(
 
     // Count issue files in the issues directory
     // Uses path constants to avoid hardcoded paths
-    const issuesDir = `${TBD_DIR}/${DATA_SYNC_DIR_NAME}/issues/`;
+    const issuesDir = `${DATA_SYNC_RELATIVE_PATH}/issues/`;
     const lines = output.split('\n').filter(Boolean);
     const issueCount = lines.filter(
       (line) => line.startsWith(issuesDir) && line.endsWith('.md'),
@@ -3500,7 +3780,7 @@ export async function migrateDataToWorktree(
           worktreePath,
           'ls-files',
           '--error-unmatch',
-          join(TBD_DIR, DATA_SYNC_DIR_NAME, 'issues', file),
+          `${DATA_SYNC_RELATIVE_PATH}/issues/${file}`,
         )
           .then(() => true)
           .catch(() => false);

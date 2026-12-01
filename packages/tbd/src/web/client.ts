@@ -1,4 +1,5 @@
 import { STATUS_ICONS } from '../lib/status-icons.js';
+import { KNOWN_KINDS } from '../lib/kinds.js';
 import {
   BOARD_VIEW_MODES,
   boardViewSearch,
@@ -329,6 +330,11 @@ for (const option of elements.priority.options) {
     option.classList.add(`priority-${option.value}`);
   }
 }
+// The type chooser's options come from the kind registry, not static markup, so a new
+// kind reaches the browser without a second list to keep in step.
+for (const kind of KNOWN_KINDS) {
+  elements.kind.add(new Option(kind, kind));
+}
 for (const option of elements.kind.options) {
   option.classList.add('kind-choice');
 }
@@ -432,7 +438,7 @@ function readControls(): BoardControls {
     search: elements.search.value,
     labelSearch: elements.labelSearch.value,
     status: choice(elements.status.value, ['', 'any', ...ISSUE_STATUSES] as const, ''),
-    kind: choice(elements.kind.value, ['', 'bug', 'feature', 'task', 'epic', 'chore'] as const, ''),
+    kind: choice(elements.kind.value, ['', ...KNOWN_KINDS] as const, ''),
     priority: choice(elements.priority.value, ['', '0', '1', '2', '3', '4'] as const, ''),
     labels: [...selectedLabels].sort(),
     spec: elements.spec.value,
@@ -1058,7 +1064,8 @@ function renderRow(
     const ready = document.createElement('span');
     ready.className = 'ready-marker';
     ready.textContent = 'ready';
-    ready.dataset.tooltip = 'Open, unassigned, and has no open blockers';
+    ready.dataset.tooltip =
+      'Open, unheld, not delegated or deferred, and every blocker is closed or pending review';
     cluster.append(ready);
   }
   tags.append(cluster);
@@ -1169,7 +1176,7 @@ function renderStats(stats: IssueStatsView | null): void {
     ],
     'group',
   );
-  for (const kind of ['bug', 'feature', 'task', 'epic', 'chore'] as const) {
+  for (const kind of KNOWN_KINDS) {
     const active = stats.byKindActive[kind] ?? 0;
     const closed = stats.byKindClosed[kind] ?? 0;
     if (active + closed > 0) {

@@ -18,6 +18,7 @@ import { requireInit, NotFoundError, CLIError } from '../lib/errors.js';
 import { writeIssue } from '../../file/storage.js';
 import { formatDisplayId, formatDebugId } from '../../lib/ids.js';
 import { now } from '../../utils/time-utils.js';
+import { recordReviewTransition } from '../../lib/issue-review.js';
 import { withDataSyncContext } from '../lib/data-context.js';
 import {
   resolveAllIds,
@@ -134,6 +135,7 @@ class ReopenHandler extends BaseCommand {
             const displayId = this.ctx.debug
               ? formatDebugId(issue.id, mapping, config.display.id_prefix)
               : formatDisplayId(issue.id, mapping, config.display.id_prefix);
+            const previous = { ...issue };
             issue.status = 'open';
             issue.closed_at = null;
             issue.close_reason = null;
@@ -144,6 +146,7 @@ class ReopenHandler extends BaseCommand {
             issue.duplicate_of = null;
             issue.version += 1;
             issue.updated_at = now();
+            recordReviewTransition(previous, issue, issue.updated_at);
 
             // Optionally record the reopen reason in notes.
             if (reason) {

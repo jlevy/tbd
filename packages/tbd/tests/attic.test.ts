@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildRestorationAtticEntry,
   decodeAtticTextValue,
+  isReviewReblock,
   parseAtticFilename,
   resolveAtticIssueId,
 } from '../src/cli/commands/attic.js';
@@ -33,6 +34,18 @@ describe('attic filename parsing', () => {
     expect(decodeAtticTextValue('"A title with \\"quotes\\""')).toBe('A title with "quotes"');
     expect(decodeAtticTextValue('legacy plain text')).toBe('legacy plain text');
     expect(decodeAtticTextValue('null')).toBeNull();
+  });
+
+  it('recognizes a conservative review reblock without reinterpreting ordinary archived values', () => {
+    const lost = JSON.stringify({ review_conflict: 'ambiguous_conservative_reblock' });
+    expect(isReviewReblock({ field: 'review_lifecycle', lost_value: lost })).toBe(true);
+    expect(isReviewReblock({ field: 'notes', lost_value: lost })).toBe(false);
+    expect(isReviewReblock({ field: 'review_lifecycle', lost_value: '{"review":"pending"}' })).toBe(
+      false,
+    );
+    expect(isReviewReblock({ field: 'review_lifecycle', lost_value: 'legacy plain text' })).toBe(
+      false,
+    );
   });
 
   it('archives the current winner before restoring the previous loser', () => {

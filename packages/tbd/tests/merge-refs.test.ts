@@ -8,7 +8,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdir, rm, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { tmpdir, platform } from 'node:os';
+import { tmpdir } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -29,10 +29,8 @@ const X = testId(TEST_ULIDS.ULID_8);
 const Y = testId(TEST_ULIDS.ULID_9);
 
 const execFileAsync = promisify(execFile);
-const isWindows = platform() === 'win32';
-const describeUnlessWindows = isWindows ? describe.skip : describe;
 
-describeUnlessWindows('mergeBeadAcrossRefs', () => {
+describe('mergeBeadAcrossRefs', () => {
   let repo: string;
 
   const git = (...args: string[]) => execFileAsync('git', args, { cwd: repo });

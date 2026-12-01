@@ -18,6 +18,7 @@ import {
   resolveToInternalId,
 } from '../../file/id-mapping.js';
 import { IssueKind } from '../../lib/schemas.js';
+import { KNOWN_KINDS_TEXT } from '../../lib/kinds.js';
 import { parsePriority } from '../../lib/priority.js';
 import { now } from '../../utils/time-utils.js';
 import { resolveSpecArg, getPathErrorMessage } from '../../lib/project-paths.js';
@@ -264,7 +265,7 @@ class CreateHandler extends BaseCommand {
   private parseKind(value: string): IssueKindType {
     const result = IssueKind.safeParse(value);
     if (!result.success) {
-      throw new ValidationError(`Invalid type: ${value}. Must be: bug, feature, task, epic, chore`);
+      throw new ValidationError(`Invalid type: ${value}. Must be: ${KNOWN_KINDS_TEXT}`);
     }
     return result.data;
   }
@@ -283,7 +284,7 @@ export const createCommand = new Command('create')
   .description('Create a new issue')
   .argument('[title]', 'Issue title')
   .option('--from-file <path>', 'Create from YAML+Markdown file')
-  .option('-t, --type <type>', 'Issue type: bug, feature, task, epic, chore', 'task')
+  .option('-t, --type <type>', `Issue type: ${KNOWN_KINDS_TEXT}`, 'task')
   .option('-p, --priority <0-4>', 'Priority (0=critical, 4=lowest)', '2')
   .option('-d, --description <text>', 'Description ("-" reads stdin)')
   .option('-f, --file <path>', 'Read description from file ("-" reads stdin)')

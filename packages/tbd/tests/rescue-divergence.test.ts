@@ -12,7 +12,7 @@
  * See: plan-2026-05-29-tbd-sync-unrelated-history-hardening.md (Phase 2 tests)
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdir, rm, readdir, readFile, writeFile as fsWriteFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir, platform } from 'node:os';
@@ -22,6 +22,8 @@ import { promisify } from 'node:util';
 
 import { initWorktree, rescueUnrelatedHistory, branchExists } from '../src/file/git.js';
 import { writeIssue, readIssue } from '../src/file/storage.js';
+import { parseIssue } from '../src/file/parser.js';
+import * as timeUtils from '../src/utils/time-utils.js';
 import { loadIdMapping, saveIdMapping, type IdMapping } from '../src/file/id-mapping.js';
 import { SYNC_BRANCH, TBD_DIR, DATA_SYNC_DIR_NAME } from '../src/lib/paths.js';
 import type { Issue } from '../src/lib/types.js';
@@ -70,6 +72,7 @@ describeUnlessWindows('rescue divergence matrix + preconditions', () => {
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     await rm(testDir, { recursive: true, force: true }).catch(() => undefined);
   });
 
@@ -178,6 +181,47 @@ describeUnlessWindows('rescue divergence matrix + preconditions', () => {
     expect(allTitles).toContain('local edit');
     expect(allTitles).toContain('remote edit');
   });
+
+  it('preserves both ambiguous review inputs when rescued in the same second', async () => {
+    const created = '2026-01-01T00:00:00Z';
+    await buildUnrelated(
+      createTestIssue({
+        id: `is-${SHARED}`,
+        title: 'Legacy approved outcome',
+        status: 'closed',
+        created_at: created,
+        closed_at: '2026-11-30T01:00:00.000Z',
+        updated_at: '2026-11-30T03:00:00.000Z',
+        version: 3,
+      }),
+      createTestIssue({
+        id: `is-${SHARED}`,
+        title: 'Legacy pending outcome',
+        review: 'pending',
+        created_at: created,
+        updated_at: '2026-11-30T02:00:00.000Z',
+        version: 2,
+      }),
+    );
+    vi.spyOn(timeUtils, 'nowFilenameTimestamp').mockReturnValue('2026-11-30T00-00-00Z');
+    const result = await rescueUnrelatedHistory(workPath, 'origin', SYNC_BRANCH);
+    expect(result.conflicts).toBe(2);
+    const merged = await readIssue(dataSyncPath, `is-${SHARED}`);
+    expect(merged.status).toBe('open');
+    expect(merged.review).toBeNull();
+    const files = await atticConflictFiles();
+    expect(files).toHaveLength(2);
+    const archived = await Promise.all(
+      files.map(async (file) =>
+        parseIssue(await readFile(join(dataSyncPath, 'attic', 'conflicts', file), 'utf8')),
+      ),
+    );
+    expect(archived.map((issue) => issue.title).sort()).toEqual([
+      'Legacy approved outcome',
+      'Legacy pending outcome',
+    ]);
+    expect(archived.map((issue) => issue.status).sort()).toEqual(['closed', 'open']);
+  }, 30_000);
 
   it('preserves the losing version in attic/conflicts/ on a true conflict', async () => {
     // Different created_at + different content -> whole-issue LWW: the
