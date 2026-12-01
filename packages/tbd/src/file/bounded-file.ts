@@ -2,7 +2,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
-import { link, lstat, mkdir, open, unlink } from 'node:fs/promises';
+import { link, lstat, mkdir, open, rename, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { TextDecoder } from 'node:util';
 
@@ -169,6 +169,53 @@ export async function ensureRealDirectories(
     if (!metadata.isDirectory() || metadata.isSymbolicLink()) {
       throw new Error(`Path is not a real directory: ${current}`);
     }
+  }
+}
+
+/**
+ * Publish a complete replacement without resolving a final symlink. Callers must
+ * validate the parent directories. Preserves permissions on an existing file.
+ * The replacement is atomically visible.
+ */
+export async function writeRegularFileAtomically(
+  finalPath: string,
+  content: string,
+): Promise<void> {
+  let mode: number | undefined;
+  try {
+    const metadata = await lstat(finalPath);
+    if (!metadata.isFile()) {
+      throw new Error(`Path is not a regular file: ${finalPath}`);
+    }
+    mode = metadata.mode & 0o777;
+  } catch (error) {
+    if (!hasErrorCode(error, 'ENOENT')) {
+      throw error;
+    }
+  }
+  const tempPath = join(
+    dirname(finalPath),
+    `.${process.pid}.${randomBytes(12).toString('hex')}.tmp`,
+  );
+  const handle = await open(tempPath, 'wx', mode ?? 0o666);
+  try {
+    try {
+      await handle.writeFile(content, 'utf8');
+      if (mode !== undefined && process.platform !== 'win32') {
+        await handle.chmod(mode);
+      }
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    // rename replaces the directory entry itself, never a link's target.
+    await rename(tempPath, finalPath);
+  } finally {
+    await unlink(tempPath).catch((error: unknown) => {
+      if (!hasErrorCode(error, 'ENOENT')) {
+        throw error;
+      }
+    });
   }
 }
 

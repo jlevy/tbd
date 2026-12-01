@@ -2188,12 +2188,19 @@ See the spec’s Alternatives.)
 | Flow | Reads | Writes | Tracked files touched |
 | --- | --- | --- | --- |
 | npm upgrade | — | bundle | none |
-| Doc sync (`tbd sync --docs`, auto-sync, setup) | bundle + URL sources | cache | none |
+| Doc sync (`tbd docs sync`, `tbd sync`, auto-sync, the cache refresh in setup) | bundle, config, configured sources | cache, local sync timestamp | none |
+| `tbd docs add` | config, configured source | cache, config | yes (explicit) |
 | `tbd docs fork` | cache | fork file, base, manifest, fork-dir README | yes (explicit) |
 | `tbd docs update` | cache, base, fork file | fork file and/or base, manifest, README | yes (explicit) |
 | `tbd docs unfork` | base, fork file | removes fork artifacts, README | yes (explicit) |
 | User/agent edits | — | fork dir (any way they like) | yes (theirs) |
 | git operations | — | any tracked artifact | yes (theirs) |
+
+Each refresh computes its doc set in memory by overlaying `docs_cache.files` on the
+running tbd’s bundled defaults.
+A configured `internal:` source that this version lacks is skipped with a warning.
+Its configuration entry and any cached copy are preserved so different tbd versions can
+share the same config.
 
 Staleness appears exactly when doc sync moves the cache past a fork’s base; awareness
 surfaces (`tbd docs status`, the one-line `tbd sync` drift notice) report it, and only
