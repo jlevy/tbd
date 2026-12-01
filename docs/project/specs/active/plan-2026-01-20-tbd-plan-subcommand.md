@@ -110,6 +110,8 @@ A valid ID belonging to another plan is an error.
 Moving a plan requires updating its linked `spec_path` values explicitly before resuming
 plan operations. Removing an item leaves its bead intact and produces a removed-item
 diagnostic. Re-adding an existing task requires restoring its annotation.
+Creation checks the complete inventory of tasks owned by that root and `spec_path`,
+including tasks whose annotations are absent from the document.
 
 ### Checkbox Projection
 
@@ -147,10 +149,28 @@ Use the existing validation and operational exit-code conventions.
 
 `create` and `sync` validate the whole document and every explicit reference before
 starting a new mutation.
-Missing annotations are the only source of new task identities.
 Malformed, unresolved, duplicated, or foreign IDs fail the operation, even if other
 items could be processed.
-Clearing or changing an annotation requires a deliberate repair by the operator.
+
+Before allocating IDs in a bound plan, `create` compares its annotations with the
+complete local inventory of tasks owned by the root and `spec_path`. If unannotated
+entries coexist with unreferenced owned tasks, creation fails with both sets of source
+locations and bead IDs.
+Deleting an annotation can produce this state just as removing one task and adding
+another can. Titles and positions cannot establish which identity the operator intended.
+
+The operator must restore each lost annotation or explicitly acknowledge intentional
+removals with a repeated `--ack-removed <id>` option on `create`. Resolve these
+arguments through the existing ID resolver and require their immutable ID set to equal
+the complete set of unreferenced owned tasks.
+An unresolved, foreign, still-referenced, or omitted ID fails validation before any
+allocation. This acknowledgment permits new identities for the remaining unannotated
+entries and leaves every removed task intact.
+It applies only to that invocation and its recorded recovery operation.
+Each later creation with unreferenced owned tasks and new entries requires the same
+explicit reconciliation, including newly removed tasks.
+A fully annotated plan with only intentional removals remains a no-op with diagnostics.
+`sync` reports these omissions and projects only its valid references.
 
 The only exception to unresolved references is recovery of IDs reserved by the exact
 pending journal for that source and operation.
@@ -194,8 +214,9 @@ Before publishing any mapping, bead, or annotation, persist a versioned journal 
 `$GIT_COMMON_DIR/tbd/plan-operations/<operation-id>.json`. The journal records the
 canonical worktree and source paths, initial source bytes and content fingerprint, plan
 root, reserved internal and public IDs, initial issue records, hierarchy, and intended
-annotated output. Source snapshots are needed to recover a failed final write and to
-detect intervening edits.
+annotated output. It also records the validated set of acknowledged removed task IDs.
+Source snapshots are needed to recover a failed final write and to detect intervening
+edits.
 
 Publish the journal atomically and flush it before data writes.
 Use the repository’s filesystem primitives where they provide the required guarantees.
@@ -217,7 +238,8 @@ issue publication, and plan publication.
 An existing incomplete operation for that plan must resume or report its conflict before
 a new operation can allocate IDs.
 
-1. Validate source and store, allocate all identities once, and persist the journal.
+1. Validate source and store, reconcile the owned task inventory and removal
+   acknowledgments, allocate all identities once, and persist the journal.
 2. Merge reserved mappings into the latest mapping store and persist them before issue
    files. Each internal ID keeps its identity.
    A public-ID collision discovered on replay is resolved with the existing mapping
@@ -323,6 +345,10 @@ This specification itself adds no package dependency or repository-format change
 | Scenario | Required Result |
 | --- | --- |
 | Create, repeat, and add one task | One root and one bead per task, stable IDs on retries, only the new task created. |
+| Strip an existing task annotation, then create | Unannotated and unreferenced sets are reported, and no IDs or beads are created. |
+| Restore the stripped annotation, then create | The original bead remains linked and no replacement is created. |
+| Intentionally remove one task and add another | Creation requires the exact removed ID acknowledgment, preserves the removed bead, and creates only the new task. Later additions require acknowledgment again while removed tasks remain absent. |
+| Omit a removed ID or acknowledge an unrelated ID | Validation fails before allocating IDs or publishing a journal. |
 | Crash before durable journal publication | No mappings, beads, or annotations published. |
 | Crash after any mapping, issue, ordering, or source write | Replay finishes with the same internal IDs and preserves completed writes. |
 | Source write fails or source changes during recovery | Nonzero result with exact created IDs and retained recoverable intent, without overwriting the edited document. |
