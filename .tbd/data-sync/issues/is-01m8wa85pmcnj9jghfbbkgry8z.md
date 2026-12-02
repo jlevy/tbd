@@ -5,7 +5,7 @@ title: "Address PR #357 review B: decision approval correctness"
 kind: task
 status: open
 priority: 1
-version: 12
+version: 13
 spec_path: docs/project/specs/active/plan-2026-11-30-decision-beads-and-review-state.md
 labels: []
 dependencies: []
@@ -22,7 +22,8 @@ child_order_hints:
   - is-01m8wa8wt8bd7snt1kdm4ge3hd
   - is-01m8wa8zepx32qqwy1wkp8cwa4
   - is-01m8wa9246qw7me0wj12kvs14a
+  - is-01m8wcmwzsbqdhc176892a578m
 created_at: 2026-12-02T21:23:27.572Z
-updated_at: 2026-12-02T21:23:56.678Z
+updated_at: 2026-12-02T22:05:21.784Z
 ---
 Parent of the PR #357 correctness review findings. Review: https://github.com/jlevy/tbd/pull/357#pullrequestreview-6159241411 (PR #357).
