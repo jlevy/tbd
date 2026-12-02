@@ -13,7 +13,12 @@ import { IssueSchema } from '../src/lib/schemas.js';
 import { mergeIssues } from '../src/file/git.js';
 import { traitsFor } from '../src/lib/kinds.js';
 import { blockerReleases, readyIssueIds } from '../src/lib/issue-selection.js';
-import { approveDecisionRelease, recordReviewTransition } from '../src/lib/issue-review.js';
+import {
+  answerChangeRefusal,
+  approveDecisionRelease,
+  decisionState,
+  recordReviewTransition,
+} from '../src/lib/issue-review.js';
 import type { Issue } from '../src/lib/types.js';
 
 const NOW = Date.parse('2026-12-02T12:00:00.000Z');
@@ -158,5 +163,88 @@ describe('merges cannot pair an approval with an answer nobody approved', () => 
     expect(merged.review).toBe('pending');
     expect(merged.answer).toBe('C');
     expect(releases(merged)).toBe(false);
+  });
+});
+
+describe('decisionState', () => {
+  const approved = { answer: 'B', approval: { answer: 'B', by: 'josh', at: T1 } };
+  const rows: [string, Record<string, unknown>, string | null][] = [
+    ['no answer, open', {}, 'unanswered'],
+    ['an unapproved answer, open', { answer: 'B' }, 'proposed'],
+    [
+      'an approved answer, in review',
+      { ...approved, status: 'in_progress', review: 'pending' },
+      'tentative',
+    ],
+    ['an approved answer, closed', { ...approved, status: 'closed', closed_at: T2 }, 'decided'],
+    [
+      'closed as canceled, unanswered',
+      { status: 'closed', closed_at: T2, resolution: 'canceled' },
+      'moot',
+    ],
+    [
+      'closed as a duplicate',
+      { status: 'closed', closed_at: T2, resolution: 'duplicate', duplicate_of: DEPENDENT },
+      'duplicate',
+    ],
+    [
+      'in review without an approval',
+      { answer: 'B', status: 'in_progress', review: 'pending' },
+      'unapproved',
+    ],
+    [
+      'closed on an answer edited after approval',
+      { ...approved, answer: 'C', status: 'closed', closed_at: T2 },
+      'unapproved',
+    ],
+    ['closed without an answer', { status: 'closed', closed_at: T2 }, 'unapproved'],
+  ];
+  for (const [label, fields, state] of rows) {
+    it(`reads ${label} as ${state}`, () => {
+      expect(decisionState(decision(fields))).toBe(state);
+    });
+  }
+
+  it('agrees with blockerReleases on every row', () => {
+    const releases = new Set(['tentative', 'decided', 'moot']);
+    for (const [, fields, state] of rows) {
+      if (state === 'duplicate') {
+        continue; // releases through its canonical bead, which this table has not got
+      }
+      const issue = decision(fields);
+      expect(blockerReleases(issue, new Map([[issue.id, issue]]))).toBe(releases.has(state!));
+    }
+  });
+
+  it('is null for a kind without the answerable trait, whatever its fields', () => {
+    expect(decisionState(decision({ kind: 'task', answer: 'B' }))).toBeNull();
+    expect(decisionState(decision({ kind: 'question' }))).toBeNull();
+  });
+});
+
+describe('answerChangeRefusal', () => {
+  const tentative = decision({
+    answer: 'B',
+    approval: { answer: 'B', by: 'josh', at: T1 },
+    status: 'in_progress',
+    review: 'pending',
+  });
+
+  it('refuses a new answer while dependents proceed on the approved one', () => {
+    expect(answerChangeRefusal(tentative, { ...tentative, answer: 'C' })).toContain(
+      'reject or reopen it first',
+    );
+    expect(
+      answerChangeRefusal(tentative, { ...tentative, answer: 'C', status: 'closed', review: null }),
+    ).toContain('reject or reopen it first');
+  });
+
+  it('allows the same answer, an unapproved one, and a write that blocks them again', () => {
+    expect(answerChangeRefusal(tentative, { ...tentative, answer: ' B ' })).toBeNull();
+    const proposed = decision({ answer: 'B' });
+    expect(answerChangeRefusal(proposed, { ...proposed, answer: 'C' })).toBeNull();
+    expect(
+      answerChangeRefusal(tentative, { ...tentative, answer: 'C', status: 'open', review: null }),
+    ).toBeNull();
   });
 });

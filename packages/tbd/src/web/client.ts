@@ -1057,6 +1057,13 @@ function renderRow(
   const titleText = document.createElement('span');
   titleText.className = 'title-text';
   titleText.textContent = row.title;
+  if (row.answer !== null) {
+    // A decision's answer reads as the end of its title, and wraps and clamps with it.
+    const answer = document.createElement('span');
+    answer.className = 'title-answer';
+    answer.textContent = ` → ${row.answer}`;
+    titleText.append(answer);
+  }
   titleContent.append(titleText);
   title.append(titleContent);
 

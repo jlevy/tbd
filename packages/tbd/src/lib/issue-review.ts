@@ -1,7 +1,7 @@
 /** Review outcome transitions shared by lifecycle writers and reconciliation. */
 
 import { traitsFor } from './kinds.js';
-import { blockerReleases } from './issue-selection.js';
+import { answerApproved, blockerReleases } from './issue-selection.js';
 import type { Issue } from './types.js';
 
 export type ReviewOutcome = 'pending' | 'closed' | 'reblocked';
@@ -91,5 +91,81 @@ export function approveDecisionRelease(
       : 'a decision needs an answer before it closes as completed: set one with --answer, or close it --as canceled';
   }
   issue.approval = { answer, by: actor, at: timestamp };
+  return null;
+}
+
+/**
+ * Where a decision stands, derived from its answer, approval, review, status, and
+ * resolution. The one place surfaces (show, list, stats, doctor) read it from.
+ *
+ * - `unanswered`: no answer, not closed. Blocks its dependents.
+ * - `proposed`: an answer nobody approved, not in review or closed. Blocks them.
+ * - `tentative`: pending review on an approved answer. Releases them.
+ * - `decided`: closed as completed on an approved answer. Releases them.
+ * - `moot`: closed as canceled. Releases them.
+ * - `duplicate`: closed as a duplicate; releases when its canonical bead does.
+ * - `unapproved`: pending or closed as completed without an approval of the current
+ *   answer, as a tracker pull, a merge, a retype, or a hand edit can leave it. Blocks
+ *   them; `tbd doctor` reports it.
+ */
+export type DecisionState =
+  | 'unanswered'
+  | 'proposed'
+  | 'tentative'
+  | 'decided'
+  | 'moot'
+  | 'duplicate'
+  | 'unapproved';
+
+/** A decision's state, or null for a kind without the `answerable` trait. */
+export function decisionState(
+  issue: Pick<Issue, 'kind' | 'status' | 'review' | 'resolution' | 'answer' | 'approval'>,
+): DecisionState | null {
+  if (!traitsFor(issue.kind).answerable) {
+    return null;
+  }
+  if (issue.status === 'closed' && issue.resolution === 'canceled') {
+    return 'moot';
+  }
+  if (issue.status === 'closed' && issue.resolution === 'duplicate') {
+    return 'duplicate';
+  }
+  if (issue.status === 'closed' || issue.review === 'pending') {
+    if (!answerApproved(issue)) {
+      return 'unapproved';
+    }
+    return issue.status === 'closed' ? 'decided' : 'tentative';
+  }
+  return issue.answer?.trim() ? 'proposed' : 'unanswered';
+}
+
+/** What each state means for the work that depends on the decision, for display. */
+export const DECISION_STATE_MEANING: Record<DecisionState, string> = {
+  unanswered: 'no answer yet; its dependents wait',
+  proposed: 'answer not approved; its dependents wait',
+  tentative: 'answer approved for review; its dependents may proceed',
+  decided: 'answer approved and final',
+  moot: 'closed as canceled; its dependents no longer wait',
+  duplicate: 'its dependents wait on the decision it duplicates',
+  unapproved: 'released state without an approval of this answer; its dependents wait',
+};
+
+/**
+ * Refuse a write that changes the answer of a decision whose dependents proceed on its
+ * approved answer and keeps it released: the change would move them onto an answer
+ * nobody approved for them, or silently revoke their release. Rejecting or reopening
+ * first blocks them visibly and reports the impact. Returns the message, or null.
+ */
+export function answerChangeRefusal(previous: Issue, next: Issue): string | null {
+  const changes = (next.answer ?? '').trim() !== (previous.answer ?? '').trim();
+  const staysReleased =
+    reviewOutcome(previous) !== 'reblocked' && reviewOutcome(next) !== 'reblocked';
+  if (changes && staysReleased && traitsFor(previous.kind).answerable && answerApproved(previous)) {
+    return (
+      'its dependents are proceeding on the approved answer. To change it, reject or reopen ' +
+      'it first (tbd review reject / tbd reopen), which blocks them again and lists the ' +
+      'work at risk'
+    );
+  }
   return null;
 }

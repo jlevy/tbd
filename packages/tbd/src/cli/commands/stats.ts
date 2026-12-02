@@ -82,6 +82,11 @@ class StatsHandler extends BaseCommand {
           `    ${'pending review'.padEnd(14)}${String(stats.pendingReview).padStart(statusCountWidth)}`,
         );
       }
+      if (stats.undecided > 0) {
+        console.log(
+          `    ${'undecided'.padEnd(14)}${String(stats.undecided).padStart(statusCountWidth)}`,
+        );
+      }
 
       // Closed with icon
       const closedIcon = getStatusIcon('closed');

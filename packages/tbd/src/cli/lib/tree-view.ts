@@ -163,7 +163,7 @@ function formatTreeIssueLine(
   const pri = getPriorityColor(issue.priority, colors)(formatPriority(issue.priority));
   const statusText = `${getStatusIcon(issue.status)} ${issue.status}`;
   const status = getStatusColor(issue.status, colors)(statusText);
-  const kind = colors.dim(formatKind(issue.kind));
+  const kind = colors.dim(formatKind(issue.kind, issue.decision_state));
 
   return `${id}  ${pri}  ${status}  ${kind} ${issue.title}`;
 }

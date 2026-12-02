@@ -128,6 +128,7 @@ function board(watch: ObservationStateView, title = 'Initial', id = 'web-one'): 
         assignee: null,
         ready: true,
         prefix: '',
+        answer: null,
         updated_at: '2026-08-11T11:55:00.000Z',
       },
     ],

@@ -25,7 +25,6 @@ import {
   IssueHold,
   IssueReview,
   IssueSchema,
-  ANSWER_MAX_LENGTH,
 } from '../../lib/schemas.js';
 import { parsePriority } from '../../lib/priority.js';
 import type {
@@ -38,13 +37,13 @@ import type {
 } from '../../lib/types.js';
 import { now } from '../../utils/time-utils.js';
 import {
+  answerChangeRefusal,
   approveDecisionRelease,
   reblocksDependents,
   recordReviewTransition,
   reviewOutcome,
 } from '../../lib/issue-review.js';
-import { answerApproved } from '../../lib/issue-selection.js';
-import { traitsFor } from '../../lib/kinds.js';
+import { parseAnswerOption } from '../lib/decision-answer.js';
 import { kindAllowedOnFormat, kindFormatMessage } from '../../lib/tbd-format.js';
 import { identityFor } from '../lib/acting-identity.js';
 import {
@@ -99,24 +98,6 @@ interface UpdateOptions {
   ignoreMissing?: boolean;
 }
 
-/**
- * Refuse to change the answer of a decision whose dependents proceed on its approved
- * answer, when the write keeps it released: that would revoke the release silently.
- * Rejecting or reopening it first blocks the dependents visibly and reports the impact.
- */
-function refuseApprovedAnswerChange(issue: Issue, predicted: Issue): void {
-  const changes = (predicted.answer ?? '').trim() !== (issue.answer ?? '').trim();
-  const staysReleased =
-    reviewOutcome(issue) !== 'reblocked' && reviewOutcome(predicted) !== 'reblocked';
-  if (changes && staysReleased && traitsFor(issue.kind).answerable && answerApproved(issue)) {
-    throw new ValidationError(
-      'Its dependents are proceeding on the approved answer. To change it, reject or reopen ' +
-        'it first (tbd review reject / tbd reopen), which blocks them again and lists the ' +
-        'work at risk.',
-    );
-  }
-}
-
 /** Reject deterministic review contradictions before a preview or any batch write. */
 function validateReviewUpdate(
   issue: Issue,
@@ -127,7 +108,7 @@ function validateReviewUpdate(
   }
 }
 
-class UpdateHandler extends BaseCommand {
+export class UpdateHandler extends BaseCommand {
   async run(ids: string[], options: UpdateOptions): Promise<void> {
     if (ids.length === 1) {
       await this.runSingle(ids[0]!, options);
@@ -253,7 +234,12 @@ class UpdateHandler extends BaseCommand {
             answer: updates.answer ?? issue.answer,
             ...(leavesClosed ? { resolution: null, duplicate_of: null } : {}),
           };
-          refuseApprovedAnswerChange(issue, predicted);
+          const answerRefusal = answerChangeRefusal(issue, predicted);
+          if (answerRefusal !== null) {
+            throw new ValidationError(
+              answerRefusal.charAt(0).toUpperCase() + answerRefusal.slice(1) + '.',
+            );
+          }
           const actor = (await identityFor(tbdRoot)).name;
           recordReviewTransition(issue, predicted, now());
           const refusal = approveDecisionRelease(issue, predicted, actor, now());
@@ -992,17 +978,7 @@ class UpdateHandler extends BaseCommand {
     }
 
     if (options.answer !== undefined) {
-      const answer = options.answer.trim();
-      if (answer === '') {
-        throw new ValidationError('--answer needs text: the answer to record');
-      }
-      if (answer.length > ANSWER_MAX_LENGTH) {
-        throw new ValidationError(
-          `--answer is ${answer.length} characters; the limit is ${ANSWER_MAX_LENGTH}. ` +
-            'Put options and rationale in the description.',
-        );
-      }
-      updates.answer = answer;
+      updates.answer = parseAnswerOption(options.answer);
     }
 
     if (options.priority) {

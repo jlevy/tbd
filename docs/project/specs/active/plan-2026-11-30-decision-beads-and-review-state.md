@@ -501,9 +501,11 @@ dependency; each layer builds and passes tests on its own.
   transitions (`close`, `review request|accept`, `update`); `tbd update --answer`;
   refusal of a kind outside f08 below f09 (`kindAllowedOnFormat`) (`tbd-k355`,
   `tbd-bk8k`).
-- [ ] **Layer 4:** `tbd decide`, `--answer` on `review request` and `close`,
+- [x] **Layer 4:** `tbd decide`, `--answer` on `review request` and `close`,
   `decisionState` in `show`, `list`, `stats`, and `prime`, the doctor check, and the
-  answer inline on web rows (`tbd-he2w`).
+  answer inline on web rows (`tbd-he2w`). `--answer` takes one ID on every command and
+  refuses rather than skips when a skip would drop a new answer.
+  Stats and prime count open decisions that still hold their dependents as `undecided`.
 - [ ] **Layer 5:** the `decisions` grant; `agent-policy-grants`, the CLI manual, the
   design and prime references, and the decision kind in the skill as an option on f09
   repositories; regenerated skill copies (`tbd-bhor`). The skill’s default

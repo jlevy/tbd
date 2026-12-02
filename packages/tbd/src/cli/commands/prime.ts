@@ -23,6 +23,7 @@ import { DEFAULT_SHORTCUT_PATHS, DEFAULT_GUIDELINES_PATHS } from '../../lib/path
 import { getClaudePaths } from '../../lib/integration-paths.js';
 import type { Issue } from '../../lib/types.js';
 import { blockerReleases } from '../../lib/issue-selection.js';
+import { isUndecided } from '../../lib/issue-stats.js';
 import { DocCache, generateShortcutDirectory } from '../../file/doc-cache.js';
 import { loadDataContext } from '../lib/data-context.js';
 import {
@@ -399,7 +400,8 @@ class PrimeHandler extends BaseCommand {
       const statusInfo = `${stats.open} open (${stats.inProgress} in_progress)`;
       const blockedInfo = stats.blocked > 0 ? ` | ${stats.blocked} blocked` : '';
       const reviewInfo = stats.pendingReview > 0 ? ` | ${stats.pendingReview} pending review` : '';
-      console.log(`Issues: ${statusInfo}${blockedInfo}${reviewInfo}`);
+      const decisionInfo = stats.undecided > 0 ? ` | ${stats.undecided} undecided` : '';
+      console.log(`Issues: ${statusInfo}${blockedInfo}${reviewInfo}${decisionInfo}`);
     } else {
       console.log('Issues: (none)');
     }
@@ -551,6 +553,7 @@ class PrimeHandler extends BaseCommand {
     inProgress: number;
     blocked: number;
     pendingReview: number;
+    undecided: number;
   } | null> {
     try {
       const { dataSyncDir } = await loadDataContext(tbdRoot);
@@ -559,6 +562,7 @@ class PrimeHandler extends BaseCommand {
       let open = 0;
       let inProgress = 0;
       let pendingReview = 0;
+      let undecided = 0;
       const issueById = new Map(issues.map((issue) => [issue.id, issue]));
       const blockedIds = new Set(
         issues.filter((issue) => issue.status === 'blocked').map((issue) => issue.id),
@@ -588,9 +592,12 @@ class PrimeHandler extends BaseCommand {
         if (issue.review === 'pending') {
           pendingReview++;
         }
+        if (isUndecided(issue)) {
+          undecided++;
+        }
       }
 
-      return { open, inProgress, blocked: blockedIds.size, pendingReview };
+      return { open, inProgress, blocked: blockedIds.size, pendingReview, undecided };
     } catch {
       return null;
     }

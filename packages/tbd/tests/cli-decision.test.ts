@@ -144,3 +144,124 @@ describe('on an f09 repository', () => {
     expect(readyIds()).not.toContain(dependent);
   });
 });
+
+describe('decision surfaces', () => {
+  beforeAll(async () => {
+    await stamp('f09');
+  });
+
+  const listRow = (id: string) =>
+    (
+      JSON.parse(tbd(['list', '--all', '--type', 'decision', '--json'])) as {
+        id: string;
+        decision_state?: string;
+        answer?: string;
+      }[]
+    ).find((row) => row.id === id);
+  const undecided = () => (JSON.parse(tbd(['stats', '--json'])) as { undecided: number }).undecided;
+
+  it('answers a decision three ways: propose, tentative, and final', () => {
+    const before = undecided();
+    const decision = create('Which matcher?', '--type', 'decision');
+    const dependent = create('Build the chosen matcher', '--depends-on', decision);
+    expect(undecided()).toBe(before + 1);
+    expect(show(decision).decision_state).toBe('unanswered');
+    expect(tbd(['show', decision])).toContain('# Decision: unanswered');
+
+    tbd(['decide', decision, '--answer', 'A: globs', '--propose']);
+    expect(show(decision).decision_state).toBe('proposed');
+    expect(show(decision).approval ?? null).toBeNull();
+    expect(readyIds()).not.toContain(dependent);
+    expect(listRow(decision)).toEqual(
+      expect.objectContaining({ decision_state: 'proposed', answer: 'A: globs' }),
+    );
+    expect(tbd(['list', '--type', 'decision'])).toContain('[decision: proposed]');
+
+    tbd(['decide', decision, '--answer', 'A: globs', '--tentative']);
+    expect(show(decision).decision_state).toBe('tentative');
+    expect(readyIds()).toContain(dependent);
+    expect(undecided()).toBe(before);
+
+    tbd(['decide', decision, '--answer', 'A: globs', '--reason', 'Simplest to explain']);
+    const closed = show(decision);
+    expect(closed.decision_state).toBe('decided');
+    expect(closed.close_reason).toBe('Simplest to explain');
+    expect(closed.approval).toEqual(expect.objectContaining({ answer: 'A: globs', by: 'decider' }));
+    expect(readyIds()).toContain(dependent);
+  });
+
+  it('closes a decision in one step and keeps the rows of other kinds unchanged', () => {
+    const decision = create('Ship weekly?', '--type', 'decision');
+    tbd(['decide', decision, '--answer', 'Yes']);
+    expect(show(decision).decision_state).toBe('decided');
+
+    const task = create('An ordinary task');
+    expect(show(task)).not.toHaveProperty('decision_state');
+    const taskRow = (JSON.parse(tbd(['list', '--json'])) as Record<string, unknown>[]).find(
+      (row) => row.id === task,
+    );
+    expect(taskRow).not.toHaveProperty('decision_state');
+  });
+
+  it('refuses what would lose or misplace an answer', () => {
+    const task = create('Not a question');
+    expect(tbdFails(['decide', task, '--answer', 'Yes'])).toContain('not a decision');
+
+    const decision = create('Tabs or spaces?', '--type', 'decision');
+    const other = create('Line length?', '--type', 'decision');
+    expect(tbdFails(['decide', decision, '--answer', 'x', '--propose', '--tentative'])).toMatch(
+      /cannot be used with/u,
+    );
+    expect(tbdFails(['decide', decision, '--answer', 'x', '--propose', '--reason', 'r'])).toContain(
+      'final answer only',
+    );
+    expect(tbdFails(['close', decision, other, '--answer', 'x'])).toContain(
+      'one decision at a time',
+    );
+    expect(tbdFails(['review', 'request', decision, other, '--answer', 'x'])).toContain(
+      'one decision at a time',
+    );
+
+    tbd(['review', 'request', decision, '--answer', 'Spaces']);
+    expect(show(decision).decision_state).toBe('tentative');
+    expect(tbdFails(['review', 'request', decision, '--answer', 'Tabs'])).toContain(
+      'the answer was not recorded',
+    );
+    expect(tbdFails(['close', decision, '--answer', 'Tabs'])).toContain(
+      'reject or reopen it first',
+    );
+    expect(show(decision).answer).toBe('Spaces');
+
+    tbd(['close', decision]);
+    expect(tbdFails(['close', decision, '--answer', 'Tabs'])).toContain('already closed');
+    expect(tbd(['close', decision, '--answer', 'Spaces'])).toContain('Closed');
+  });
+
+  it('reports a released-looking decision without an approved answer in doctor', async () => {
+    const decision = create('Approved, then edited by hand', '--type', 'decision');
+    tbd(['decide', decision, '--answer', 'Original', '--tentative']);
+    const issues = join(repo, '.git', 'tbd', 'data-sync-worktree', '.tbd', 'data-sync', 'issues');
+    const file = execFileSync('grep', ['-rl', 'title: Approved, then edited by hand', issues], {
+      encoding: 'utf-8',
+    }).split('\n')[0]!;
+    const text = await readFile(file, 'utf-8');
+    await writeFile(file, text.replace(/^answer: Original$/mu, 'answer: Edited'));
+    expect(show(decision).decision_state).toBe('unapproved');
+
+    let output: string;
+    try {
+      output = tbd(['doctor']);
+    } catch (error) {
+      const failure = error as { stdout?: string; stderr?: string };
+      output = `${failure.stdout ?? ''}${failure.stderr ?? ''}`;
+    }
+    expect(output).toContain('Decision approvals');
+    expect(output).toContain('look released, but their dependents stay blocked');
+    expect(output).toContain('pending review, answer not approved');
+  });
+
+  it('counts open decisions that still hold their dependents in prime', () => {
+    expect(undecided()).toBeGreaterThan(0);
+    expect(tbd(['prime'])).toMatch(/\| \d+ undecided/u);
+  });
+});

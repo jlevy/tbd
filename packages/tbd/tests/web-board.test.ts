@@ -228,6 +228,26 @@ describe('BoardState', () => {
     expect(filtered.command).toBe('tbd list --all --type question');
   });
 
+  it("shows a decision's answer on its row, bounded, and no answer on other kinds", async () => {
+    const { board, setIssues } = harness();
+    const [root, child, leaf] = fixtureIssues();
+    setIssues([
+      root!,
+      { ...child!, answer: 'Ignored: not a decision' },
+      { ...leaf!, kind: 'decision', answer: `B: glob-only. ${'x'.repeat(400)}` },
+    ]);
+    await board.reload();
+
+    const rows = board.buildBoardResponse(new URLSearchParams('all=1'), stateFor(board)).rows;
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    expect(byId.get('web-root')!.answer).toBeNull();
+    expect(byId.get('web-kid1')!.answer).toBeNull();
+    const answer = byId.get('web-leaf')!.answer!;
+    expect(answer.startsWith('B: glob-only.')).toBe(true);
+    expect(answer).toHaveLength(200);
+    expect(answer.endsWith('…')).toBe(true);
+  });
+
   it('keeps closed parents out of the default Active pretty tree', async () => {
     const { board } = harness();
     await board.reload();

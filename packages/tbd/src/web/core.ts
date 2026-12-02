@@ -53,6 +53,8 @@ export interface BoardRowView {
   ready: boolean;
   updated_at: string;
   prefix: string;
+  /** A decision's answer, shown after its title; null otherwise. */
+  answer: string | null;
 }
 
 export type AgeTierView = 'sec' | 'min' | 'hr' | 'day' | 'wk' | 'old';

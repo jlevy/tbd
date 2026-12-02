@@ -29,7 +29,7 @@ import {
 } from '../../lib/issue-query.js';
 import type { IssueQuery, IssueSort } from '../../lib/issue-query.js';
 import { readyIssueIds } from '../../lib/issue-selection.js';
-import { kindsInDisplayOrder } from '../../lib/kinds.js';
+import { kindsInDisplayOrder, traitsFor } from '../../lib/kinds.js';
 import { computeIssueStats } from '../../lib/issue-stats.js';
 import type { IssueStats } from '../../lib/issue-stats.js';
 import { parsePriority } from '../../lib/priority.js';
@@ -46,6 +46,8 @@ export const MAX_LABEL_FACETS = 32;
 export const MAX_LOCAL_CHANGE_DETAILS = 100;
 export const MAX_LOCAL_CHANGE_DETAIL_BYTES = 256 * 1024;
 const MAX_LOCAL_CHANGE_VALUE_CHARS = 2_000;
+/** An answer may run to ANSWER_MAX_LENGTH; a row shows its start, the bead its whole. */
+const MAX_ROW_ANSWER_CHARS = 200;
 const MAX_LOCAL_HUNK_LINES = 80;
 const MAX_LOCAL_HUNK_LINE_CHARS = 500;
 
@@ -85,6 +87,8 @@ export interface BoardRow {
   updated_at: string;
   /** Tree guide string, empty in flat mode. */
   prefix: string;
+  /** A decision's answer, shown after its title; null for other kinds and no answer. */
+  answer: string | null;
 }
 
 export type BoardSortKey = 'id' | 'priority' | 'status' | 'kind' | 'title' | 'updated' | 'labels';
@@ -1125,6 +1129,12 @@ export class BoardState {
       ready: this.responseReadyIds.has(issue.id),
       updated_at: issue.updated_at,
       prefix,
+      answer:
+        traitsFor(issue.kind).answerable && issue.answer
+          ? issue.answer.length > MAX_ROW_ANSWER_CHARS
+            ? `${issue.answer.slice(0, MAX_ROW_ANSWER_CHARS - 1)}…`
+            : issue.answer
+          : null,
     };
   }
 

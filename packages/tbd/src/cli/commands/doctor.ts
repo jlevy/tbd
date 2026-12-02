@@ -54,6 +54,7 @@ import { isAgentId } from '../../lib/agent-identity.js';
 import { KNOWN_STATE_TYPES, CONVENTIONAL_STATE_NAMES } from '../../integrations/linear/mapping.js';
 import { findHierarchyProblems } from '../../lib/issue-hierarchy.js';
 import { findDependencyCycles } from '../../lib/issue-dependency-graph.js';
+import { decisionState } from '../../lib/issue-review.js';
 import type { IdMapping } from '../../file/id-mapping.js';
 import { duplicateExternalLinks, readLink } from '../../integrations/core/link-store.js';
 import { integrationsInert } from '../../integrations/core/registry.js';
@@ -979,6 +980,9 @@ class DoctorHandler extends BaseCommand {
         this.checkDependencies(this.issues, this.invalidIssueFiles, options.fix),
       ),
       await this.safeCheck('Actor axis', async () => this.checkAgentShapedAssignees(this.issues)),
+      await this.safeCheck('Decision approvals', async () =>
+        this.checkDecisionApprovals(this.issues),
+      ),
       await this.safeCheck('State resolution', () => Promise.resolve(this.checkStateResolution())),
     );
 
@@ -1514,6 +1518,37 @@ class DoctorHandler extends BaseCommand {
         .concat(suspects.length > 5 ? [`, and ${suspects.length - 5} more`] : []),
       suggestion:
         'assignee is who is accountable; an acting agent belongs in delegate. Move with: tbd update <id> --delegate <agent> --assignee ""',
+    };
+  }
+
+  /**
+   * Report decisions in a released state (pending review, or closed as completed) whose
+   * approval does not match their answer. The read path already keeps their dependents
+   * blocked; this names them, since nothing else says why that work is not ready. A
+   * tracker pull, a merge, a retype, or a hand edit can produce one.
+   */
+  private async checkDecisionApprovals(issues: Issue[]): Promise<DiagnosticResult> {
+    const unapproved = issues.filter((issue) => decisionState(issue) === 'unapproved');
+    if (unapproved.length === 0) {
+      return { name: 'Decision approvals', status: 'ok' };
+    }
+    const { loadIdMapping } = await import('../../file/id-mapping.js');
+    const mapping = await loadIdMapping(this.dataSyncDir);
+    const prefix = this.config?.display.id_prefix ?? '';
+    const details = unapproved.map(
+      (issue) =>
+        `${formatDisplayId(issue.id, mapping, prefix)}: ${issue.status === 'closed' ? 'closed' : 'pending review'}, ` +
+        (issue.answer?.trim() ? 'answer not approved' : 'no answer'),
+    );
+    return {
+      name: 'Decision approvals',
+      status: 'warn',
+      message: `${unapproved.length} decision(s) look released, but their dependents stay blocked`,
+      details: details
+        .slice(0, 5)
+        .concat(details.length > 5 ? [`, and ${details.length - 5} more`] : []),
+      suggestion:
+        'Approve the answer with tbd decide <id> --answer "…" (after tbd reopen for a closed one), or close a decision nobody needs with tbd close <id> --as canceled',
     };
   }
 

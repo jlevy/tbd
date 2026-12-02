@@ -8,6 +8,7 @@
 
 import type { Issue, IssueKindType, IssueStatusType } from './types.js';
 import { KNOWN_KINDS } from './kinds.js';
+import { decisionState } from './issue-review.js';
 
 /** Non-closed statuses. The definition of "active" lives here and nowhere else. */
 export const ACTIVE_STATUSES: readonly IssueStatusType[] = [
@@ -36,6 +37,11 @@ export interface IssueStats {
   closed: number;
   /** Beads with `review: pending`: outcomes awaiting sign-off. Always active. */
   pendingReview: number;
+  /**
+   * Open decisions that still hold their dependents: unanswered, proposed, or in review
+   * without an approved answer. Always active.
+   */
+  undecided: number;
   byStatus: Record<IssueStatusType, number>;
   byKindActive: Record<IssueKindType, number>;
   byKindClosed: Record<IssueKindType, number>;
@@ -72,12 +78,16 @@ export function computeIssueStats(issues: Iterable<Issue>): IssueStats {
   const byPriorityClosed = emptyPriorityCounts();
   let total = 0;
   let pendingReview = 0;
+  let undecided = 0;
 
   for (const issue of issues) {
     total += 1;
     byStatus[issue.status] += 1;
     if (issue.review === 'pending') {
       pendingReview += 1;
+    }
+    if (isUndecided(issue)) {
+      undecided += 1;
     }
 
     const isActive = issue.status !== 'closed';
@@ -97,10 +107,17 @@ export function computeIssueStats(issues: Iterable<Issue>): IssueStats {
     active,
     closed: byStatus.closed,
     pendingReview,
+    undecided,
     byStatus,
     byKindActive,
     byKindClosed,
     byPriorityActive,
     byPriorityClosed,
   };
+}
+
+/** An open decision whose dependents still wait on it. */
+export function isUndecided(issue: Issue): boolean {
+  const state = decisionState(issue);
+  return state !== null && issue.status !== 'closed' && state !== 'tentative';
 }
