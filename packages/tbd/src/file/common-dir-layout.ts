@@ -75,6 +75,23 @@ export function isLayoutUpgradeable(layout: CommonDirLayout, config: Config): bo
 }
 
 /**
+ * Whether the clone's layout is stamped with a newer format than this checkout's config,
+ * both readable here. The layout is per clone and the config per branch, so a branch
+ * that predates a format stamp keeps the older config while the clone's shared data has
+ * moved on. That is a consistent state to run in, and the layout must not be lowered:
+ * it is what fences older clients out of this clone.
+ */
+export function isLayoutAheadOfConfig(layout: CommonDirLayout, config: Config): boolean {
+  return (
+    layout.tbd_format !== config.tbd_format &&
+    isCompatibleFormat(layout.tbd_format) &&
+    config.tbd_format in FORMAT_HISTORY &&
+    isFormatCompatibleWithSupported(config.tbd_format, layout.tbd_format as FormatVersion) &&
+    layout.sync_storage === config.sync.storage
+  );
+}
+
+/**
  * Validate that common-dir layout metadata matches the checkout config.
  */
 export function validateCommonDirLayout(layout: CommonDirLayout, config: Config): void {
@@ -89,7 +106,7 @@ export function validateCommonDirLayout(layout: CommonDirLayout, config: Config)
     );
   }
 
-  if (layout.tbd_format !== config.tbd_format) {
+  if (layout.tbd_format !== config.tbd_format && !isLayoutAheadOfConfig(layout, config)) {
     throw new CommonDirLayoutError(
       `Common-dir layout format '${layout.tbd_format}' does not match config format ` +
         `'${config.tbd_format}'. This indicates a partial migration or manual edit. ` +

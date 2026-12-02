@@ -86,4 +86,20 @@ describe('kind is open-valued (f09)', () => {
     expect(stats.byKindActive.question).toBe(1);
     expect(stats.byKindClosed.question).toBe(1);
   });
+
+  it('counts kinds named like object properties as kinds', () => {
+    const named = ['constructor', '__proto__', 'toString'];
+    const stats = computeIssueStats(
+      named.map((kind, index) =>
+        createTestIssue({
+          id: testId([TEST_ULIDS.ULID_1, TEST_ULIDS.ULID_2, TEST_ULIDS.ULID_3][index]!),
+          title: kind,
+          kind,
+        }),
+      ),
+    );
+    for (const kind of named) {
+      expect(Object.getOwnPropertyDescriptor(stats.byKindActive, kind)?.value).toBe(1);
+    }
+  });
 });

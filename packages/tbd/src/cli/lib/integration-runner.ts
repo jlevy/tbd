@@ -59,6 +59,7 @@ import type {
   ProviderNameType,
 } from '../../lib/types.js';
 import { now } from '../../utils/time-utils.js';
+import { kindAllowedOnFormat, kindFormatMessage } from '../../lib/tbd-format.js';
 import { CLIError } from './errors.js';
 import { checkParentAssignment, describeHierarchyProblem } from '../../lib/issue-hierarchy.js';
 
@@ -600,6 +601,13 @@ export async function runEnabledIntegrations(
             if (problem) {
               throw new CLIError(describeHierarchyProblem(problem, displayId));
             }
+          }
+          // An inbound `as_kind` is config, which accepts any kind; the repository's
+          // format decides whether a bead of that kind may be written here.
+          if (!kindAllowedOnFormat(input.kind, config.tbd_format)) {
+            throw new CLIError(
+              `inbound.as_kind: ${kindFormatMessage(input.kind, config.tbd_format)}`,
+            );
           }
           const issue: Issue = {
             type: 'is',

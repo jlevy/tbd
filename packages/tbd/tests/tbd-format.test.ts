@@ -388,6 +388,7 @@ describe('tbd-format', () => {
       const result = migrateToLatest(config);
       expect(result.changed).toBe(false);
       expect(result.config.tbd_format).toBe('f09');
+      expect(result.toFormat).toBe('f09');
       expect(describeMigration('f09')).toEqual([]);
     });
 

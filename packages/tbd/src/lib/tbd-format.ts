@@ -229,6 +229,40 @@ function formatIndex(format: string): number {
   return Object.keys(FORMAT_HISTORY).indexOf(format);
 }
 
+/** Whether a repository on `format` is at or past `minimum`. Unknown formats are not. */
+export function formatAtLeast(format: string, minimum: FormatVersion): boolean {
+  const index = formatIndex(format);
+  return index !== -1 && index >= formatIndex(minimum);
+}
+
+/** The kinds an f08 client's closed `kind` enum accepts. A historical fact of f08. */
+const F08_KINDS: readonly string[] = ['bug', 'feature', 'task', 'epic', 'chore'];
+
+/** The first format whose clients read any kind (open-valued `kind`). */
+export const OPEN_KIND_FORMAT: FormatVersion = 'f09';
+
+/**
+ * Whether a bead of `kind` may be written to a repository on `format`.
+ *
+ * An f08 client silently skips a bead whose kind it does not know, dropping its
+ * `blocks` edges and so releasing the work it gates. A kind outside the f08 enum is
+ * therefore written only where f08 clients are fenced out: by `tbd create`,
+ * `tbd update --type`, and an inbound tracker import's `as_kind` alike.
+ */
+export function kindAllowedOnFormat(kind: string, format: string): boolean {
+  return F08_KINDS.includes(kind) || formatAtLeast(format, OPEN_KIND_FORMAT);
+}
+
+/** The refusal for a kind the repository's format cannot hold yet. */
+export function kindFormatMessage(kind: string, format: string): string {
+  return (
+    `Kind '${kind}' needs repository format ${OPEN_KIND_FORMAT} or later; this repository is ` +
+    `on ${format}, whose older clients silently drop beads with kinds they do not know. ` +
+    `Until a tbd release moves repositories to ${OPEN_KIND_FORMAT}, track it with a known ` +
+    `kind (a decision as a task bead).`
+  );
+}
+
 // =============================================================================
 // Migration Types
 // =============================================================================
@@ -701,7 +735,7 @@ function targetReaches(format: FormatVersion): boolean {
  * Compare two dotted numeric versions. Prerelease suffixes are ignored: a `-dev` build
  * of a version supports what that version supports.
  */
-function compareVersions(a: string, b: string): number {
+export function compareVersions(a: string, b: string): number {
   const parts = (v: string) =>
     v
       .split('-')[0]!
@@ -782,7 +816,7 @@ export function migrateToLatest(config: RawConfig): MigrationResult {
     return {
       config,
       fromFormat,
-      toFormat: CURRENT_FORMAT,
+      toFormat: fromFormat,
       changed: false,
       changes: [],
     };
