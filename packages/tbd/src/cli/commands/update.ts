@@ -45,6 +45,8 @@ import {
   reviewOutcome,
 } from '../../lib/issue-review.js';
 import { parseAnswerOption, refusalFor, validateDecideTransition } from '../lib/decision-answer.js';
+import { answerApproved } from '../../lib/issue-selection.js';
+import { traitsFor } from '../../lib/kinds.js';
 import { kindAllowedOnFormat, kindFormatMessage } from '../../lib/tbd-format.js';
 import { identityFor } from '../lib/acting-identity.js';
 import {
@@ -249,7 +251,12 @@ export class UpdateHandler extends BaseCommand {
           }
 
           if (options.decisionMode !== undefined) {
-            validateDecideTransition(issue, options.decisionMode, updates.answer, displayId);
+            validateDecideTransition(
+              issue,
+              options.decisionMode,
+              updates.answer ?? undefined,
+              displayId,
+            );
           }
 
           // Predict the written state once, before the dry run, so the preview, the
