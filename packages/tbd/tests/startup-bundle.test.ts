@@ -11,6 +11,7 @@ import { isBuiltin } from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 const distDir = fileURLToPath(new URL('../dist/', import.meta.url));
@@ -37,12 +38,33 @@ const STARTUP_BYTES_BUDGET = 2_610_000;
 
 // rolldown writes each import and re-export on one line.
 const STATIC_IMPORT = /^(?:import|export)\s+(?:[^'"\n]*?\s+from\s+)?["']([^"']+)["'];?$/gm;
-// Only chunk files are followed; JSDoc in bundled code also contains import("...").
-const DYNAMIC_CHUNK_IMPORT = /\bimport\(\s*["']\.\/([^"']+\.mjs)["']\s*\)/g;
 // rolldown's require() shim for CommonJS modules it bundled.
 const BUNDLED_REQUIRE = /\b__require\(\s*["']([^"']+)["']\s*\)/g;
 const PACKAGE_IN_PATH = /node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?((?:@[^/]+\/)?[^/]+)/;
 const OWN_SOURCE = 'get-tbd (src)';
+
+/** Inspect the emitted JavaScript so JSDoc import types and quoted examples are ignored. */
+function literalDynamicImports(text: string): string[] {
+  const file = ts.createSourceFile(
+    'chunk.mjs',
+    text,
+    ts.ScriptTarget.Latest,
+    false,
+    ts.ScriptKind.JS,
+  );
+  const imports: string[] = [];
+  function visit(node: ts.Node): void {
+    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      const spec = node.arguments[0];
+      if (spec && ts.isStringLiteralLike(spec)) {
+        imports.push(spec.text);
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(file);
+  return imports;
+}
 
 interface ChunkGraph {
   /** Chunk file name to its text. */
@@ -80,8 +102,12 @@ function readChunkGraph(roots: string[], followDynamic: boolean): ChunkGraph {
       }
     }
     if (followDynamic) {
-      for (const [, chunk] of text.matchAll(DYNAMIC_CHUNK_IMPORT)) {
-        queue.push(chunk!);
+      for (const spec of literalDynamicImports(text)) {
+        if (spec.startsWith('./')) {
+          queue.push(spec.slice(2));
+        } else if (!isBuiltin(spec)) {
+          packageImports.add(spec);
+        }
       }
     }
   }
@@ -119,6 +145,19 @@ describe('CLI startup bundle', () => {
     expect(startup.regionCount).toBeGreaterThan(100);
     expect(startup.bytesByPackage.get('commander')).toBeGreaterThan(0);
     expect(startup.bytesByPackage.get(OWN_SOURCE)).toBeGreaterThan(0);
+  });
+
+  it('detects literal dynamic package imports in executable code', () => {
+    expect(
+      literalDynamicImports(
+        [
+          '/** @type {import("type-only").Shape} */',
+          'const example = "import(\'quoted-example\')";',
+          'await import("@scope/external");',
+          'await import("./renderer.mjs");',
+        ].join('\n'),
+      ),
+    ).toEqual(['@scope/external', './renderer.mjs']);
   });
 
   it('bundles every runtime dependency (nothing resolves from node_modules)', () => {

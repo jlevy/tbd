@@ -29,13 +29,14 @@ import { writeFile } from 'atomically';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 import { buildDataSyncInventory } from '../src/file/data-sync-inventory.js';
 import { serializeNativeComment } from '../src/file/comment-parser.js';
 import { commentShard } from '../src/file/comment-storage.js';
 import { classifyNativeCommentTransitions } from '../src/file/native-comment-transition.js';
+import { gitSafeEnv } from '../src/lib/git-env.js';
 import { asInternalCommentId } from '../src/lib/ids.js';
 import type { NativeComment } from '../src/lib/native-comment.js';
 
@@ -63,7 +64,7 @@ async function runNode(nodeArgs: string[], cwd: string): Promise<string> {
   try {
     const { stdout } = await execFileAsync(process.execPath, nodeArgs, {
       cwd,
-      env: { ...process.env, NO_COLOR: '1' },
+      env: gitSafeEnv({ NO_COLOR: '1' }),
       maxBuffer: MAX_OUTPUT_BYTES,
     });
     return stdout;
@@ -77,26 +78,25 @@ function tbdCase(args: string[]): BenchCase {
   return { name: args.join(' '), nodeArgs: [BOOTSTRAP_PATH, ...args] };
 }
 
-/** A git repository initialized by the CLI, holding ISSUE_COUNT imported issues. */
-async function setupRepo(workDir: string): Promise<string> {
+/** Create a benchmark fixture using only its own Git directory, index, and refs. */
+export async function setupRepo(workDir: string, issueCount = ISSUE_COUNT): Promise<string> {
   const repoDir = join(workDir, 'repo');
   await mkdir(repoDir);
-  await execFileAsync('git', ['init', '--quiet', '--initial-branch=main'], { cwd: repoDir });
-  await execFileAsync('git', ['config', 'user.email', 'bench@test.com'], { cwd: repoDir });
-  await execFileAsync('git', ['config', 'user.name', 'Benchmark'], { cwd: repoDir });
-  await execFileAsync('git', ['config', 'commit.gpgsign', 'false'], { cwd: repoDir });
-  await execFileAsync('git', ['commit', '--quiet', '--allow-empty', '-m', 'init'], {
-    cwd: repoDir,
-  });
+  const gitOptions = { cwd: repoDir, env: gitSafeEnv() };
+  await execFileAsync('git', ['init', '--quiet', '--initial-branch=main'], gitOptions);
+  await execFileAsync('git', ['config', 'user.email', 'bench@test.com'], gitOptions);
+  await execFileAsync('git', ['config', 'user.name', 'Benchmark'], gitOptions);
+  await execFileAsync('git', ['config', 'commit.gpgsign', 'false'], gitOptions);
+  await execFileAsync('git', ['commit', '--quiet', '--allow-empty', '-m', 'init'], gitOptions);
   await runNode([BOOTSTRAP_PATH, 'init', '--prefix=bench'], repoDir);
 
-  console.log(`Importing ${ISSUE_COUNT} issues...`);
+  console.log(`Importing ${issueCount} issues...`);
   const now = new Date().toISOString();
   const statuses = ['open', 'closed', 'in_progress', 'blocked', 'deferred'];
   const kinds = ['bug', 'feature', 'task', 'epic', 'chore'];
   const labels = ['frontend', 'backend', 'api', 'database', 'security', 'performance', 'ux'];
   const lines: string[] = [];
-  for (let i = 0; i < ISSUE_COUNT; i++) {
+  for (let i = 0; i < issueCount; i++) {
     const status = statuses[i % statuses.length]!;
     lines.push(
       JSON.stringify({
@@ -253,7 +253,9 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((error: unknown) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((error: unknown) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}
