@@ -20,7 +20,7 @@ const packageRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 
 describe('kind registry', () => {
   it('lists the kinds in display order', () => {
-    expect(KNOWN_KINDS).toEqual(['bug', 'feature', 'task', 'epic', 'chore']);
+    expect(KNOWN_KINDS).toEqual(['bug', 'feature', 'task', 'epic', 'chore', 'decision']);
   });
 
   it('is the source of the enum the CLI validates typed kinds against', () => {
@@ -31,7 +31,7 @@ describe('kind registry', () => {
     for (const kind of KNOWN_KINDS) {
       expect(isKnownKind(kind)).toBe(true);
     }
-    expect(isKnownKind('decision')).toBe(false);
+    expect(isKnownKind('question')).toBe(false);
     expect(isKnownKind('')).toBe(false);
   });
 

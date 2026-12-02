@@ -18,6 +18,7 @@ import {
   resolveToInternalId,
 } from '../../file/id-mapping.js';
 import { KnownIssueKind } from '../../lib/schemas.js';
+import { kindAllowedOnFormat, kindFormatMessage } from '../../lib/tbd-format.js';
 import { KNOWN_KINDS_TEXT } from '../../lib/kinds.js';
 import { parsePriority } from '../../lib/priority.js';
 import { now } from '../../utils/time-utils.js';
@@ -115,6 +116,9 @@ class CreateHandler extends BaseCommand {
           // normally when the worktree had to be materialized first. #135
           notifyWorktreeRepaired(repairedWorktreeStatus);
           prefix = config.display.id_prefix;
+          if (!kindAllowedOnFormat(kind, config.tbd_format)) {
+            throw new ValidationError(kindFormatMessage(kind, config.tbd_format));
+          }
 
           shortId = generateUniqueShortId(mapping);
           addIdMapping(mapping, ulid, shortId);

@@ -2,6 +2,7 @@
  * Shared issue predicates used by list-like commands and snapshot change detection.
  */
 
+import { traitsFor } from './kinds.js';
 import type { Issue, IssueKindType, IssueStatusType } from './types.js';
 import { matchesSpecPath } from './spec-matching.js';
 
@@ -77,7 +78,21 @@ export function blockerReleases(blocker: Issue, issueById: ReadonlyMap<string, I
     followed.add(current.id);
     current = issueById.get(current.duplicate_of);
   }
-  return current !== undefined && (current.status === 'closed' || current.review === 'pending');
+  if (current === undefined || (current.status !== 'closed' && current.review !== 'pending')) {
+    return false;
+  }
+  // A canceled bead needs no outcome; anything else of an answerable kind releases only
+  // on the answer someone approved.
+  if (current.status === 'closed' && current.resolution === 'canceled') {
+    return true;
+  }
+  return !traitsFor(current.kind).answerable || answerApproved(current);
+}
+
+/** Whether a bead's current, nonblank answer is the one its approval records. */
+export function answerApproved(issue: Pick<Issue, 'answer' | 'approval'>): boolean {
+  const answer = issue.answer?.trim();
+  return Boolean(answer) && issue.approval?.answer.trim() === answer;
 }
 
 /**
@@ -133,6 +148,10 @@ export function readyIssueIds(issues: Iterable<Issue>, now: number): ReadonlySet
         // A bead pending review already has an outcome, and its dependents proceed on
         // it; offering the bead itself as new work would invite redoing that outcome.
         if (issue.status !== 'open' || issue.delegate || issue.hold || issue.review) {
+          return false;
+        }
+        // A decision is answered, not picked up as work (the `ready` trait).
+        if (!traitsFor(issue.kind).ready) {
           return false;
         }
         if (deferralPending(issue, now)) {

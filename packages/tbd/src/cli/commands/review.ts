@@ -26,7 +26,8 @@ import {
 } from '../../file/storage.js';
 import { formatDisplayId, formatDebugId } from '../../lib/ids.js';
 import { now } from '../../utils/time-utils.js';
-import { recordReviewTransition } from '../../lib/issue-review.js';
+import { approveDecisionRelease, recordReviewTransition } from '../../lib/issue-review.js';
+import { identityFor } from '../lib/acting-identity.js';
 import { IssueSchema } from '../../lib/schemas.js';
 import { serializeIssue } from '../../file/parser.js';
 import { formatZodError } from '../../utils/zod-error-utils.js';
@@ -202,12 +203,19 @@ class ReviewHandler extends BaseCommand {
             toMutate.push(item);
           }
 
+          const actor = (await identityFor(tbdRoot)).name;
           const prepared = toMutate.map((item) => {
             const issue = { ...item.issue };
             spec.apply(issue, options.reason);
             issue.version += 1;
             issue.updated_at = now();
             recordReviewTransition(item.issue, issue, issue.updated_at);
+            // Request and accept release a decision's dependents: they need its answer,
+            // and they record who approved which answer. Refused before any write.
+            const refusal = approveDecisionRelease(item.issue, issue, actor, issue.updated_at);
+            if (refusal !== null) {
+              throw new ValidationError(`${displayIds.get(item.internalId)!}: ${refusal}`);
+            }
             const result = IssueSchema.safeParse(issue);
             if (!result.success) {
               throw new ValidationError(formatZodError(result.error));

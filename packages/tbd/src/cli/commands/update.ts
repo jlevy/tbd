@@ -25,6 +25,7 @@ import {
   IssueHold,
   IssueReview,
   IssueSchema,
+  ANSWER_MAX_LENGTH,
 } from '../../lib/schemas.js';
 import { parsePriority } from '../../lib/priority.js';
 import type {
@@ -37,10 +38,15 @@ import type {
 } from '../../lib/types.js';
 import { now } from '../../utils/time-utils.js';
 import {
+  approveDecisionRelease,
   reblocksDependents,
   recordReviewTransition,
   reviewOutcome,
 } from '../../lib/issue-review.js';
+import { answerApproved } from '../../lib/issue-selection.js';
+import { traitsFor } from '../../lib/kinds.js';
+import { kindAllowedOnFormat, kindFormatMessage } from '../../lib/tbd-format.js';
+import { identityFor } from '../lib/acting-identity.js';
 import {
   impactJson,
   impactReport,
@@ -89,7 +95,26 @@ interface UpdateOptions {
   parent?: string;
   spec?: string;
   childOrder?: string;
+  answer?: string;
   ignoreMissing?: boolean;
+}
+
+/**
+ * Refuse to change the answer of a decision whose dependents proceed on its approved
+ * answer, when the write keeps it released: that would revoke the release silently.
+ * Rejecting or reopening it first blocks the dependents visibly and reports the impact.
+ */
+function refuseApprovedAnswerChange(issue: Issue, predicted: Issue): void {
+  const changes = (predicted.answer ?? '').trim() !== (issue.answer ?? '').trim();
+  const staysReleased =
+    reviewOutcome(issue) !== 'reblocked' && reviewOutcome(predicted) !== 'reblocked';
+  if (changes && staysReleased && traitsFor(issue.kind).answerable && answerApproved(issue)) {
+    throw new ValidationError(
+      'Its dependents are proceeding on the approved answer. To change it, reject or reopen ' +
+        'it first (tbd review reject / tbd reopen), which blocks them again and lists the ' +
+        'work at risk.',
+    );
+  }
 }
 
 /** Reject deterministic review contradictions before a preview or any batch write. */
@@ -208,29 +233,40 @@ class UpdateHandler extends BaseCommand {
               : formatDisplayId(internalId, mapping, config.display.id_prefix);
           }
 
-          // A write that returns released work to blocking owes an impact report. It is
-          // advisory: an unreadable dependent is named in it rather than stopping the write.
+          // Predict the written state once, before the dry run, so the preview, the
+          // refusals, and the impact report all describe the same transition.
           const nextStatus = updates.status ?? issue.status;
           const leavesClosed = issue.status === 'closed' && nextStatus !== 'closed';
+          if (updates.kind !== undefined && !kindAllowedOnFormat(updates.kind, config.tbd_format)) {
+            throw new ValidationError(kindFormatMessage(updates.kind, config.tbd_format));
+          }
+          const predicted: Issue = {
+            ...issue,
+            status: nextStatus,
+            review:
+              nextStatus === 'closed'
+                ? null
+                : updates.review !== undefined
+                  ? updates.review
+                  : issue.review,
+            kind: updates.kind ?? issue.kind,
+            answer: updates.answer ?? issue.answer,
+            ...(leavesClosed ? { resolution: null, duplicate_of: null } : {}),
+          };
+          refuseApprovedAnswerChange(issue, predicted);
+          const actor = (await identityFor(tbdRoot)).name;
+          recordReviewTransition(issue, predicted, now());
+          const refusal = approveDecisionRelease(issue, predicted, actor, now());
+          if (refusal !== null) {
+            throw new ValidationError(refusal);
+          }
+
+          // A write that returns released work to blocking owes an impact report. It is
+          // advisory: an unreadable dependent is named in it rather than stopping the write.
           const known = new Map([[internalId, issue]]);
           const chains = await loadDuplicateChains(dataSyncDir, [issue], known);
           const willReblock =
-            chains.unresolved.has(internalId) ||
-            reblocksDependents(
-              issue,
-              {
-                ...issue,
-                status: nextStatus,
-                review:
-                  nextStatus === 'closed'
-                    ? null
-                    : updates.review !== undefined
-                      ? updates.review
-                      : issue.review,
-                ...(leavesClosed ? { resolution: null, duplicate_of: null } : {}),
-              },
-              known,
-            );
+            chains.unresolved.has(internalId) || reblocksDependents(issue, predicted, known);
           const impactClosure = willReblock
             ? await readImpactClosure(
                 dataSyncDir,
@@ -308,6 +344,9 @@ class UpdateHandler extends BaseCommand {
           if (updates.review !== undefined) {
             issue.review = updates.review;
           }
+          if (updates.answer !== undefined) {
+            issue.answer = updates.answer;
+          }
           if (updates.description !== undefined) {
             issue.description = updates.description;
           }
@@ -381,6 +420,9 @@ class UpdateHandler extends BaseCommand {
           issue.version += 1;
           issue.updated_at = now();
           recordReviewTransition(previous, issue, issue.updated_at);
+          // Same inputs as the prediction above, so this cannot refuse now; it writes
+          // the approval with the write's own timestamp.
+          approveDecisionRelease(previous, issue, actor, issue.updated_at);
 
           await writeIssue(dataSyncDir, issue, snapshot);
           if (impactClosure !== null) {
@@ -493,6 +535,9 @@ class UpdateHandler extends BaseCommand {
     if (options.childOrder !== undefined) {
       perIdOnly.push('--child-order');
     }
+    if (options.answer !== undefined) {
+      perIdOnly.push('--answer');
+    }
     if (perIdOnly.length > 0) {
       throw new ValidationError(
         `Cannot use ${perIdOnly.join(', ')} when updating multiple issues. ` +
@@ -565,8 +610,14 @@ class UpdateHandler extends BaseCommand {
             validateReviewUpdate(issue, updates);
           }
 
+          if (updates.kind !== undefined && !kindAllowedOnFormat(updates.kind, config.tbd_format)) {
+            throw new ValidationError(kindFormatMessage(updates.kind, config.tbd_format));
+          }
+          const actor = (await identityFor(tbdRoot)).name;
+
           // Bulk update cannot change status, so only `--review none` on work pending
-          // review can block dependents again. Read their closure before any write.
+          // review, or a retype into a kind that needs an approved answer, can block
+          // dependents again. Read their closure before any write.
           const known = new Map(loaded.map(({ internalId, issue }) => [internalId, issue]));
           const reblocking = loaded
             .filter(({ issue }) =>
@@ -574,6 +625,7 @@ class UpdateHandler extends BaseCommand {
                 issue,
                 {
                   ...issue,
+                  kind: updates.kind ?? issue.kind,
                   review: updates.review !== undefined ? updates.review : issue.review,
                 },
                 known,
@@ -640,6 +692,10 @@ class UpdateHandler extends BaseCommand {
             issue.version += 1;
             issue.updated_at = now();
             recordReviewTransition(source, issue, issue.updated_at);
+            const refusal = approveDecisionRelease(source, issue, actor, issue.updated_at);
+            if (refusal !== null) {
+              throw new ValidationError(refusal);
+            }
 
             if (updates.review !== undefined) {
               const result = IssueSchema.safeParse(issue);
@@ -798,6 +854,7 @@ class UpdateHandler extends BaseCommand {
     addLabels?: string[];
     removeLabels?: string[];
     labels?: string[];
+    answer?: string;
   } | null> {
     const updates: {
       title?: string;
@@ -818,6 +875,7 @@ class UpdateHandler extends BaseCommand {
       addLabels?: string[];
       removeLabels?: string[];
       labels?: string[];
+      answer?: string;
     } = {};
 
     // Handle --from-file: read all mutable fields from YAML+Markdown file
@@ -931,6 +989,20 @@ class UpdateHandler extends BaseCommand {
         throw new ValidationError(`Invalid type: ${options.type}`);
       }
       updates.kind = result.data;
+    }
+
+    if (options.answer !== undefined) {
+      const answer = options.answer.trim();
+      if (answer === '') {
+        throw new ValidationError('--answer needs text: the answer to record');
+      }
+      if (answer.length > ANSWER_MAX_LENGTH) {
+        throw new ValidationError(
+          `--answer is ${answer.length} characters; the limit is ${ANSWER_MAX_LENGTH}. ` +
+            'Put options and rationale in the description.',
+        );
+      }
+      updates.answer = answer;
     }
 
     if (options.priority) {
@@ -1071,6 +1143,7 @@ export const updateCommand = new Command('update')
   .option('--delegate <name>', 'Set delegate: who is acting')
   .option('--hold <state>', 'Set hold: blocked, paused, or none')
   .option('--review <state>', 'Set review: pending or none')
+  .option('--answer <text>', "Set a decision's answer")
   .option('--description <text>', 'Set description ("-" reads stdin)')
   .option('--notes <text>', 'Set working notes ("-" reads stdin)')
   .option('--notes-file <path>', 'Set notes from file ("-" reads stdin)')

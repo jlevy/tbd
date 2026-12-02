@@ -159,6 +159,30 @@ export const IssueKind = z.string().min(1);
 export const KnownIssueKind = z.enum(KNOWN_KINDS);
 
 /**
+ * Maximum length of a decision's answer. The answer is the choice; its context,
+ * options, and rationale belong in the description.
+ */
+export const ANSWER_MAX_LENGTH = 2_000;
+
+/**
+ * Who released a decision's dependents on which answer (f09).
+ *
+ * Written only by the CLI transitions that release dependents (review request and
+ * accept, close as completed, `tbd decide`) and cleared by every write that leaves a
+ * released state. `blockerReleases` releases an answerable bead only while
+ * `approval.answer` equals its current `answer`, so a merge, a tracker pull, or a hand
+ * edit that changes the answer or state can block work but never release it.
+ * `by` is the acting name the CLI resolved: attribution, not proof of who approved.
+ */
+export const IssueApproval = z
+  .object({
+    answer: z.string(),
+    by: z.string(),
+    at: Timestamp,
+  })
+  .loose();
+
+/**
  * Maximum issue title length before detail belongs in the description body.
  */
 export const ISSUE_TITLE_MAX_LENGTH = 500;
@@ -350,6 +374,12 @@ const IssueDeclaredShape = BaseEntity.extend({
   review: IssueReview.nullable().optional(),
   /** Last actual review transition; unrelated edits retain this evidence (f08+). */
   review_changed_at: Timestamp.nullable().optional(),
+
+  // Decisions (f09)
+  /** The current answer. Any kind may carry one; only answerable kinds release on it. */
+  answer: z.string().max(ANSWER_MAX_LENGTH).nullable().optional(),
+  /** @see IssueApproval */
+  approval: IssueApproval.nullable().optional(),
 
   // Provenance and lifecycle
   created_by: z.string().nullable().optional(),
@@ -1314,6 +1344,10 @@ export const ISSUE_FIELD_ORDER = [
   'hold_until',
   'review',
   'review_changed_at',
+
+  // Decisions
+  'answer',
+  'approval',
 
   // Provenance
   'created_by',

@@ -20,7 +20,7 @@
  */
 
 /** Every kind tbd accepts, in the order surfaces display them. */
-export const KNOWN_KINDS = ['bug', 'feature', 'task', 'epic', 'chore'] as const;
+export const KNOWN_KINDS = ['bug', 'feature', 'task', 'epic', 'chore', 'decision'] as const;
 
 export type KnownKind = (typeof KNOWN_KINDS)[number];
 
@@ -29,6 +29,34 @@ const KNOWN_KIND_SET: ReadonlySet<string> = new Set(KNOWN_KINDS);
 /** Whether a string names a registered kind. */
 export function isKnownKind(value: string): value is KnownKind {
   return KNOWN_KIND_SET.has(value);
+}
+
+/**
+ * The few booleans kind-specific behavior may read, by trait name and never by kind name.
+ * An unknown kind takes the default row, so a label from a newer client behaves like a
+ * task here.
+ */
+export interface KindTraits {
+  /** Open, unblocked beads of this kind appear in `tbd ready`. */
+  ready: boolean;
+  /**
+   * Releasing dependents requires a nonblank `answer` with a matching `approval`
+   * (`blockerReleases`), and a CLI release transition refuses without an answer.
+   */
+  answerable: boolean;
+}
+
+const DEFAULT_TRAITS: KindTraits = { ready: true, answerable: false };
+
+const KIND_TRAITS: Partial<Record<KnownKind, KindTraits>> = {
+  // A decision's deliverable is an answer, which someone decides rather than picks up
+  // as work; its dependents wait for an approved answer.
+  decision: { ready: false, answerable: true },
+};
+
+/** The traits of a kind, known or not. */
+export function traitsFor(kind: string): KindTraits {
+  return (isKnownKind(kind) ? KIND_TRAITS[kind] : undefined) ?? DEFAULT_TRAITS;
 }
 
 /** The kinds as a comma-separated list, for help text and error messages. */

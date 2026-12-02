@@ -460,8 +460,12 @@ Linear:
 - Deferred (`tbd-lvhn`). tbd is authoritative for `review`, and inbound never sets it.
 - A tracker Done already closes a bead and clears its review (`applyBeadPatch` in
   `integrations/core/sync-engine.ts`). That remains sign-off for ordinary kinds.
-  For decisions it cannot be: the tracker caller writes no approval, so a pulled Done
-  leaves dependents blocked until someone approves the answer in tbd.
+  For decisions it cannot be: the tracker caller writes no approval, so a pulled Done on
+  a decision with no approved answer leaves its dependents blocked until someone
+  approves the answer in tbd.
+  A pulled Done on a tentatively approved decision keeps its approval: its dependents
+  were already released on that answer, and the approval still names who released them.
+  A tracker move never releases work that was not already released.
 - Decisions follow the standard selection rules and do not mirror under this
   repository’s `kinds: [epic]` default.
 
@@ -491,12 +495,15 @@ dependency; each layer builds and passes tests on its own.
 - [ ] **Layer 2 (Release A content):** f09 readable while the migration target stays
   f08; open-valued `kind` with tolerant consumers; the native-comments candidate
   renumbered to f10 (`tbd-q0od`).
-- [ ] **Layer 3:** `decision` in `KNOWN_KINDS` and the trait table; `answer` and
-  `approval`; the approval rule in `blockerReleases`; the transition rule in
-  `recordReviewTransition`; refusal below f09 (`tbd-k355`, `tbd-bk8k`).
-- [ ] **Layer 4:** `tbd decide`, the `--answer` flags, `decisionState` in `show`,
-  `list`, `stats`, and `prime`, the doctor check, and the answer inline on web rows
-  (`tbd-he2w`).
+- [x] **Layer 3:** `decision` in `KNOWN_KINDS` and the trait table; `answer` and
+  `approval`; the approval rule in `blockerReleases`; approval cleared in
+  `recordReviewTransition` and written by `approveDecisionRelease` on CLI release
+  transitions (`close`, `review request|accept`, `update`); `tbd update --answer`;
+  refusal of a kind outside f08 below f09 (`kindAllowedOnFormat`) (`tbd-k355`,
+  `tbd-bk8k`).
+- [ ] **Layer 4:** `tbd decide`, `--answer` on `review request` and `close`,
+  `decisionState` in `show`, `list`, `stats`, and `prime`, the doctor check, and the
+  answer inline on web rows (`tbd-he2w`).
 - [ ] **Layer 5:** the `decisions` grant; `agent-policy-grants`, the CLI manual, the
   design and prime references, and the decision kind in the skill as an option on f09
   repositories; regenerated skill copies (`tbd-bhor`). The skill’s default

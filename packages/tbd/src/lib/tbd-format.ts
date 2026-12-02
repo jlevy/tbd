@@ -245,9 +245,9 @@ export const OPEN_KIND_FORMAT: FormatVersion = 'f09';
  * Whether a bead of `kind` may be written to a repository on `format`.
  *
  * An f08 client silently skips a bead whose kind it does not know, dropping its
- * `blocks` edges and so releasing the work it gates. A kind outside the f08 enum is
- * therefore written only where f08 clients are fenced out: by `tbd create`,
- * `tbd update --type`, and an inbound tracker import's `as_kind` alike.
+ * `blocks` edges and so releasing the work it gates. A kind outside the f08 enum, such
+ * as `decision`, is therefore written only where f08 clients are fenced out: by
+ * `tbd create`, `tbd update --type`, and an inbound tracker import's `as_kind` alike.
  */
 export function kindAllowedOnFormat(kind: string, format: string): boolean {
   return F08_KINDS.includes(kind) || formatAtLeast(format, OPEN_KIND_FORMAT);

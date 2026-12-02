@@ -1,0 +1,162 @@
+/**
+ * The decision kind: an answer releases dependents only with a matching approval.
+ *
+ * Release is decided in `blockerReleases` at read time, so no write path (a merge, a
+ * tracker pull, a hand edit, a retype) can release work on an answer nobody approved;
+ * the record stays parseable and simply blocks. See
+ * docs/project/specs/active/plan-2026-11-30-decision-beads-and-review-state.md.
+ */
+
+import { describe, it, expect } from 'vitest';
+
+import { IssueSchema } from '../src/lib/schemas.js';
+import { mergeIssues } from '../src/file/git.js';
+import { traitsFor } from '../src/lib/kinds.js';
+import { blockerReleases, readyIssueIds } from '../src/lib/issue-selection.js';
+import { approveDecisionRelease, recordReviewTransition } from '../src/lib/issue-review.js';
+import type { Issue } from '../src/lib/types.js';
+
+const NOW = Date.parse('2026-12-02T12:00:00.000Z');
+const DECISION = 'is-01aaaaaaaaaaaaaaaaaaaaaaaa';
+const DEPENDENT = 'is-01bbbbbbbbbbbbbbbbbbbbbbbb';
+const T0 = '2026-12-02T00:00:00.000Z';
+const T1 = '2026-12-02T01:00:00.000Z';
+const T2 = '2026-12-02T02:00:00.000Z';
+
+function decision(overrides: Record<string, unknown> = {}): Issue {
+  return IssueSchema.parse({
+    type: 'is',
+    id: DECISION,
+    title: 'Glob-only matching, or keep auto-detection?',
+    kind: 'decision',
+    status: 'open',
+    priority: 2,
+    version: 1,
+    created_at: T0,
+    updated_at: T0,
+    labels: [],
+    dependencies: [{ type: 'blocks', target: DEPENDENT }],
+    ...overrides,
+  }) as unknown as Issue;
+}
+
+const dependent = IssueSchema.parse({
+  type: 'is',
+  id: DEPENDENT,
+  title: 'Build on the answer',
+  kind: 'task',
+  status: 'open',
+  priority: 2,
+  version: 1,
+  created_at: T0,
+  updated_at: T0,
+  labels: [],
+  dependencies: [],
+}) as unknown as Issue;
+
+const releases = (issue: Issue) => blockerReleases(issue, new Map([[issue.id, issue]]));
+const approved = (answer: string) => ({ answer, approval: { answer, by: 'josh', at: T1 } });
+
+describe('decision traits', () => {
+  it('keeps decisions out of tbd ready and requires an answer to release', () => {
+    expect(traitsFor('decision')).toEqual({ ready: false, answerable: true });
+    expect(traitsFor('task')).toEqual({ ready: true, answerable: false });
+    expect(traitsFor('question')).toEqual({ ready: true, answerable: false });
+  });
+
+  it('never offers an open, unblocked decision as ready work', () => {
+    expect(readyIssueIds([decision({ dependencies: [] })], NOW).size).toBe(0);
+  });
+});
+
+describe('a decision releases its dependents only on an approved answer', () => {
+  it('blocks while unanswered or merely proposed', () => {
+    expect(releases(decision())).toBe(false);
+    expect(releases(decision({ answer: 'B' }))).toBe(false);
+  });
+
+  it('releases a tentative or final answer whose approval matches it', () => {
+    expect(releases(decision({ status: 'in_progress', review: 'pending', ...approved('B') }))).toBe(
+      true,
+    );
+    expect(releases(decision({ status: 'closed', closed_at: T2, ...approved('B') }))).toBe(true);
+    expect(
+      readyIssueIds(
+        [decision({ status: 'in_progress', review: 'pending', ...approved('B') }), dependent],
+        NOW,
+      ).has(DEPENDENT),
+    ).toBe(true);
+  });
+
+  it('blocks a released state whose approval is missing or for another answer', () => {
+    expect(releases(decision({ status: 'in_progress', review: 'pending', answer: 'B' }))).toBe(
+      false,
+    );
+    expect(
+      releases(
+        decision({
+          status: 'closed',
+          closed_at: T2,
+          answer: 'C',
+          approval: { answer: 'B', by: 'josh', at: T1 },
+        }),
+      ),
+    ).toBe(false);
+    expect(releases(decision({ status: 'closed', closed_at: T2, ...approved('  ') }))).toBe(false);
+  });
+
+  it('releases a canceled decision with no answer: the work no longer needs one', () => {
+    expect(releases(decision({ status: 'closed', closed_at: T2, resolution: 'canceled' }))).toBe(
+      true,
+    );
+  });
+});
+
+describe('approval follows the transitions that release dependents', () => {
+  it('records who released which answer, and refuses a release with no answer', () => {
+    const before = decision({ answer: '  B: glob-only  ' });
+    const after = { ...before, status: 'in_progress' as const, review: 'pending' as const };
+    expect(approveDecisionRelease(before, after, 'josh', T1)).toBeNull();
+    expect(after.approval).toEqual({ answer: 'B: glob-only', by: 'josh', at: T1 });
+
+    const unanswered = decision();
+    const closing = { ...unanswered, status: 'closed' as const, closed_at: T2 };
+    expect(approveDecisionRelease(unanswered, closing, 'josh', T2)).toMatch(/answer/u);
+    expect(closing.approval ?? null).toBeNull();
+  });
+
+  it('asks nothing of a canceled close or of kinds without the answerable trait', () => {
+    const canceled = { ...decision(), status: 'closed' as const, resolution: 'canceled' as const };
+    expect(approveDecisionRelease(decision(), canceled, 'josh', T2)).toBeNull();
+    const task = { ...decision(), kind: 'task' };
+    expect(
+      approveDecisionRelease(task, { ...task, status: 'closed' as const }, 'x', T2),
+    ).toBeNull();
+  });
+
+  it('clears approval on every write that leaves a released state, tracker pulls included', () => {
+    const pending = decision({ status: 'in_progress', review: 'pending', ...approved('B') });
+    const reopened: Issue = { ...pending, status: 'open', review: null };
+    recordReviewTransition(pending, reopened, T2);
+    expect(reopened.approval ?? null).toBeNull();
+  });
+});
+
+describe('merges cannot pair an approval with an answer nobody approved', () => {
+  it('blocks when one replica requests review while another edits the answer', () => {
+    const base = decision({ answer: 'B', updated_at: T0 });
+    const requested = decision({
+      status: 'in_progress',
+      review: 'pending',
+      review_changed_at: T1,
+      ...approved('B'),
+      updated_at: T1,
+      version: 2,
+    });
+    const edited = decision({ answer: 'C', updated_at: T2, version: 2 });
+    const { merged } = mergeIssues(base, requested, edited);
+    expect(merged.review).toBe('pending');
+    expect(merged.answer).toBe('C');
+    expect(releases(merged)).toBe(false);
+  });
+});

@@ -491,6 +491,11 @@ const FIELD_STRATEGIES: Record<IssueFieldName, MergeStrategy> = {
   hold_until: 'lww',
   review: 'lww',
   review_changed_at: 'lww',
+  // A decision's answer merges on its own; its approval travels with the review
+  // lifecycle below. A merge that pairs one side's approval with the other side's answer
+  // therefore yields a mismatch, which blocks rather than releases (blockerReleases).
+  answer: 'lww',
+  approval: 'lww',
   // Earliest wins, never cleared: two clones that both started the work should keep
   // the first start, and LWW would let a later touch erase the fact entirely.
   started_at: 'min_timestamp',
@@ -1028,6 +1033,7 @@ const REVIEW_LIFECYCLE_FIELDS = [
   'close_reason',
   'resolution',
   'duplicate_of',
+  'approval',
 ] as const;
 
 function reviewLifecycle(issue: Issue): Record<string, unknown> {

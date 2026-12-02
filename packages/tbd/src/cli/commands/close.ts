@@ -18,8 +18,13 @@ import type { IssueResolutionType } from '../../lib/types.js';
 import { writeIssue } from '../../file/storage.js';
 import { formatDisplayId, formatDebugId } from '../../lib/ids.js';
 import { now } from '../../utils/time-utils.js';
-import { reblocksDependents, recordReviewTransition } from '../../lib/issue-review.js';
+import {
+  approveDecisionRelease,
+  reblocksDependents,
+  recordReviewTransition,
+} from '../../lib/issue-review.js';
 import type { Issue } from '../../lib/types.js';
+import { identityFor } from '../lib/acting-identity.js';
 import {
   duplicateCloseRefusal,
   impactJson,
@@ -139,11 +144,14 @@ class CloseHandler extends BaseCommand {
           );
 
           // Classify state before dry-run so a preview reflects exactly what a
-          // real run would mutate. Already-closed is an idempotent skip.
+          // real run would mutate. Already-closed is an idempotent skip. A decision
+          // closed as completed needs an answer, whose approval the close records.
           const display = (id: string) =>
             this.ctx.debug
               ? formatDebugId(id, mapping, config.display.id_prefix)
               : formatDisplayId(id, mapping, config.display.id_prefix);
+          const actor = (await identityFor(tbdRoot)).name;
+          const storedResolution = resolution === 'completed' ? null : resolution;
           const toMutate: typeof loaded = [];
           for (const item of loaded) {
             const displayId = this.ctx.debug
@@ -178,13 +186,36 @@ class CloseHandler extends BaseCommand {
                 continue;
               }
             }
+            const refusal = approveDecisionRelease(
+              item.issue,
+              {
+                ...item.issue,
+                status: 'closed',
+                review: null,
+                resolution: storedResolution,
+                duplicate_of: duplicateOf,
+              },
+              actor,
+              now(),
+            );
+            if (refusal !== null) {
+              if (ids.length === 1) {
+                throw new ValidationError(`${displayId}: ${refusal}`);
+              }
+              outcomes.set(item.input, {
+                id: displayId,
+                action: 'failed',
+                ok: false,
+                skippedReason: refusal,
+              });
+              continue;
+            }
             toMutate.push(item);
           }
 
           // Closing normally releases dependents. A duplicate releases only through its
           // target, so closing work that was pending review as a duplicate of a bead with
           // no outcome blocks its dependents again: report them, advisory as for reopen.
-          const storedResolution = resolution === 'completed' ? null : resolution;
           const closedState = (issue: Issue): Issue => ({
             ...issue,
             status: 'closed',
@@ -268,6 +299,7 @@ class CloseHandler extends BaseCommand {
             issue.version += 1;
             issue.updated_at = now();
             recordReviewTransition(previous, issue, issue.updated_at);
+            approveDecisionRelease(previous, issue, actor, issue.updated_at);
             try {
               await writeIssue(dataSyncDir, issue);
             } catch (error) {
