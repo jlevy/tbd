@@ -5,7 +5,7 @@ title: "Phase 2: Decisions (format bump)"
 kind: epic
 status: open
 priority: 2
-version: 9
+version: 10
 spec_path: docs/project/specs/active/plan-2026-11-30-decision-beads-and-review-state.md
 labels: []
 dependencies: []
@@ -19,7 +19,8 @@ child_order_hints:
   - is-01m8tr9qewexdevxc6vrqrq21n
   - is-01m8tr9rmkzfva13vdc0btw8gn
   - is-01m8tr9ycdzwz6gc12qpbb410z
+  - is-01m8w4d0r5hd2dvrft980g8527
 created_at: 2026-11-30T20:41:50.184Z
-updated_at: 2026-12-02T06:50:36.812Z
+updated_at: 2026-12-02T19:41:14.885Z
 ---
 Spec section Implementation Plan / Phase 2, including the pilot conversion of Q15-Q20, tbd-9cf9, tbd-u25v, tbd-b7cy.
