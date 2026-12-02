@@ -22,10 +22,11 @@ A third marker, the generated integration format stamped into managed agent surf
 independent of these two and has its own section below.
 
 [packages/tbd/src/lib/tbd-format.ts](../packages/tbd/src/lib/tbd-format.ts) is the
-current single source of truth: `CURRENT_FORMAT`, `FORMAT_HISTORY`, the per-step
-migrations, and `formatUpgradeMessage` all live there.
-`CURRENT_FORMAT` is f08 and currently acts as the maximum readable format, automatic
-migration target, and fresh-repository default.
+current single source of truth: `CURRENT_FORMAT`, `READABLE_FORMAT`, `FORMAT_HISTORY`,
+the per-step migrations, and `formatUpgradeMessage` all live there.
+`READABLE_FORMAT` is the maximum readable format (f09). `CURRENT_FORMAT` is the
+automatic migration target and fresh-repository default (f08); see f09: Open-Valued Kind
+for why the two differ.
 The common-dir layout mirrors the active config marker.
 When bumping `fNN` → `fNN+1`, follow the rules below and first decide whether the change
 is universal or explicitly activated.
@@ -126,9 +127,9 @@ f99). The value follows from these constraints:
   would be rewritten, and a grants block with it.
   This rules out a second field (`integration=…`), a suffix (`f08.1`, `f8a`), and any
   prefix other than `f`.
-- f09 is reserved for the native-comments repository format (below), so the integration
-  series cannot reuse it, and a two-digit value such as f10 would collide with the
-  repository series two bumps later and read as if f09 had been skipped.
+- The repository series continues past f08 (f09 for open-valued kind, f10 for the
+  native-comments candidate), so a two-digit integration value would collide with a
+  repository format and could be read as one.
 - Width is the remaining degree of freedom.
   A three-digit stamp is unambiguous to a reader, outranks every possible pre-split
   ceiling (a pre-split release aliases a two-digit repository format), and can never be
@@ -161,6 +162,33 @@ After publication, run the published `tbd setup --auto`, review all generated ch
 and commit the resulting stamps and managed files together.
 Tests generate f101 surfaces in isolated repositories during preparation.
 
+## f09: Open-Valued Kind
+
+f09 changes a bead’s `kind` from a closed enum to any nonempty string, so a new kind
+label can be added without another bump
+([decision beads plan](project/specs/active/plan-2026-11-30-decision-beads-and-review-state.md)).
+It is a universal format: every repository moves to it through ordinary setup, with no
+enable step. The bump is a stamp; no bead file is rewritten.
+
+It is required because an f08 client reads `kind` as a closed enum and silently skips a
+bead whose kind it does not know: one warning, exit status zero, and the bead disappears
+from `tbd list` and `tbd ready` together with its `blocks` edges, so the work it gates
+looks ready. The stamp turns that into a refusal to open the repository.
+
+The readable ceiling and the migration target are separate constants in
+`packages/tbd/src/lib/tbd-format.ts`, and f09 ships in two releases:
+
+1. **Release A** raises `READABLE_FORMAT` to f09 while `CURRENT_FORMAT`, the migration
+   target and fresh-repository default, stays f08. It opens and preserves an f09
+   repository and never migrates one down, but no repository moves to f09 and none is
+   created on it. A decision bead cannot be created below f09.
+2. **Release B**, once Release A has been published for at least 14 days, moves
+   `CURRENT_FORMAT` to f09 and pins `tbdFallbackVersion` to Release A.
+
+The split is forced by the fallback pin: `tests/tbd-format.test.ts` requires the pinned
+release to read `CURRENT_FORMAT`, and the pin must be published and past the cool-off.
+The same two-release pattern applies to any later universal format.
+
 ## Explicit Activation for Additive Data Collections
 
 Some future collections are additive on disk but unsafe for an older writer to ignore.
@@ -170,32 +198,36 @@ validate immutability or guarantee preservation.
 Treating the collection as “just files” would make an old client appear compatible while
 it could delete or rewrite durable records.
 
-The candidate f09 native-comment format is therefore a narrow exception to the normal
+The candidate f10 native-comment format is therefore a narrow exception to the normal
 automatic migration rule.
-Changing `CURRENT_FORMAT` alone would make every existing repository migrate and every
-fresh repository start on f09 before users had inventoried their writers or elected to
-enable comments. Before f09 is implemented, split these roles in code even if the final
-constant names differ:
+(It was planned as f09 until open-valued kind took that number on 2026-12-02.) Changing
+`CURRENT_FORMAT` alone would make every existing repository migrate and every fresh
+repository start on f10 before users had inventoried their writers or elected to enable
+comments.
+Before f10 is implemented, split these roles in code even if the final constant
+names differ:
 
 - **Readable ceiling:** newest repository format the binary can parse and preserve
+  (split for f09: `READABLE_FORMAT`)
 - **Automatic migration target:** format reached by ordinary setup or first write
+  (`CURRENT_FORMAT`, which is also the fresh-repository default today)
 - **Fresh-repository default:** format stamped by a new initialization
 - **Active repository format:** committed `tbd_format` selected for one repository
 - **Common-dir layout format:** local marker that must agree with the active repository
 - **Generated integration format:** compatibility marker for managed agent surfaces
   (already split: `AGENT_INTEGRATION_FORMAT`, see Generated Integration Format)
 
-Supporting f09 and activating f09 are separate events.
+Supporting f10 and activating f10 are separate events.
 The required sequence is:
 
 1. Ship an f08-compatible preservation release that guards every comments and quarantine
    path during sync, workspace/outbox handling, import, repair, and history recovery.
 2. Establish that release as the minimum binary for every known writer and complete the
    format-evidence gate.
-3. Release a binary whose readable ceiling includes f09 while its automatic migration
+3. Release a binary whose readable ceiling includes f10 while its automatic migration
    target and fresh default remain f08.
 4. Run an explicit enable command that verifies writer inventory, writes the complete
-   candidate layout, and commits the f09 config stamp only after local state is valid.
+   candidate layout, and commits the f10 config stamp only after local state is valid.
 5. Distribute that commit before any native record is created; every writer rechecks the
    active format while holding the shared lock.
 
@@ -206,12 +238,13 @@ the format marker is a compatibility gate, not a distributed lock.
 
 The exact candidate contract and open gates are maintained in the
 [native comment architecture](project/architecture/current/arch-native-comments.md).
-Until those gates close, f08 remains the readable ceiling, migration target, and fresh
-default in released code.
+Until those gates close, no released binary reads f10. Because compatibility is decided
+by position in `FORMAT_HISTORY`, an opt-in f10 sits after the universal f09: an f10
+repository is also an f09 repository.
 
 ## Old Client in a Newer Repo: Fail Closed, Never Silently Downgrade
 
-An older `tbd` (built with a smaller `CURRENT_FORMAT`) that encounters either marker
+An older `tbd` (built with a smaller `READABLE_FORMAT`) that encounters either marker
 with a future `tbd_format` MUST:
 
 - Throw `IncompatibleFormatError` (`packages/tbd/src/file/config.ts`) or
@@ -288,8 +321,10 @@ contract:
 For a universal migration from `fNN` to `fNN+1`:
 
 1. Add the new format to `FORMAT_HISTORY` in `packages/tbd/src/lib/tbd-format.ts`.
-2. Add a `migrate_fNN_to_fNN+1()` migration function.
-3. Bump `CURRENT_FORMAT` to the new ID.
+2. Add a `migrate_fNN_to_fNN+1()` migration function, gated in `migrateToLatest` on the
+   target reaching the new ID.
+3. Bump `READABLE_FORMAT` to the new ID; in a later release, at least 14 days after the
+   first is published, bump `CURRENT_FORMAT` and re-pin `tbdFallbackVersion`.
 4. Add unit tests proving (a) `fNN` migrates to `fNN+1` idempotently and (b) older
    format-compatibility checks reject `fNN+1`.
 5. Add a golden tryscript scenario for the future-format rejection case (an `fNN`-era

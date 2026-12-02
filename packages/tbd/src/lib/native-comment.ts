@@ -1,4 +1,4 @@
-/** Candidate f09 schema and types for immutable native comments. */
+/** Candidate f10 schema and types for immutable native comments. */
 
 import { z } from 'zod';
 

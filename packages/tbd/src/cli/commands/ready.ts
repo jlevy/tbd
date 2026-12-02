@@ -11,7 +11,7 @@ import { applyLimit } from '../lib/limit-utils.js';
 import { loadDataContext } from '../lib/data-context.js';
 import { requireInit, NotInitializedError, ValidationError } from '../lib/errors.js';
 import { listIssues } from '../../file/storage.js';
-import { IssueKind } from '../../lib/schemas.js';
+import { KnownIssueKind } from '../../lib/schemas.js';
 import type { Issue, IssueKindType } from '../../lib/types.js';
 import { formatDisplayId, formatDebugId } from '../../lib/ids.js';
 import { defaultIssueQuery, selectIssues } from '../../lib/issue-query.js';
@@ -45,7 +45,7 @@ class ReadyHandler extends BaseCommand {
     // Validate --type before querying, preserving the usage-error contract.
     let kind: IssueKindType | null = null;
     if (options.type) {
-      const result = IssueKind.safeParse(options.type);
+      const result = KnownIssueKind.safeParse(options.type);
       if (!result.success) {
         throw new ValidationError(`Invalid type: ${options.type}`);
       }

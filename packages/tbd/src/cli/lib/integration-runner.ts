@@ -54,7 +54,6 @@ import type {
   Config,
   IntegrationSelect,
   Issue,
-  IssueKindType,
   IssueStatusType,
   PriorityType,
   ProviderNameType,
@@ -331,7 +330,7 @@ function resolvePushSelection(
     Boolean(options.label?.length);
   const select: IntegrationSelect = usesFlags
     ? {
-        kinds: options.type ? [options.type as IssueKindType] : [],
+        kinds: options.type ? [options.type] : [],
         statuses: options.status ? [options.status as IssueStatusType] : [],
         labels: options.label ?? [],
         specs: options.spec !== undefined ? 'any' : 'none',

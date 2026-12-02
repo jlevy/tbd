@@ -1,10 +1,10 @@
 /** Pure browser-state orchestration. Owns no DOM and no global EventSource/fetch. */
 
 import { truncateMiddle } from '../lib/truncate.js';
-import type { KnownKind } from '../lib/kinds.js';
 
 export type IssueStatusView = 'open' | 'in_progress' | 'blocked' | 'deferred' | 'closed';
-export type IssueKindView = KnownKind;
+/** Any nonempty kind; the registry orders the known ones (lib/kinds.ts). */
+export type IssueKindView = string;
 export type ObservationPhaseView = 'starting' | 'watching' | 'error' | 'stopped';
 export type ObservationModeView = 'native+reconcile' | 'native' | 'reconcile' | 'unavailable';
 export type BoardSortKeyView =
@@ -27,7 +27,8 @@ export interface BoardControls {
   /** Presentation-only search used to discover labels beyond the bounded facet menu. */
   labelSearch: string;
   status: '' | 'any' | IssueStatusView;
-  kind: '' | IssueKindView;
+  /** A kind to keep, or the empty string for any kind. */
+  kind: IssueKindView;
   priority: '' | '0' | '1' | '2' | '3' | '4';
   labels: string[];
   spec: string;

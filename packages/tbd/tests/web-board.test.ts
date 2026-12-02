@@ -203,6 +203,29 @@ describe('BoardState', () => {
     expect(stateFor(board).stats?.pendingReview).toBe(1);
   });
 
+  it('offers and filters a kind outside the registry, after the known kinds', async () => {
+    const { board, setIssues } = harness();
+    const [root, child, leaf] = fixtureIssues();
+    setIssues([root!, child!, { ...leaf!, kind: 'question' }]);
+    await board.reload();
+
+    const all = board.buildBoardResponse(new URLSearchParams('all=1'), stateFor(board));
+    expect(all.kindFacets.map((facet) => facet.value)).toEqual([
+      'bug',
+      'feature',
+      'task',
+      'epic',
+      'chore',
+      'question',
+    ]);
+    const filtered = board.buildBoardResponse(
+      new URLSearchParams('all=1&type=question'),
+      stateFor(board),
+    );
+    expect(filtered.rows.map((row) => row.id)).toEqual(['web-leaf']);
+    expect(filtered.command).toBe('tbd list --all --type question');
+  });
+
   it('keeps closed parents out of the default Active pretty tree', async () => {
     const { board } = harness();
     await board.reload();

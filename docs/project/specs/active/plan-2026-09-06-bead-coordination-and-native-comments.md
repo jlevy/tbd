@@ -9,6 +9,10 @@ author: Joshua Levy (github.com/jlevy) with LLM assistance
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
+**Format number (2026-12-02):** f09 is now the open-valued bead kind
+([decision beads plan](plan-2026-11-30-decision-beads-and-review-state.md)). The
+native-comments format this plan calls f09 is f10; read every f09 below as f10.
+
 **Status:** Active. Phase 1 is in progress.
 The embedded provider-comment recovery slice (`tbd-hqb9`, PR #279) and the dormant
 native-comment record/storage foundation (`tbd-e1tu`, PR #282) are implemented.

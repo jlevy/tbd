@@ -25,9 +25,8 @@ import { join } from 'node:path';
  * `CURRENT_FORMAT`, so the two series share the values f01 through f08. They
  * were split so that a generated surface can gain content an older release must
  * not rewrite (the policy grants block inside the AGENTS.md block) without
- * migrating every repository and without spending f09, which
- * docs/tbd-format-versioning.md reserves for the native-comments repository
- * format.
+ * migrating every repository and without spending a repository format
+ * number (docs/tbd-format-versioning.md).
  *
  * Values: the integration series continues at f100 and counts up by one (f100,
  * f101, ...). Every reader, old and new, parses `format=f(\d+)` and compares

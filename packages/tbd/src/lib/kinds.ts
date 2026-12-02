@@ -1,6 +1,10 @@
 /**
  * The bead kinds tbd knows, in display order.
  *
+ * Kind is open-valued from format f09: a bead may carry any nonempty kind, preserved as
+ * written. This registry lists the kinds tbd knows, gives them their display order, and
+ * is what the CLI validates a typed `--type` against, so a typo cannot mint a kind.
+ *
  * The only place the kind list is spelled out. The schema enum, stats, CLI help, the web
  * board's query validation, and the browser's type chooser all derive from it, so adding
  * a kind is one edit here and no surface can drift from the others.
@@ -29,3 +33,18 @@ export function isKnownKind(value: string): value is KnownKind {
 
 /** The kinds as a comma-separated list, for help text and error messages. */
 export const KNOWN_KINDS_TEXT = KNOWN_KINDS.join(', ');
+
+/**
+ * Every known kind in registry order, then any other kind in `present`, alphabetically.
+ * Known kinds always appear so a chooser or table keeps a stable shape; others appear
+ * only where data carries them.
+ */
+export function kindsInDisplayOrder(present: Iterable<string>): string[] {
+  const others = new Set<string>();
+  for (const kind of present) {
+    if (!KNOWN_KIND_SET.has(kind)) {
+      others.add(kind);
+    }
+  }
+  return [...KNOWN_KINDS, ...[...others].sort()];
+}

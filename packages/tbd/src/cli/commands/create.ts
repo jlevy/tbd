@@ -17,7 +17,7 @@ import {
   addIdMapping,
   resolveToInternalId,
 } from '../../file/id-mapping.js';
-import { IssueKind } from '../../lib/schemas.js';
+import { KnownIssueKind } from '../../lib/schemas.js';
 import { KNOWN_KINDS_TEXT } from '../../lib/kinds.js';
 import { parsePriority } from '../../lib/priority.js';
 import { now } from '../../utils/time-utils.js';
@@ -263,7 +263,7 @@ class CreateHandler extends BaseCommand {
   }
 
   private parseKind(value: string): IssueKindType {
-    const result = IssueKind.safeParse(value);
+    const result = KnownIssueKind.safeParse(value);
     if (!result.success) {
       throw new ValidationError(`Invalid type: ${value}. Must be: ${KNOWN_KINDS_TEXT}`);
     }

@@ -20,7 +20,7 @@ import {
   droppedConfigKeys,
 } from '../src/file/config.js';
 import { CONFIG_FILE } from '../src/lib/paths.js';
-import { CURRENT_FORMAT } from '../src/lib/tbd-format.js';
+import { CURRENT_FORMAT, READABLE_FORMAT } from '../src/lib/tbd-format.js';
 import type { Config } from '../src/lib/types.js';
 import {
   TBD_COOL_OFF_NOTE,
@@ -175,7 +175,7 @@ describe('config operations', () => {
       await expect(readConfig(tempDir)).rejects.toThrow(
         'This repository requires a newer version of tbd.\n' +
           "Config format 'f99' is from a newer tbd version.\n" +
-          `This tbd version supports up to format '${CURRENT_FORMAT}'.\n` +
+          `This tbd version supports up to format '${READABLE_FORMAT}'.\n` +
           `Upgrade tbd: ${TBD_INSTALL_COMMAND}\n` +
           TBD_COOL_OFF_NOTE,
       );
