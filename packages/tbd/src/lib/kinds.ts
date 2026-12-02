@@ -1,13 +1,17 @@
 /**
- * The bead kinds tbd knows, in display order.
+ * The registry of bead kinds tbd knows, in display order.
  *
- * Kind is open-valued from format f09: a bead may carry any nonempty kind, preserved as
- * written. This registry lists the kinds tbd knows, gives them their display order, and
- * is what the CLI validates a typed `--type` against, so a typo cannot mint a kind.
+ * Kind is open-valued. Reading and merging accept any nonempty kind on every repository
+ * format and preserve it as written (`IssueKind` in schemas.ts). Writing is narrower:
+ * - Typed CLI input (`create --type`, `update --type`, `--from-file` front matter) is
+ *   validated against this registry (`KnownIssueKind`), so a typo cannot mint a kind.
+ * - A kind outside the f08 set is written only to a repository on f09 or later
+ *   (`kindAllowedOnFormat` in tbd-format.ts).
  *
- * The only place the kind list is spelled out. The schema enum, stats, CLI help, the web
- * board's query validation, and the browser's type chooser all derive from it, so adding
- * a kind is one edit here and no surface can drift from the others.
+ * `KnownIssueKind`, stats, CLI help, and the type choosers of the web board and browser
+ * derive from this list, so adding a known kind is one edit here. `F08_KINDS` in
+ * tbd-format.ts spells the original five again on purpose: it is a frozen copy of the
+ * kinds an f08 client accepts and must not change when this list does.
  *
  * Kind is a classifier, not a behavior switch. Behavior keys on fields and structure:
  * status, hold, resolution, `blocks` edges, parents, and `spec_path` work the same for
@@ -19,7 +23,7 @@
  * Deliberately free of runtime imports: the browser bundle reads this module too.
  */
 
-/** Every kind tbd accepts, in the order surfaces display them. */
+/** Every kind tbd knows, in the order surfaces display them. */
 export const KNOWN_KINDS = ['bug', 'feature', 'task', 'epic', 'chore'] as const;
 
 export type KnownKind = (typeof KNOWN_KINDS)[number];

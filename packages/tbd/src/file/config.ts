@@ -29,10 +29,12 @@ import {
   CURRENT_FORMAT,
   READABLE_FORMAT,
   compareVersions,
+  earliestVersionReading,
   formatUpgradeMessage,
   needsMigration,
   migrateToLatest,
   isCompatibleFormat,
+  versionReadsFormat,
   type RawConfig,
 } from '../lib/tbd-format.js';
 
@@ -115,6 +117,42 @@ export async function initConfig(
 }
 
 /**
+ * The fallback pin setup records for a repository on `format`: a release that reads it.
+ *
+ * 1. A recorded pin newer than this build's is kept while it reads the format, so a
+ *    working pin is never lowered. Release B pins the first release to read f09, and a
+ *    later run of Release A's setup, whose built-in pin predates f09, must not put a
+ *    release back that refuses the repository.
+ * 2. Otherwise this build's pin, when it reads the format: the ordinary case, since a
+ *    release's pin reads its CURRENT_FORMAT.
+ * 3. Otherwise neither pin reads the format. That happens on a readable format above
+ *    this build's CURRENT_FORMAT whose recorded pin predates it, because a write-path
+ *    migration stamps the format without refreshing the pin. Record the earliest release
+ *    that reads the format, its FORMAT_HISTORY `introduced` stamp. Neither pin reads the
+ *    format, so that release is newer than both.
+ *
+ * Case 3 uses the stamp rather than the running version, which also reads the format.
+ * Doctor's launcher check reads the same stamps, so the stamp always passes it. The
+ * running version need not be installable: a dev build (0.12.2-dev.6.abc1234) is not on
+ * the registry, and its base version can sit below the first release of a format it
+ * already reads. The stamp of a released format is a fact the publishing checklist
+ * confirms when the format first becomes readable (docs/publishing.md).
+ */
+function fallbackPinFor(format: string, recorded: string | undefined, built: string): string {
+  if (
+    recorded !== undefined &&
+    compareVersions(recorded, built) > 0 &&
+    versionReadsFormat(recorded, format)
+  ) {
+    return recorded;
+  }
+  if (versionReadsFormat(built, format)) {
+    return built;
+  }
+  return earliestVersionReading(format) ?? built;
+}
+
+/**
  * Stamp the config with the version that is running `tbd setup` and the exact published
  * package version that generated launchers may use as a fallback.
  *
@@ -130,15 +168,11 @@ export function stampSetupVersion(
   options: { version: string; fallbackVersion: string; at?: string },
 ): Config {
   const { version, at = now() } = options;
-  // Never move the pin backward. A newer pin may be the only release that reads this
-  // repository's format (Release B pins the first release to read f09), and an older
-  // client's setup would otherwise point format-incompatible launchers at a release
-  // that refuses the repository.
-  const recorded = config.tbd_fallback_version;
-  const fallbackVersion =
-    recorded !== undefined && compareVersions(recorded, options.fallbackVersion) > 0
-      ? recorded
-      : options.fallbackVersion;
+  const fallbackVersion = fallbackPinFor(
+    config.tbd_format,
+    config.tbd_fallback_version,
+    options.fallbackVersion,
+  );
   const upgrades = config.tbd_upgrades ?? [];
   const last = upgrades[upgrades.length - 1];
 

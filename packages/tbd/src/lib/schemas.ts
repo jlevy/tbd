@@ -144,9 +144,13 @@ export const IssueHold = z.enum(['blocked', 'paused']);
 export const IssueReview = z.enum(['pending']);
 
 /**
- * Issue kind: any nonempty string, preserved as written (f09). Known kinds have display
- * order and, later, traits; an unknown kind takes the defaults. Storage, merge, config,
- * and filters use this, so a record or config written by a newer client still parses.
+ * Issue kind: any nonempty string, preserved as written. Reading and merging accept any
+ * kind on every repository format: storage, merge, config, and filters use this, so a
+ * record or config written by a newer client still parses. Writing is gated elsewhere:
+ * typed input is validated with {@link KnownIssueKind}, and a kind outside the f08 set
+ * is written only to a repository on f09 or later (`kindAllowedOnFormat` in
+ * tbd-format.ts). Known kinds have display order and, later, traits; an unknown kind
+ * takes the defaults.
  * Note: CLI uses --type flag, which maps to this `kind` field.
  */
 export const IssueKind = z.string().min(1);

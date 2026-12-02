@@ -775,6 +775,26 @@ export function supportedFormatForVersion(version: string): FormatVersion | unde
 }
 
 /**
+ * Whether published `version` reads a repository on `format`, by the same stamps as
+ * {@link supportedFormatForVersion}. False when the version is unparseable or the format
+ * unknown: neither can be shown to read.
+ */
+export function versionReadsFormat(version: string, format: string): boolean {
+  const supported = supportedFormatForVersion(version);
+  return supported !== undefined && isFormatCompatibleWithSupported(format, supported);
+}
+
+/**
+ * The earliest published version that reads `format`: its `introduced` stamp, since the
+ * stamps never decrease along {@link FORMAT_HISTORY}. Undefined for an unknown format.
+ */
+export function earliestVersionReading(format: string): string | undefined {
+  return Object.hasOwn(FORMAT_HISTORY, format)
+    ? FORMAT_HISTORY[format as FormatVersion].introduced
+    : undefined;
+}
+
+/**
  * Detect the format version of a config.
  * Returns INITIAL_FORMAT ('f01') if no tbd_format field is present.
  */
