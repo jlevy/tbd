@@ -164,14 +164,16 @@ $ tbd stats --json
     "feature": 1,
     "task": 1,
     "epic": 0,
-    "chore": 1
+    "chore": 1,
+    "decision": 0
   },
   "byKindClosed": {
     "bug": 0,
     "feature": 0,
     "task": 0,
     "epic": 0,
-    "chore": 0
+    "chore": 0,
+    "decision": 0
   },
   "byPriorityActive": {
     "0": 0,
