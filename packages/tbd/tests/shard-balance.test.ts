@@ -16,7 +16,11 @@ import {
 } from './shard-balance.js';
 
 const packageDir = fileURLToPath(new URL('..', import.meta.url));
-const weightsText = readFileSync(join(packageDir, SHARD_WEIGHTS_FILE), 'utf8');
+// A Windows checkout with core.autocrlf converts the committed LF file to CRLF.
+const weightsText = readFileSync(join(packageDir, SHARD_WEIGHTS_FILE), 'utf8').replace(
+  /\r\n/gu,
+  '\n',
+);
 const weights = parseShardWeights(weightsText, SHARD_WEIGHTS_FILE);
 
 // The files vitest.config.ts includes (tests/**/*.test.ts), keyed as the sequencer keys them.
