@@ -7,7 +7,7 @@
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, rm, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 });
 
 const BIN = fileURLToPath(new URL('../dist/bin.mjs', import.meta.url));
+let root: string;
 let repo: string;
 
 function tbdFails(args: string[]): string {
@@ -26,9 +27,9 @@ function tbdFails(args: string[]): string {
   }
   throw new Error(`expected tbd ${args.join(' ')} to fail`);
 }
-function tbd(args: string[]): string {
+function tbd(args: string[], cwd = repo): string {
   return execFileSync(process.execPath, [BIN, ...args], {
-    cwd: repo,
+    cwd,
     encoding: 'utf-8',
     env: { ...process.env, TBD_AGENT: 'claude-code' },
   }).trim();
@@ -41,7 +42,9 @@ const layoutFormat = async () =>
   )?.[1];
 
 beforeAll(async () => {
-  repo = await mkdtemp(join(tmpdir(), 'tbd-f09-'));
+  root = await mkdtemp(join(tmpdir(), 'tbd-f09-'));
+  repo = join(root, 'main');
+  await mkdir(repo);
   execFileSync('git', ['init', '-q', '.'], { cwd: repo });
   execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repo });
   execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repo });
@@ -62,7 +65,7 @@ beforeAll(async () => {
 }, 120_000);
 
 afterAll(async () => {
-  await rm(repo, { recursive: true, force: true });
+  await rm(root, { recursive: true, force: true });
 });
 
 describe('an f09 repository under a client whose target is still f08', () => {
@@ -70,6 +73,18 @@ describe('an f09 repository under a client whose target is still f08', () => {
     const id = (JSON.parse(tbd(['create', 'Works on f09', '--json'])) as { id: string }).id;
     const listed = JSON.parse(tbd(['list', '--json'])) as { id: string }[];
     expect(listed.map((issue) => issue.id)).toContain(id);
+  });
+
+  it.each(['init', 'setup'])('preserves an existing clone on fresh %s', (command) => {
+    const sibling = join(root, 'sibling-' + command);
+    execFileSync('git', ['worktree', 'add', '--detach', sibling, 'HEAD'], { cwd: repo });
+    tbd(
+      command === 'setup' ? ['setup', '--auto', '--prefix=nine'] : ['init', '--prefix=nine'],
+      sibling,
+    );
+    expect(tbd(['config', 'get', 'tbd_format'], sibling)).toBe('f09');
+    expect(tbd(['config', 'get', 'tbd_fallback_version'], sibling)).toBe('0.13.0');
+    expect(tbd(['config', 'get', 'tbd_format', '--effective'])).toBe('f09');
   });
 
   it('is never migrated down by setup', async () => {
@@ -93,10 +108,20 @@ describe('an f09 repository under a client whose target is still f08', () => {
     // One layout per clone, one config per branch: an older branch still says f08.
     const configPath = join(repo, '.tbd', 'config.yml');
     const stamped = await readFile(configPath, 'utf-8');
-    await writeFile(configPath, stamped.replace('tbd_format: f09', 'tbd_format: f08'));
+    await writeFile(
+      configPath,
+      stamped
+        .replace('tbd_format: f09', 'tbd_format: f08')
+        .replace(/^tbd_fallback_version:.*$/mu, 'tbd_fallback_version: 0.11.0'),
+    );
     try {
       expect(JSON.parse(tbd(['list', '--json']))).toEqual(expect.any(Array));
+      expect(tbd(['config', 'get', 'tbd_format', '--effective'])).toBe('f09');
+      expect(tbd(['doctor', '--json'])).toContain('cannot read format f09');
+      tbd(['setup', '--auto']);
+      expect(await readFile(configPath, 'utf8')).toMatch(/^tbd_fallback_version: 0\.13\.0$/mu);
       tbd(['doctor', '--fix']);
+      expect(await configFormat()).toBe('f08');
       expect(await layoutFormat()).toBe('f09');
     } finally {
       await writeFile(configPath, stamped);

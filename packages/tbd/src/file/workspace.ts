@@ -17,6 +17,8 @@ import { join } from 'node:path';
 import { saveConflictToAttic } from './attic-entry.js';
 import { listIssues, writeIssue, readIssue } from './storage.js';
 import { parseIssue } from './parser.js';
+import { readConfig } from './config.js';
+import { kindAllowedOnFormat, kindFormatMessage } from '../lib/tbd-format.js';
 import { mergeIssues, issuesSubstantivelyEqual, git, trackingRefspec } from './git.js';
 import { loadIdMapping, saveIdMapping, addIdMapping, reconcileMappings } from './id-mapping.js';
 import {
@@ -379,14 +381,21 @@ export async function importFromWorkspace(
   // --outbox implies --clear-on-success
   const shouldClear = options.clearOnSuccess ?? options.outbox ?? false;
 
-  // Create attic directory in target (worktree)
-  const atticDir = join(dataSyncDir, 'attic');
-  await ensureDir(atticDir);
-
   // List all issues in source workspace
   log.progress('Loading issues from workspace...');
   const sourceIssues = await listIssues(sourceDir);
   log.info(`Loaded ${sourceIssues.length} issue(s) from workspace`);
+
+  // Both explicit imports and sync's outbox recovery must refuse incompatible batches
+  // before writing any issue, mapping, or attic entry.
+  const { tbd_format: format } = await readConfig(tbdRoot);
+  for (const issue of sourceIssues) {
+    if (!kindAllowedOnFormat(issue.kind, format)) {
+      throw new Error(kindFormatMessage(issue.kind, format));
+    }
+  }
+  const atticDir = join(dataSyncDir, 'attic');
+  await ensureDir(atticDir);
 
   let imported = 0;
   let conflicts = 0;

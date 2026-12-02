@@ -98,8 +98,10 @@ describe('kind is open-valued (f09)', () => {
         }),
       ),
     );
+    const wire = JSON.parse(JSON.stringify(stats)) as typeof stats;
     for (const kind of named) {
-      expect(Object.getOwnPropertyDescriptor(stats.byKindActive, kind)?.value).toBe(1);
+      expect(wire.byKindActive[kind]).toBe(1);
+      expect(wire.byKindClosed[kind]).toBe(0);
     }
   });
 });

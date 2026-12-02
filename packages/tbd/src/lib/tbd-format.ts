@@ -58,7 +58,7 @@
  * See ConfigSchema in schemas.ts and checkFormatCompatibility() in config.ts.
  */
 
-import { tbdUpgradeAdvice } from './install-advice.js';
+import { EXACT_RELEASE, tbdUpgradeAdvice } from './install-advice.js';
 
 // =============================================================================
 // Format Constants
@@ -760,7 +760,7 @@ export function compareVersions(a: string, b: string): number {
  * for an unparseable version, so callers can skip the check rather than guess.
  */
 export function supportedFormatForVersion(version: string): FormatVersion | undefined {
-  if (!/^\d+\.\d+\.\d+/.test(version)) {
+  if (!EXACT_RELEASE.test(version)) {
     return undefined;
   }
   let best: FormatVersion | undefined;
