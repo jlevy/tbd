@@ -189,8 +189,15 @@ describe('on an f09 repository', () => {
     tbd(['review', 'accept', decision]);
     expect(show(decision).approval).toMatchObject({ answer: 'Changed' });
 
+    const final = await readFile(file, 'utf-8');
+    await writeFile(file, final.replace(/^answer: Changed$/mu, 'answer: Updated'));
+    expect(tbdFails(['update', decision, '--status', 'closed'])).toContain('confirm');
+    expect(readyIds()).not.toContain(dependent);
+    tbd(['update', decision, '--status', 'closed', '--answer', 'Updated']);
+    expect(readyIds()).toContain(dependent);
+
     const signed = await readFile(file, 'utf-8');
-    await writeFile(file, signed.replace(/^answer: Changed$/mu, 'answer: ' + 'A'.repeat(2001)));
+    await writeFile(file, signed.replace(/^answer: Updated$/mu, 'answer: ' + 'A'.repeat(2001)));
     try {
       expect(tbdFails(['ready', '--json'])).toContain('Cannot read a complete issue store');
     } finally {

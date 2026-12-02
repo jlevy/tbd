@@ -157,9 +157,13 @@ function validateReviewUpdate(
         `${displayId}: reject or reopen the unapproved decision before retyping it`,
       );
     }
-    if (updates.review === 'pending' && explicitAnswer === undefined) {
+    if (
+      (updates.review === 'pending' || updates.status === 'closed') &&
+      explicitAnswer === undefined
+    ) {
+      const transition = nextStatus === 'closed' ? '--status closed' : '--review pending';
       throw new ValidationError(
-        `${displayId}: confirm the current answer with tbd update ${displayId} --review pending --answer "…"`,
+        `${displayId}: confirm the current answer with tbd update ${displayId} ${transition} --answer "…"`,
       );
     }
   }
