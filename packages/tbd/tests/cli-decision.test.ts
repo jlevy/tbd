@@ -222,7 +222,7 @@ describe('on an f09 repository', () => {
     try {
       for (const invalid of [
         signed.replace(/^answer: Updated$/mu, 'answer: ' + 'A'.repeat(2001)),
-        signed.replace(/^  at: .+$/mu, '  at: yesterday'),
+        signed.replace(/^ {2}at: .+$/mu, '  at: yesterday'),
       ]) {
         expect(invalid).not.toBe(signed);
         await writeFile(file, invalid);
