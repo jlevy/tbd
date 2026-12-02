@@ -87,7 +87,7 @@ class DesignHandler extends BaseCommand {
     }
 
     // Output the documentation with Markdown colorization
-    console.log(renderMarkdown(content, this.ctx.color));
+    console.log(await renderMarkdown(content, this.ctx.color));
   }
 
   /**
