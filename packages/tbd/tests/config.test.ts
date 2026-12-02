@@ -83,6 +83,23 @@ describe('config operations', () => {
       settings: { auto_sync: false, doc_auto_sync_hours: 24, use_gh_cli: true },
     };
 
+    it('never lowers the fallback pin, which may name the only release that reads the format', () => {
+      // Release B pins Release A (the first to read f09); a later run of Release A's own
+      // setup, whose built-in pin is older, must not put a pre-f09 release back.
+      const pinnedAhead = { ...base, tbd_fallback_version: '0.13.0' };
+      const stamped = stampSetupVersion(pinnedAhead, {
+        version: '0.13.0',
+        fallbackVersion: '0.11.0',
+        at: '2026-06-13T00:00:00.000Z',
+      });
+      expect(stamped.tbd_fallback_version).toBe('0.13.0');
+      const unchanged = stampSetupVersion(
+        { ...pinnedAhead, tbd_version: '0.13.0', tbd_upgrades: [{ version: '0.13.0', at: 'x' }] },
+        { version: '0.13.0', fallbackVersion: '0.11.0' },
+      );
+      expect(unchanged.tbd_fallback_version).toBe('0.13.0');
+    });
+
     it('appends a new entry and updates tbd_version when the version changed', () => {
       const stamped = stampSetupVersion(base, {
         version: '0.3.1-dev.1.abc1234',

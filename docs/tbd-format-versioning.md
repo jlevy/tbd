@@ -173,7 +173,28 @@ enable step. The bump is a stamp; no bead file is rewritten.
 It is required because an f08 client reads `kind` as a closed enum and silently skips a
 bead whose kind it does not know: one warning, exit status zero, and the bead disappears
 from `tbd list` and `tbd ready` together with its `blocks` edges, so the work it gates
-looks ready. The stamp turns that into a refusal to open the repository.
+looks ready. The stamp turns that into a refusal, within the limits below.
+
+**What the stamp fences, and what it does not.** The format is stamped in two places:
+the `.tbd/config.yml` of each branch, and the `layout.yml` of each clone (in Git’s
+common directory). Beads live on the shared `tbd-sync` branch and carry no format marker
+that released clients check.
+An f08 client refuses a clone whose layout is f09, and a checkout whose config is f09.
+It is not fenced on a clone whose layout was never stamped, while that clone has a
+branch checked out whose config predates the stamp: on another machine, or in a fresh
+clone of an old branch.
+There it reads `tbd-sync` and can skip beads of kinds it does not know.
+So upgrade every machine that writes beads to a release that reads f09 before decision
+beads are created, and treat the stamp as a guard for each clone, not a lock over the
+repository.
+
+**A clone ahead of its branch.** Within one clone, the layout can be ahead of a branch’s
+config: the clone was stamped f09 while a branch checked out later still says f08. That
+state is consistent, because the clone’s shared data has moved on, so a client that
+reads both formats runs in it without error (`isLayoutAheadOfConfig`). Neither a write
+nor `tbd doctor --fix` lowers the layout, which would remove the clone’s fence.
+Setup never lowers the recorded fallback pin either, which may name the only release
+that reads the format.
 
 The readable ceiling and the migration target are separate constants in
 `packages/tbd/src/lib/tbd-format.ts`, and f09 ships in two releases:

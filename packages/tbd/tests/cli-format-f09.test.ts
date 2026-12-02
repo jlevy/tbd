@@ -77,6 +77,20 @@ describe('an f09 repository under a client whose target is still f08', () => {
     expect(await configFormat()).toBe('f09');
     expect(await layoutFormat()).toBe('f09');
   });
+
+  it('serves a branch whose config predates the stamp, without lowering the clone', async () => {
+    // One layout per clone, one config per branch: an older branch still says f08.
+    const configPath = join(repo, '.tbd', 'config.yml');
+    const stamped = await readFile(configPath, 'utf-8');
+    await writeFile(configPath, stamped.replace('tbd_format: f09', 'tbd_format: f08'));
+    try {
+      expect(JSON.parse(tbd(['list', '--json']))).toEqual(expect.any(Array));
+      tbd(['doctor', '--fix']);
+      expect(await layoutFormat()).toBe('f09');
+    } finally {
+      await writeFile(configPath, stamped);
+    }
+  });
 });
 
 describe('kind is open on read and validated on input', () => {
@@ -100,5 +114,21 @@ describe('kind is open on read and validated on input', () => {
     }[];
     expect(filtered).toEqual([expect.objectContaining({ id, kind: 'question' })]);
     expect(tbd(['stats'])).toMatch(/^ {2}question +1 +0 +1$/mu);
+    // `tbd ready --type` filters as `tbd list --type` does; the web board prints it.
+    const ready = JSON.parse(tbd(['ready', '--type', 'question', '--json'])) as { id: string }[];
+    expect(ready.map((issue) => issue.id)).toEqual([id]);
+  });
+
+  it('reports a format refusal from tbd ready rather than a missing store', async () => {
+    const configPath = join(repo, '.tbd', 'config.yml');
+    const stamped = await readFile(configPath, 'utf-8');
+    await writeFile(configPath, stamped.replace('tbd_format: f09', 'tbd_format: f99'));
+    try {
+      const output = tbdFails(['ready']);
+      expect(output).toContain('requires a newer version of tbd');
+      expect(output).not.toContain('No issue store found');
+    } finally {
+      await writeFile(configPath, stamped);
+    }
   });
 });

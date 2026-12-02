@@ -2371,11 +2371,12 @@ class SetupDefaultHandler extends BaseCommand {
       // every setup, including same-format upgrades where no migration fires.
       const setupVersionChanged =
         config.tbd_version !== VERSION || config.tbd_upgrades.at(-1)?.version !== VERSION;
-      const fallbackVersionChanged = config.tbd_fallback_version !== PINNED_NPM_VERSION;
       const stamped = stampSetupVersion(config, {
         version: VERSION,
         fallbackVersion: PINNED_NPM_VERSION,
       });
+      // The stamp keeps a newer recorded pin, so compare against what it wrote.
+      const fallbackVersionChanged = stamped.tbd_fallback_version !== config.tbd_fallback_version;
       const configStamped = stamped !== config;
 
       if (this.ctx.dryRun) {
@@ -2415,7 +2416,7 @@ class SetupDefaultHandler extends BaseCommand {
           console.log(colors.dim('      Review and commit the generated repository changes.'));
         } else if (fallbackVersionChanged) {
           console.log(
-            `  ${colors.success('✓')} Configured exact tbd fallback ${PINNED_NPM_VERSION}`,
+            `  ${colors.success('✓')} Configured exact tbd fallback ${stamped.tbd_fallback_version}`,
           );
           console.log(colors.dim('      Review and commit the generated repository changes.'));
         }

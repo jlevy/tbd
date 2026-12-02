@@ -28,6 +28,7 @@ import { CONFIG_FILE, STATE_FILE, SYNC_BRANCH } from '../lib/paths.js';
 import {
   CURRENT_FORMAT,
   READABLE_FORMAT,
+  compareVersions,
   formatUpgradeMessage,
   needsMigration,
   migrateToLatest,
@@ -128,7 +129,16 @@ export function stampSetupVersion(
   config: Config,
   options: { version: string; fallbackVersion: string; at?: string },
 ): Config {
-  const { version, fallbackVersion, at = now() } = options;
+  const { version, at = now() } = options;
+  // Never move the pin backward. A newer pin may be the only release that reads this
+  // repository's format (Release B pins the first release to read f09), and an older
+  // client's setup would otherwise point format-incompatible launchers at a release
+  // that refuses the repository.
+  const recorded = config.tbd_fallback_version;
+  const fallbackVersion =
+    recorded !== undefined && compareVersions(recorded, options.fallbackVersion) > 0
+      ? recorded
+      : options.fallbackVersion;
   const upgrades = config.tbd_upgrades ?? [];
   const last = upgrades[upgrades.length - 1];
 

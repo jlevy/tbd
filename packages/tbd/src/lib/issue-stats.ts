@@ -47,8 +47,16 @@ function emptyStatusCounts(): Record<IssueStatusType, number> {
   return { open: 0, in_progress: 0, blocked: 0, deferred: 0, closed: 0 };
 }
 
+/**
+ * Kind is open-valued, so a counter is keyed by any name a bead carries. The object has
+ * no prototype, so a kind called `constructor` or `__proto__` is an ordinary key.
+ */
 function emptyKindCounts(): Record<IssueKindType, number> {
-  return Object.fromEntries(KNOWN_KINDS.map((kind) => [kind, 0])) as Record<IssueKindType, number>;
+  const counts = Object.create(null) as Record<IssueKindType, number>;
+  for (const kind of KNOWN_KINDS) {
+    counts[kind] = 0;
+  }
+  return counts;
 }
 
 function emptyPriorityCounts(): Record<number, number> {
