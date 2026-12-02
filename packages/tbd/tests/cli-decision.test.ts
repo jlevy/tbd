@@ -267,6 +267,13 @@ describe('decision surfaces', () => {
   it('refuses what would lose or misplace an answer', () => {
     const task = create('Not a question');
     expect(tbdFails(['decide', task, '--answer', 'Yes'])).toContain('not a decision');
+    expect(tbdFails(['close', task, '--answer', 'Yes'])).toContain(
+      'only a decision takes an answer',
+    );
+    expect(tbdFails(['review', 'request', task, '--answer', 'Yes'])).toContain(
+      'only a decision takes an answer',
+    );
+    expect(show(task).status).toBe('open');
 
     const decision = create('Tabs or spaces?', '--type', 'decision');
     const other = create('Line length?', '--type', 'decision');

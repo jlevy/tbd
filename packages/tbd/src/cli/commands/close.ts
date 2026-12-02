@@ -31,6 +31,7 @@ import {
 } from '../../lib/issue-review.js';
 import type { Issue } from '../../lib/types.js';
 import { identityFor } from '../lib/acting-identity.js';
+import { traitsFor } from '../../lib/kinds.js';
 import {
   parseAnswerOption,
   refusalFor,
@@ -198,6 +199,8 @@ export class CloseHandler extends BaseCommand {
               : formatDisplayId(item.issue.id, mapping, config.display.id_prefix);
             if (options.decisionMode !== undefined) {
               validateDecideTransition(item.issue, options.decisionMode, answer, displayId);
+            } else if (answer !== undefined && !traitsFor(item.issue.kind).answerable) {
+              throw refusalFor(displayId, 'only a decision takes an answer');
             }
             if (item.issue.status === 'closed') {
               // Skipping would drop a new answer without a word: refuse instead.

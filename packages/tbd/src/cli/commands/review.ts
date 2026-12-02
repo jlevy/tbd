@@ -32,6 +32,7 @@ import {
   recordReviewTransition,
 } from '../../lib/issue-review.js';
 import { identityFor } from '../lib/acting-identity.js';
+import { traitsFor } from '../../lib/kinds.js';
 import {
   parseAnswerOption,
   refusalFor,
@@ -214,8 +215,10 @@ export class ReviewHandler extends BaseCommand {
                 item.issue,
                 options.decisionMode,
                 answer,
-                display(item.internalId),
+                displayIds.get(item.internalId)!,
               );
+            } else if (answer !== undefined && !traitsFor(item.issue.kind).answerable) {
+              throw refusalFor(displayIds.get(item.internalId)!, 'only a decision takes an answer');
             }
             if (
               this.verb === 'request' &&
