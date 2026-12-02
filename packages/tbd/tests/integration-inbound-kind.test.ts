@@ -64,6 +64,20 @@ afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
+it('refuses to persist an integration kind released f08 clients cannot parse', async () => {
+  const file = join(dir, '.tbd', 'config.yml');
+  const original = await readFile(file, 'utf8');
+  const update = await tbd([
+    'config',
+    'set',
+    'integrations.linear.policy.inbound.as_kind',
+    'other',
+  ]);
+  expect(update.code).not.toBe(0);
+  expect(update.out).toContain("Kind 'other' needs repository format f09");
+  expect(await readFile(file, 'utf8')).toBe(original);
+});
+
 it('refuses to import a kind an f08 repository cannot hold', async () => {
   server.addIssue({
     id: '12345678-1234-4abc-8def-123456789077',

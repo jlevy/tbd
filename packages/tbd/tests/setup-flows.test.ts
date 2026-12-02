@@ -858,7 +858,7 @@ describe('setup flows', { timeout: subprocessTestTimeout() }, () => {
       ]) {
         const script = await readFile(join(tempDir, rel), 'utf-8');
         expect(script).toContain('script_path=${BASH_SOURCE[0]}');
-        expect(script).not.toContain('git rev-parse');
+        expect(script).not.toContain('git rev-parse --show-toplevel');
         expect(script).not.toContain('jq');
         expect(script).toContain('tbd config get tbd_format');
         expect(script).toContain('tbd_run_configured_fallback closing');

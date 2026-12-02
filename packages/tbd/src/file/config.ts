@@ -16,6 +16,7 @@ import { parse as parseYaml } from 'yaml';
 import { sortKeys, stringifyYaml } from '../utils/yaml-utils.js';
 import { now } from '../utils/time-utils.js';
 import { git } from './git.js';
+import { readEffectiveFormat } from './common-dir-layout.js';
 import { assertRealDirectories, writeRegularFileAtomically } from './bounded-file.js';
 import type { Config, LocalState } from '../lib/types.js';
 import {
@@ -30,6 +31,8 @@ import {
   READABLE_FORMAT,
   compareVersions,
   earliestVersionReading,
+  kindAllowedOnFormat,
+  kindFormatMessage,
   formatUpgradeMessage,
   needsMigration,
   migrateToLatest,
@@ -106,11 +109,19 @@ export async function initConfig(
   version: string,
   prefix: string,
   fallbackVersion?: string,
+  sharedLayoutPath?: string,
 ): Promise<Config> {
+  const config = createDefaultConfig(version, prefix, fallbackVersion);
+  // A new checkout may belong to a clone whose shared store already uses a newer format.
+  if (sharedLayoutPath) {
+    config.tbd_format = await readEffectiveFormat(sharedLayoutPath, config);
+    if (fallbackVersion) {
+      config.tbd_fallback_version = fallbackPinFor(config.tbd_format, undefined, fallbackVersion);
+    }
+  }
   const tbdDir = join(baseDir, '.tbd');
   await mkdir(tbdDir, { recursive: true });
 
-  const config = createDefaultConfig(version, prefix, fallbackVersion);
   await writeConfig(baseDir, config);
 
   return config;
@@ -165,11 +176,11 @@ function fallbackPinFor(format: string, recorded: string | undefined, built: str
  */
 export function stampSetupVersion(
   config: Config,
-  options: { version: string; fallbackVersion: string; at?: string },
+  options: { version: string; fallbackVersion: string; effectiveFormat?: string; at?: string },
 ): Config {
   const { version, at = now() } = options;
   const fallbackVersion = fallbackPinFor(
-    config.tbd_format,
+    options.effectiveFormat ?? config.tbd_format,
     config.tbd_fallback_version,
     options.fallbackVersion,
   );
@@ -268,6 +279,23 @@ export async function readConfigWithMigration(baseDir: string): Promise<{
  */
 export async function writeConfig(baseDir: string, config: Config): Promise<void> {
   const configPath = join(baseDir, CONFIG_FILE);
+
+  // Released f08 clients parse these fields as a closed enum before opening the store.
+  for (const provider of [config.integrations?.linear, config.integrations?.github]) {
+    const policy = provider?.policy;
+    const kinds = [
+      ...(provider?.select?.kinds ?? []),
+      ...(typeof policy === 'object' ? (policy.outbound?.kinds ?? []) : []),
+    ];
+    if (typeof policy === 'object' && policy.inbound?.as_kind) {
+      kinds.push(policy.inbound.as_kind);
+    }
+    for (const kind of kinds) {
+      if (!kindAllowedOnFormat(kind, config.tbd_format)) {
+        throw new Error('Integration config: ' + kindFormatMessage(kind, config.tbd_format));
+      }
+    }
+  }
 
   // Sort keys using canonical field order, then serialize with compact output.
   // sortMapEntries: false preserves our manual ordering.

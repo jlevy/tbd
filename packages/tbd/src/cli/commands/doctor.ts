@@ -77,16 +77,13 @@ import {
 import {
   CommonDirLayoutError,
   isLayoutUpgradeable,
+  readEffectiveFormat,
   readCommonDirLayout,
   validateCommonDirLayout,
   withSharedDataSyncLock,
   writeCommonDirLayout,
 } from '../../file/common-dir-layout.js';
-import {
-  isCompatibleFormat,
-  isFormatCompatibleWithSupported,
-  supportedFormatForVersion,
-} from '../../lib/tbd-format.js';
+import { isCompatibleFormat, versionReadsFormat } from '../../lib/tbd-format.js';
 import { type DiagnosticResult, renderDiagnostics } from '../lib/diagnostics.js';
 import { VERSION } from '../lib/version.js';
 import { now } from '../../utils/time-utils.js';
@@ -1436,12 +1433,13 @@ class DoctorHandler extends BaseCommand {
       return { name, status: 'ok' };
     }
 
-    const supported = supportedFormatForVersion(pinned);
-    if (supported && !isFormatCompatibleWithSupported(config.tbd_format, supported)) {
+    const { sharedLayoutPath } = await resolveSharedTbdPaths(this.cwd);
+    const format = await readEffectiveFormat(sharedLayoutPath, config);
+    if (!versionReadsFormat(pinned, format)) {
       return {
         name,
         status: 'warn',
-        message: `tbd_fallback_version ${pinned} cannot read format ${config.tbd_format}`,
+        message: `tbd_fallback_version ${pinned} cannot read format ${format}`,
         suggestion: 'Run: tbd setup --auto',
       };
     }
