@@ -26,7 +26,9 @@ function runGate(directory?: string): { status: number; output: string } {
 
 function workflowDirWith(contents: Record<string, string>): string {
   const directory = mkdtempSync(join(tmpdir(), 'workflow-timeouts-'));
-  onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
+  onTestFinished(() => {
+    rmSync(directory, { recursive: true, force: true });
+  });
   for (const [name, body] of Object.entries(contents)) {
     writeFileSync(join(directory, name), body);
   }
