@@ -335,6 +335,30 @@ describe('decision surfaces', () => {
     expect(output).toContain('pending review, answer not approved');
   });
 
+  it('refuses to close a decision whose selected file has a different embedded ID', async () => {
+    const selected = create('Selected answer', '--type', 'decision');
+    const other = create('Other decision', '--type', 'decision');
+    const issues = join(repo, '.git', 'tbd', 'data-sync-worktree', '.tbd', 'data-sync', 'issues');
+    const selectedId = String(show(selected).id);
+    const otherId = String(show(other).id);
+    const file = join(issues, `${selectedId}.md`);
+    const otherFile = join(issues, `${otherId}.md`);
+    const before = await readFile(file, 'utf-8');
+    const otherBefore = await readFile(otherFile, 'utf-8');
+    const mismatched = before.replace(`id: ${selectedId}`, `id: ${otherId}`);
+    expect(mismatched).not.toBe(before);
+    await writeFile(file, mismatched);
+    try {
+      expect(tbdFails(['decide', selected, '--answer', 'Yes'])).toContain(
+        'Issue file name does not match embedded ID',
+      );
+      expect(await readFile(file, 'utf-8')).toBe(mismatched);
+      expect(await readFile(otherFile, 'utf-8')).toBe(otherBefore);
+    } finally {
+      await writeFile(file, before);
+    }
+  });
+
   it('recognizes idempotent answers only in the requested mode', () => {
     const decision = create('Status on a repeated answer', '--type', 'decision');
     tbd(['decide', decision, '--answer', 'Yes', '--tentative']);

@@ -15,7 +15,12 @@ import { BaseCommand } from '../lib/base-command.js';
 import { requireInit, NotFoundError, ValidationError } from '../lib/errors.js';
 import { IssueResolution } from '../../lib/schemas.js';
 import type { IssueResolutionType } from '../../lib/types.js';
-import { writeIssue } from '../../file/storage.js';
+import {
+  readIssueSnapshot,
+  writeIssue,
+  REVIEW_MAX_ISSUE_BYTES,
+  type IssueFileSnapshot,
+} from '../../file/storage.js';
 import { formatDisplayId, formatDebugId } from '../../lib/ids.js';
 import { now } from '../../utils/time-utils.js';
 import {
@@ -150,11 +155,23 @@ export class CloseHandler extends BaseCommand {
 
           // Read every issue before writing anything, so stale mappings and
           // unreadable files abort (or become skips) before any mutation.
+          const snapshots = new Map<string, IssueFileSnapshot>();
           const loaded = await loadAllIssues(
             dataSyncDir,
             resolved,
             options.ignoreMissing ?? false,
             outcomes,
+            answer === undefined
+              ? undefined
+              : async (baseDir, internalId) => {
+                  const snapshot = await readIssueSnapshot(
+                    baseDir,
+                    internalId,
+                    REVIEW_MAX_ISSUE_BYTES,
+                  );
+                  snapshots.set(internalId, snapshot);
+                  return snapshot.issue;
+                },
           );
 
           // Classify state before dry-run so a preview reflects exactly what a
@@ -302,7 +319,7 @@ export class CloseHandler extends BaseCommand {
 
           // Apply. A write failure mid-batch is captured as a `failed` result
           // (bulk) so the caller still learns exactly what was written.
-          for (const { input, issue } of toMutate) {
+          for (const { input, internalId, issue } of toMutate) {
             const displayId = this.ctx.debug
               ? formatDebugId(issue.id, mapping, config.display.id_prefix)
               : formatDisplayId(issue.id, mapping, config.display.id_prefix);
@@ -332,7 +349,7 @@ export class CloseHandler extends BaseCommand {
             recordReviewTransition(previous, issue, issue.updated_at);
             approveDecisionRelease(previous, issue, actor, issue.updated_at, answer, displayId);
             try {
-              await writeIssue(dataSyncDir, issue);
+              await writeIssue(dataSyncDir, issue, snapshots.get(internalId));
             } catch (error) {
               if (ids.length === 1) {
                 throw error;
