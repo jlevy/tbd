@@ -42,6 +42,7 @@ import {
   NO_IMPACT,
   readImpactClosure,
   renderImpact,
+  scanDuplicates,
   type ImpactClosure,
   type ImpactReport,
 } from '../lib/review-impact.js';
@@ -206,27 +207,30 @@ class UpdateHandler extends BaseCommand {
           const nextStatus = updates.status ?? issue.status;
           const leavesClosed = issue.status === 'closed' && nextStatus !== 'closed';
           const known = new Map([[internalId, issue]]);
-          await loadDuplicateChains(dataSyncDir, [issue], known);
-          const willReblock = reblocksDependents(
-            issue,
-            {
-              ...issue,
-              status: nextStatus,
-              review:
-                nextStatus === 'closed'
-                  ? null
-                  : updates.review !== undefined
-                    ? updates.review
-                    : issue.review,
-              ...(leavesClosed ? { resolution: null, duplicate_of: null } : {}),
-            },
-            known,
-          );
+          const chains = await loadDuplicateChains(dataSyncDir, [issue], known);
+          const willReblock =
+            chains.unresolved.has(internalId) ||
+            reblocksDependents(
+              issue,
+              {
+                ...issue,
+                status: nextStatus,
+                review:
+                  nextStatus === 'closed'
+                    ? null
+                    : updates.review !== undefined
+                      ? updates.review
+                      : issue.review,
+                ...(leavesClosed ? { resolution: null, duplicate_of: null } : {}),
+              },
+              known,
+            );
           const impactClosure = willReblock
             ? await readImpactClosure(
                 dataSyncDir,
                 [internalId],
                 known,
+                await scanDuplicates(dataSyncDir),
                 (target) =>
                   this.ctx.debug
                     ? formatDebugId(target, mapping, config.display.id_prefix)
@@ -234,6 +238,7 @@ class UpdateHandler extends BaseCommand {
                 'advisory',
               )
             : null;
+          impactClosure?.unreadable.push(...chains.unreadable);
 
           if (
             this.checkDryRun('Would update issue', {
@@ -263,6 +268,10 @@ class UpdateHandler extends BaseCommand {
               issue.duplicate_of = null;
             }
             if (updates.status === 'closed') {
+              // As `tbd close` does: closed work records when it closed.
+              if (previous.status !== 'closed') {
+                issue.closed_at = now();
+              }
               issue.review = null;
               if (issue.hold !== undefined) {
                 issue.hold = null;
@@ -571,6 +580,7 @@ class UpdateHandler extends BaseCommand {
                   dataSyncDir,
                   reblocking,
                   known,
+                  await scanDuplicates(dataSyncDir),
                   (target) =>
                     this.ctx.debug
                       ? formatDebugId(target, mapping, config.display.id_prefix)

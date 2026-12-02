@@ -488,6 +488,11 @@ The duplicate tracked the same question, so the work it blocks waits for that be
 outcome: it stays blocked until the `duplicate_of` bead closes or is pending review,
 following a chain of duplicates.
 A missing `duplicate_of` bead, or a cycle of duplicates, keeps the work blocked.
+`close --as duplicate` refuses a close that would wait on itself: a bead named as its
+own duplicate, a target whose duplicate chain leads back to it, or a target the bead
+blocks, directly or through other work.
+Closing work that was pending review as a duplicate of a bead with no outcome blocks its
+dependents again, and `close` lists the work at risk as `reopen` does.
 Closing as `canceled` releases the work it blocks, since that work no longer needs an
 outcome. The design doc records why (§7.1, Decision 8).
 

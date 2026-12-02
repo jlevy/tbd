@@ -1067,7 +1067,7 @@ function renderRow(
     ready.className = 'ready-marker';
     ready.textContent = 'ready';
     ready.dataset.tooltip =
-      'Open, unheld, not delegated, deferred, or pending review, and every blocker is closed or pending review';
+      'Open, unheld, not delegated, deferred, or pending review, and every blocker has released it (closed or pending review; a closed duplicate only once its canonical bead has)';
     cluster.append(ready);
   }
   tags.append(cluster);

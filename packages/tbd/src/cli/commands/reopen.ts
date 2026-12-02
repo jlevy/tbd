@@ -40,6 +40,7 @@ import {
   NO_IMPACT,
   readImpactClosure,
   renderImpact,
+  scanDuplicates,
   type ImpactReport,
 } from '../lib/review-impact.js';
 
@@ -133,28 +134,32 @@ class ReopenHandler extends BaseCommand {
               ? formatDebugId(id, mapping, config.display.id_prefix)
               : formatDisplayId(id, mapping, config.display.id_prefix);
           const known = new Map(toMutate.map(({ issue }) => [issue.id, issue]));
-          await loadDuplicateChains(
+          const chains = await loadDuplicateChains(
             dataSyncDir,
             toMutate.map(({ issue }) => issue),
             known,
           );
           const reblocking = toMutate
             .map(({ issue }) => issue)
-            .filter((issue) =>
-              reblocksDependents(
-                issue,
-                { ...issue, status: 'open', resolution: null, duplicate_of: null },
-                known,
-              ),
+            .filter(
+              (issue) =>
+                chains.unresolved.has(issue.id) ||
+                reblocksDependents(
+                  issue,
+                  { ...issue, status: 'open', resolution: null, duplicate_of: null },
+                  known,
+                ),
             )
             .map((issue) => issue.id);
           const impactClosure = await readImpactClosure(
             dataSyncDir,
             reblocking,
             known,
+            reblocking.length > 0 ? await scanDuplicates(dataSyncDir) : new Map(),
             display,
             'advisory',
           );
+          impactClosure.unreadable.push(...chains.unreadable);
           const reblocked: string[] = [];
 
           // Dry-run stops here — after resolution, reads, and state checks —

@@ -219,6 +219,9 @@ tentative decision included.
   for review from a shared non-pending base.
   A bead closed as `duplicate` releases its dependents only when its `duplicate_of` bead
   releases, following a chain; a missing target or a cycle blocks.
+  `close --as duplicate` refuses a close that would wait on itself (a self-duplicate, a
+  chain that leads back, or a target the bead blocks), and `tbd doctor` reports such a
+  wait cycle when a merge or hand edit produces one.
   This is decided in `blockerReleases` at read time, so it covers dependents added after
   the close, merges, tracker pulls, hand edits, and duplicates closed before the change.
   Closing as `canceled` releases dependents: the work no longer needs the outcome.

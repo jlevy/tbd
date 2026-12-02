@@ -2026,7 +2026,7 @@ Each relationship type has dedicated visualization:
 | `tbd list --pretty` | Parent-child hierarchy tree | `parent_id` field |
 | `tbd list --parent <id>` | Children of a specific issue | `parent_id` field |
 | `tbd blocked` | Issues blocked + their blockers | `dependencies[].type: blocks` |
-| `tbd ready` | Open, unheld, undelegated work that is not pending review and whose deferral elapsed | Excludes work with a blocker that is neither closed nor pending review |
+| `tbd ready` | Open, unheld, undelegated work that is not pending review and whose deferral elapsed | Excludes work with a blocker that has not released it (`blockerReleases`) |
 | `tbd dep tree <id>` | Blocking dependency chain | `dependencies[].type: blocks` (future) |
 | `tbd list --format dot` | Full graph (Graphviz) | All relationships |
 
@@ -4679,10 +4679,11 @@ Matching rules:
 
 - **`--ready`.** A bead is reported only when it matches after and did not match before.
   Ready means open, without a delegate or hold, past any `deferred_until`, and free of
-  unreleased blockers (neither closed nor pending review), the same predicate
-  `tbd ready` uses (§4.4). `assignee` records accountability and does not affect
-  readiness. Both endpoint snapshots use one evaluation instant, which prevents a
-  deferral from expiring between the two predicate calls.
+  unreleased blockers (`blockerReleases`: closed or pending review, a closed duplicate
+  only through its canonical bead), the same predicate `tbd ready` uses (§4.4).
+  `assignee` records accountability and does not affect readiness.
+  Both endpoint snapshots use one evaluation instant, which prevents a deferral from
+  expiring between the two predicate calls.
   That instant is selected anew for each command invocation, so fixed commits alone do
   not currently reproduce ready-edge membership across retries.
   This edge trigger does not return beads already ready at the baseline, and the passage
@@ -4789,8 +4790,8 @@ Board queries run against one in-memory snapshot and call the shared `selectIssu
 Responses include the equivalent CLI invocation and carry light rows only; descriptions
 and notes are fetched per bead when expanded.
 Ready retains one definition on every surface: open, without a delegate or hold, past
-any `deferred_until`, and without a blocker that is neither closed nor pending review.
-`assignee` does not affect it.
+any `deferred_until`, and without a blocker that has not released it
+(`blockerReleases`). `assignee` does not affect it.
 The checkbox selects that exact `tbd ready` set.
 Rows expose the derived state as quiet unboxed text after their real labels; it is
 useful scan information, but is neither a lifecycle status nor a user label and must not
@@ -6502,8 +6503,8 @@ questions are common.
    - Pro: Correct for every path that produces the state, because it is a property of
      the state rather than of the command that wrote it
 
-   - Pro: Writes nothing extra, so there is no ordering, partial failure, undo, or cycle
-     to handle
+   - Pro: Writes nothing extra, so there is no ordering, partial failure, or undo to
+     handle
 
    - Con: A bead’s readiness depends on a bead it has no edge to, so `blockerReleases`
      needs the snapshot rather than only the blocker
@@ -6517,8 +6518,11 @@ questions are common.
 - **Matching semantics**: the duplicate’s dependents need the canonical bead’s outcome,
   and following `duplicate_of` says exactly that
 
-- **Nothing new to merge**: `resolution` and `duplicate_of` already reconcile together
-  in the review lifecycle tuple (`file/git.ts`)
+- **No new stored state**: `resolution` and `duplicate_of` already exist and merge as
+  they did. For a bead that has been through review they reconcile together in the review
+  lifecycle tuple (`file/git.ts`); for one that has not, they merge field by field,
+  which can pair one replica’s closure with another’s pointer.
+  That hazard predates this decision and is tracked separately (`tbd-mu2j`)
 
 **Tradeoffs**:
 
@@ -6533,6 +6537,14 @@ questions are common.
 - `tbd blocked` names the closed duplicate as the blocker; the canonical bead is one
   `tbd show` away
 
+- A duplicate pointer can still close a wait cycle: a duplicate that blocks its own
+  canonical bead, directly or through other work, waits on a bead that waits on it, and
+  nothing in the cycle ever becomes ready.
+  `tbd close --as duplicate` refuses such a close, a self-duplicate, and a target whose
+  own duplicate chain leads back.
+  `tbd doctor` counts each duplicate’s wait on its canonical bead as a dependency edge,
+  so a cycle produced by a merge or a hand edit is reported with the other cycles
+
 **Implementation Notes**:
 
 - `blockerReleases(blocker, issueById)` in `lib/issue-selection.ts` is the single
@@ -6542,6 +6554,11 @@ questions are common.
   reports work at risk only if its canonical bead had released it.
   Commands that load only the selected beads read the `duplicate_of` chain first
   (`loadDuplicateChains` in `cli/lib/review-impact.ts`)
+
+- When a canonical bead stops releasing, so do its duplicates, and the impact report
+  includes their dependents.
+  The pointer lives on the duplicate, so a report that blocks work again scans for
+  duplicates once (`scanDuplicates`), the same tolerant scan `tbd ready` makes
 
 - Closing as `canceled` still releases dependents: the work no longer needs an outcome
 

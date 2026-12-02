@@ -18,7 +18,19 @@ import type { IssueResolutionType } from '../../lib/types.js';
 import { writeIssue } from '../../file/storage.js';
 import { formatDisplayId, formatDebugId } from '../../lib/ids.js';
 import { now } from '../../utils/time-utils.js';
-import { recordReviewTransition } from '../../lib/issue-review.js';
+import { reblocksDependents, recordReviewTransition } from '../../lib/issue-review.js';
+import type { Issue } from '../../lib/types.js';
+import {
+  duplicateCloseRefusal,
+  impactJson,
+  impactReport,
+  loadDuplicateChains,
+  NO_IMPACT,
+  readImpactClosure,
+  renderImpact,
+  scanDuplicates,
+  type ImpactReport,
+} from '../lib/review-impact.js';
 import { withDataSyncContext } from '../lib/data-context.js';
 import {
   resolveAllIds,
@@ -71,6 +83,7 @@ class CloseHandler extends BaseCommand {
     const tbdRoot = await requireInit();
     const outcomes = new Map<string, BulkItemResult>();
     let results: BulkItemResult[] = [];
+    let impact: ImpactReport = NO_IMPACT;
     let wasDryRun = false;
 
     await this.execute(async () => {
@@ -127,6 +140,10 @@ class CloseHandler extends BaseCommand {
 
           // Classify state before dry-run so a preview reflects exactly what a
           // real run would mutate. Already-closed is an idempotent skip.
+          const display = (id: string) =>
+            this.ctx.debug
+              ? formatDebugId(id, mapping, config.display.id_prefix)
+              : formatDisplayId(id, mapping, config.display.id_prefix);
           const toMutate: typeof loaded = [];
           for (const item of loaded) {
             const displayId = this.ctx.debug
@@ -141,8 +158,68 @@ class CloseHandler extends BaseCommand {
               });
               continue;
             }
+            if (resolution === 'duplicate' && duplicateOf !== null) {
+              const refusal = await duplicateCloseRefusal(
+                dataSyncDir,
+                item.issue,
+                duplicateOf,
+                display,
+              );
+              if (refusal !== null) {
+                if (ids.length === 1) {
+                  throw new ValidationError(`${displayId}: ${refusal}`);
+                }
+                outcomes.set(item.input, {
+                  id: displayId,
+                  action: 'failed',
+                  ok: false,
+                  skippedReason: refusal,
+                });
+                continue;
+              }
+            }
             toMutate.push(item);
           }
+
+          // Closing normally releases dependents. A duplicate releases only through its
+          // target, so closing work that was pending review as a duplicate of a bead with
+          // no outcome blocks its dependents again: report them, advisory as for reopen.
+          const storedResolution = resolution === 'completed' ? null : resolution;
+          const closedState = (issue: Issue): Issue => ({
+            ...issue,
+            status: 'closed',
+            review: null,
+            resolution: storedResolution,
+            duplicate_of: duplicateOf,
+          });
+          const known = new Map(toMutate.map(({ issue }) => [issue.id, issue]));
+          const chains = await loadDuplicateChains(
+            dataSyncDir,
+            toMutate.map(({ issue }) => closedState(issue)),
+            known,
+          );
+          const reblocking = toMutate
+            .map(({ issue }) => issue)
+            .filter(
+              (issue) =>
+                chains.unresolved.has(issue.id) ||
+                reblocksDependents(issue, closedState(issue), known),
+            )
+            .map((issue) => issue.id);
+          const impactClosure =
+            reblocking.length > 0
+              ? await readImpactClosure(
+                  dataSyncDir,
+                  reblocking,
+                  known,
+                  await scanDuplicates(dataSyncDir),
+                  display,
+                  'advisory',
+                )
+              : null;
+          impactClosure?.unreadable.push(...chains.unreadable);
+          const preview = impactClosure ? impactJson(impactReport(impactClosure, reblocking)) : {};
+          const reblocked: string[] = [];
 
           // Dry-run stops here — after resolution, reads, and state checks.
           // A lone already-closed ID keeps the legacy idempotent output (which
@@ -156,8 +233,8 @@ class CloseHandler extends BaseCommand {
               ? 'Would close issue'
               : `Would close ${toMutate.length} issues`;
             const dryRunDetail = loneMutation
-              ? { id: toMutate[0]!.internalId, reason }
-              : { ids: toMutate.map((t) => t.internalId) };
+              ? { id: toMutate[0]!.internalId, reason, ...preview }
+              : { ids: toMutate.map((t) => t.internalId), ...preview };
             if (this.checkDryRun(dryRunMessage, dryRunDetail)) {
               wasDryRun = true;
               return;
@@ -177,7 +254,7 @@ class CloseHandler extends BaseCommand {
             // Absent reads as completed, so only a non-default resolution is written.
             // That keeps an ordinary close byte-identical to what it produced before
             // this axis existed.
-            issue.resolution = resolution === 'completed' ? null : resolution;
+            issue.resolution = storedResolution;
             issue.duplicate_of = duplicateOf;
             // Closing is the sign-off, so an outcome awaiting review is no longer
             // waiting. Left set, the write boundary would reject the bead.
@@ -207,6 +284,12 @@ class CloseHandler extends BaseCommand {
               continue;
             }
             outcomes.set(input, { id: displayId, action: 'closed', ok: true });
+            if (reblocking.includes(issue.id)) {
+              reblocked.push(issue.id);
+            }
+          }
+          if (impactClosure !== null && reblocked.length > 0) {
+            impact = impactReport(impactClosure, reblocked);
           }
 
           results = orderedResults(orderedInputs, outcomes);
@@ -225,13 +308,23 @@ class CloseHandler extends BaseCommand {
     if (ids.length === 1 && results[0]!.action !== 'missing') {
       const r = results[0]!;
       const alreadyClosed = r.action === 'skipped';
-      this.output.data({ id: r.id, closed: true, alreadyClosed }, () => {
+      this.output.data({ id: r.id, closed: true, alreadyClosed, ...impactJson(impact) }, () => {
         this.output.success(`Closed ${r.id}`);
+        renderImpact(this.output, impact, 'outcome it no longer gives');
       });
       return;
     }
 
-    emitBulkSummary(this.output, results, { verb: 'Closed', skippedNote: 'already closed' });
+    emitBulkSummary(this.output, results, {
+      verb: 'Closed',
+      skippedNote: 'already closed',
+      extra: {
+        json: impactJson(impact),
+        render: () => {
+          renderImpact(this.output, impact, 'outcome it no longer gives');
+        },
+      },
+    });
 
     // Partial application is reported above; name every failed write on stderr
     // (visible under --quiet too) and exit non-zero.

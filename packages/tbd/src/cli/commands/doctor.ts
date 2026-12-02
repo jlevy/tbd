@@ -240,7 +240,16 @@ export function dependencyFinding(
   const cycleDetails = cycles.map(
     (cycle) => `depends-on cycle: ${cycle.map(formatIssueId).join(' -> ')}`,
   );
-  const cycleSuggestion = 'Break each cycle with: tbd dep remove <issue> <depends-on>.';
+  // A closed duplicate waits on its canonical bead, so it can close a cycle too.
+  const issueById = new Map(issues.map((issue) => [issue.id, issue]));
+  const throughDuplicate = cycles.some((cycle) =>
+    cycle.some((id) => issueById.get(id)?.resolution === 'duplicate'),
+  );
+  const cycleSuggestion =
+    'Break each cycle with: tbd dep remove <issue> <depends-on>.' +
+    (throughDuplicate
+      ? ' A bead closed as a duplicate waits on the bead it duplicates; reopen it or close it --as canceled.'
+      : '');
   if (orphans.length === 0) {
     return {
       name: 'Dependencies',

@@ -165,6 +165,96 @@ describe('a bead closed as a duplicate releases through its canonical bead', () 
     ).toEqual([expect.objectContaining({ id: dependent })]);
   });
 
+  it('refuses a duplicate close that would wait on itself', () => {
+    const lone = create('Its own duplicate?');
+    expect(tbdFails(['close', lone, '--as', 'duplicate', '--duplicate-of', lone])).toContain(
+      'cannot be a duplicate of itself',
+    );
+    const duplicate = create('Blocks what it duplicates');
+    const middle = create('In between', '--depends-on', duplicate);
+    const canonical = create('Waits on its own duplicate', '--depends-on', middle);
+    expect(
+      tbdFails(['close', duplicate, '--as', 'duplicate', '--duplicate-of', canonical]),
+    ).toContain('would wait on that bead forever');
+    const first = create('First of a pair');
+    const second = create('Second of a pair');
+    tbd(['close', first, '--as', 'duplicate', '--duplicate-of', second]);
+    expect(tbdFails(['close', second, '--as', 'duplicate', '--duplicate-of', first])).toContain(
+      'leads back to it',
+    );
+    expect(show(duplicate).status).toBe('open');
+    expect(show(second).status).toBe('open');
+  });
+
+  it('reports work at risk when closing pending work as a duplicate of an open bead', () => {
+    const canonical = create('Still open elsewhere');
+    const pending = create('Outcome awaiting review');
+    const dependent = create('Proceeded on the outcome', '--depends-on', pending);
+    tbd(['review', 'request', pending]);
+    tbd(['start', dependent]);
+    const output = JSON.parse(
+      tbd(['close', pending, '--as', 'duplicate', '--duplicate-of', canonical, '--json']),
+    ) as { at_risk?: { id: string }[] };
+    expect(output.at_risk?.map((entry) => entry.id)).toEqual([dependent]);
+  });
+
+  it("names the duplicates' dependents when the canonical bead stops releasing", () => {
+    const canonical = create('Canonical, closed then reopened');
+    const duplicate = create('Duplicate of the canonical');
+    const dependent = create('Proceeded through the duplicate', '--depends-on', duplicate);
+    tbd(['close', canonical]);
+    tbd(['close', duplicate, '--as', 'duplicate', '--duplicate-of', canonical]);
+    tbd(['start', dependent]);
+    expect(
+      (JSON.parse(tbd(['reopen', canonical, '--json'])) as { at_risk?: { id: string }[] }).at_risk,
+    ).toEqual([expect.objectContaining({ id: dependent })]);
+  });
+
+  it('names an unreadable canonical bead instead of silently reporting nothing', async () => {
+    const canonical = create('Canonical that will be unreadable');
+    const duplicate = create('Duplicate with an unreadable canonical');
+    const dependent = create('Started on it', '--depends-on', duplicate);
+    tbd(['close', canonical]);
+    tbd(['close', duplicate, '--as', 'duplicate', '--duplicate-of', canonical]);
+    tbd(['start', dependent]);
+    const path = await storedPath(canonical);
+    const saved = await readFile(path, 'utf-8');
+    await writeFile(path, 'not a bead');
+    try {
+      const output = JSON.parse(tbd(['reopen', duplicate, '--json'])) as {
+        at_risk?: { id: string }[];
+        at_risk_unreadable?: string[];
+      };
+      expect(output.at_risk_unreadable).toHaveLength(1);
+      expect(output.at_risk?.map((entry) => entry.id)).toEqual([dependent]);
+    } finally {
+      await writeFile(path, saved);
+    }
+  });
+
+  it('is reported by doctor when a hand edit creates a wait cycle', async () => {
+    const duplicate = create('Hand-edited into a cycle');
+    const canonical = create('Blocked by its duplicate', '--depends-on', duplicate);
+    const path = await storedPath(duplicate);
+    const canonicalInternal = (await storedPath(canonical)).replace(/^.*\/(is-[^/]+)\.md$/u, '$1');
+    const text = await readFile(path, 'utf-8');
+    await writeFile(
+      path,
+      text.replace(
+        'status: open',
+        `status: closed\nclosed_at: 2026-12-02T00:00:00.000Z\nresolution: duplicate\nduplicate_of: ${canonicalInternal}`,
+      ),
+    );
+    const doctor = spawnSync(process.execPath, [BIN, 'doctor'], {
+      cwd: repo,
+      encoding: 'utf-8',
+      env: { ...process.env, TBD_AGENT: 'claude-code', NO_COLOR: '1' },
+    });
+    expect(`${doctor.stdout}${doctor.stderr}`).toContain('depends-on cycle');
+    expect(`${doctor.stdout}${doctor.stderr}`).toContain('reopen it or close it --as canceled');
+    tbd(['reopen', duplicate]);
+  });
+
   it('can be returned to work with update --status, which clears the terminal fields', () => {
     const canonical = create('Canonical for update');
     const duplicate = create('Duplicate for update');
@@ -175,6 +265,12 @@ describe('a bead closed as a duplicate releases through its canonical bead', () 
     expect(after.resolution ?? null).toBeNull();
     expect(after.duplicate_of ?? null).toBeNull();
     expect(after.closed_at ?? null).toBeNull();
+  });
+
+  it('records closed_at when update --status closes work', () => {
+    const work = create('Closed through update');
+    tbd(['update', work, '--status', 'closed']);
+    expect(show(work).closed_at).toBeTruthy();
   });
 });
 

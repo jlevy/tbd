@@ -7,7 +7,7 @@
  * docs/project/specs/active/plan-2026-11-30-decision-beads-and-review-state.md.
  */
 
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -20,6 +20,7 @@ import { readIssue, writeIssue } from '../src/file/storage.js';
 import { blockerReleases, readyIssueIds } from '../src/lib/issue-selection.js';
 import { defaultIssueQuery, describeQuery, selectIssues } from '../src/lib/issue-query.js';
 import { dependentsAtRisk } from '../src/lib/issue-dependency-graph.js';
+import { loadDuplicateChains } from '../src/cli/lib/review-impact.js';
 import { computeIssueStats } from '../src/lib/issue-stats.js';
 import type { Issue } from '../src/lib/types.js';
 
@@ -260,6 +261,32 @@ describe('the review filter', () => {
   });
 });
 
+describe('reading a duplicate chain', () => {
+  it('stops when a file name and its embedded id disagree, instead of looping', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'tbd-chain-'));
+    try {
+      await mkdir(join(dir, 'issues'), { recursive: true });
+      const X = 'is-01kkkkkkkkkkkkkkkkkkkkkkkk';
+      const Y = 'is-01mmmmmmmmmmmmmmmmmmmmmmmm';
+      const Z = 'is-01nnnnnnnnnnnnnnnnnnnnnnnn';
+      const closedAsDuplicateOf = (target: string) => ({
+        status: 'closed',
+        closed_at: '2026-12-02T00:00:00.000Z',
+        resolution: 'duplicate',
+        duplicate_of: target,
+      });
+      // X's file holds bead Y, which points back at X: reading X yields Y again.
+      await writeIssue(dir, asIssue(bead({ id: Y, ...closedAsDuplicateOf(X) })));
+      await copyFile(join(dir, 'issues', `${Y}.md`), join(dir, 'issues', `${X}.md`));
+      const start = asIssue(bead({ id: Z, ...closedAsDuplicateOf(X) }));
+      const result = await loadDuplicateChains(dir, [start], new Map([[Z, start]]));
+      expect(result.unresolved.size).toBe(0);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 10_000);
+});
+
 describe('work at risk when a review is rejected', () => {
   const A = 'is-01aaaaaaaaaaaaaaaaaaaaaaab';
   const B = 'is-01bbbbbbbbbbbbbbbbbbbbbbbc';
@@ -303,6 +330,45 @@ describe('work at risk when a review is rejected', () => {
       asIssue(bead({ id: F, status: 'in_progress' })),
     ];
     expect(dependentsAtRisk(throughUnstarted, [A])).toEqual([]);
+  });
+
+  it('reaches past an open bead pending review, which released its dependents', () => {
+    const F = 'is-01ffffffffffffffffffffffff';
+    // A blocks C (open, pending review), which blocks F (in progress): C has an outcome
+    // built on A's, and F proceeded on it.
+    const throughPending = [
+      asIssue(bead({ id: A, dependencies: [{ type: 'blocks', target: C }] })),
+      asIssue(
+        bead({
+          id: C,
+          status: 'open',
+          review: 'pending',
+          dependencies: [{ type: 'blocks', target: F }],
+        }),
+      ),
+      asIssue(bead({ id: F, status: 'in_progress' })),
+    ];
+    expect(dependentsAtRisk(throughPending, [A]).map((issue) => issue.id)).toEqual([C, F]);
+  });
+
+  it("reaches the dependents of the start's duplicates, which release through it", () => {
+    const F = 'is-01ffffffffffffffffffffffff';
+    // D is closed as a duplicate of A and blocks F (in progress): when A stops
+    // releasing, D does too, so F is at risk; D itself did no work.
+    const throughDuplicate = [
+      asIssue(bead({ id: A })),
+      asIssue(
+        bead({
+          id: D,
+          ...closed,
+          resolution: 'duplicate',
+          duplicate_of: A,
+          dependencies: [{ type: 'blocks', target: F }],
+        }),
+      ),
+      asIssue(bead({ id: F, status: 'in_progress' })),
+    ];
+    expect(dependentsAtRisk(throughDuplicate, [A]).map((issue) => issue.id)).toEqual([F]);
   });
 
   it('terminates on a dependency cycle', () => {

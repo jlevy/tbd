@@ -47,6 +47,7 @@ import {
   NO_IMPACT,
   readImpactClosure,
   renderImpact,
+  scanDuplicates,
   type ImpactReport,
 } from '../lib/review-impact.js';
 
@@ -224,6 +225,7 @@ class ReviewHandler extends BaseCommand {
                   dataSyncDir,
                   toMutate.map(({ internalId }) => internalId),
                   new Map([...snapshots].map(([id, snapshot]) => [id, snapshot.issue])),
+                  toMutate.length > 0 ? await scanDuplicates(dataSyncDir) : new Map(),
                   display,
                   'required',
                 )
