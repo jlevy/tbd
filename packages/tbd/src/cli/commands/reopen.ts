@@ -21,7 +21,7 @@ import { requireInit, NotFoundError, CLIError } from '../lib/errors.js';
 import { writeIssue } from '../../file/storage.js';
 import { formatDisplayId, formatDebugId } from '../../lib/ids.js';
 import { now } from '../../utils/time-utils.js';
-import { recordReviewTransition } from '../../lib/issue-review.js';
+import { reblocksDependents, recordReviewTransition } from '../../lib/issue-review.js';
 import { withDataSyncContext } from '../lib/data-context.js';
 import {
   resolveAllIds,
@@ -34,10 +34,13 @@ import {
 import { resolveBodyInput } from '../lib/body-input.js';
 import { issueNotFoundHint } from '../lib/id-suggestions.js';
 import {
-  atRiskEntries,
+  impactJson,
+  impactReport,
+  loadDuplicateChains,
+  NO_IMPACT,
   readImpactClosure,
-  renderAtRisk,
-  type AtRiskEntry,
+  renderImpact,
+  type ImpactReport,
 } from '../lib/review-impact.js';
 
 interface ReopenOptions {
@@ -52,7 +55,7 @@ class ReopenHandler extends BaseCommand {
     const isBulk = ids.length > 1;
     const outcomes = new Map<string, BulkItemResult>();
     let results: BulkItemResult[] = [];
-    let atRisk: AtRiskEntry[] = [];
+    let impact: ImpactReport = NO_IMPACT;
     let wasDryRun = false;
 
     await this.execute(async () => {
@@ -122,20 +125,37 @@ class ReopenHandler extends BaseCommand {
             toMutate.push(item);
           }
 
-          // Closed work released its dependents; reopening blocks them again. Read the
-          // reachable closure before writing anything, so an unreadable record or a
-          // damaged mapping aborts with no bead changed.
+          // Closed work released its dependents (a duplicate only if its canonical bead
+          // did), and reopening blocks them again. The impact report is advisory: an
+          // unreadable dependent is named in it rather than stopping the reopen.
           const display = (id: string) =>
             this.ctx.debug
               ? formatDebugId(id, mapping, config.display.id_prefix)
               : formatDisplayId(id, mapping, config.display.id_prefix);
+          const known = new Map(toMutate.map(({ issue }) => [issue.id, issue]));
+          await loadDuplicateChains(
+            dataSyncDir,
+            toMutate.map(({ issue }) => issue),
+            known,
+          );
+          const reblocking = toMutate
+            .map(({ issue }) => issue)
+            .filter((issue) =>
+              reblocksDependents(
+                issue,
+                { ...issue, status: 'open', resolution: null, duplicate_of: null },
+                known,
+              ),
+            )
+            .map((issue) => issue.id);
           const impactClosure = await readImpactClosure(
             dataSyncDir,
-            toMutate.map(({ issue }) => issue.id),
-            new Map(toMutate.map(({ issue }) => [issue.id, issue])),
+            reblocking,
+            known,
             display,
+            'advisory',
           );
-          const reopened: string[] = [];
+          const reblocked: string[] = [];
 
           // Dry-run stops here — after resolution, reads, and state checks —
           // so it previews exactly the writes a real run would perform. A lone
@@ -146,9 +166,10 @@ class ReopenHandler extends BaseCommand {
           const dryRunMessage = loneMutation
             ? 'Would reopen issue'
             : `Would reopen ${toMutate.length} issues`;
+          const preview = impactJson(impactReport(impactClosure, reblocking));
           const dryRunDetail = loneMutation
-            ? { id: toMutate[0]!.internalId, reason }
-            : { ids: toMutate.map((t) => t.internalId) };
+            ? { id: toMutate[0]!.internalId, reason, ...preview }
+            : { ids: toMutate.map((t) => t.internalId), ...preview };
           if (this.checkDryRun(dryRunMessage, dryRunDetail)) {
             wasDryRun = true;
             return;
@@ -195,10 +216,12 @@ class ReopenHandler extends BaseCommand {
               continue;
             }
             outcomes.set(input, { id: displayId, action: 'reopened', ok: true });
-            reopened.push(issue.id);
+            if (reblocking.includes(issue.id)) {
+              reblocked.push(issue.id);
+            }
           }
 
-          atRisk = atRiskEntries(impactClosure, reopened);
+          impact = impactReport(impactClosure, reblocked);
           results = orderedResults(orderedInputs, outcomes);
         },
       );
@@ -214,12 +237,12 @@ class ReopenHandler extends BaseCommand {
     // reported instead of exiting silently.
     // `at_risk` appears only when work moved on the closed outcome, so the legacy
     // contract is unchanged for every reopen that blocks nothing that started.
-    const atRiskJson = atRisk.length > 0 ? { at_risk: atRisk } : {};
+    const atRiskJson = impactJson(impact);
     if (ids.length === 1 && results[0]!.action !== 'missing') {
       const r = results[0]!;
       this.output.data({ id: r.id, reopened: true, ...atRiskJson }, () => {
         this.output.success(`Reopened ${r.id}`);
-        renderAtRisk(this.output, atRisk, 'closed outcome');
+        renderImpact(this.output, impact, 'closed outcome');
       });
       return;
     }
@@ -232,7 +255,7 @@ class ReopenHandler extends BaseCommand {
       extra: {
         json: atRiskJson,
         render: () => {
-          renderAtRisk(this.output, atRisk, 'closed outcome');
+          renderImpact(this.output, impact, 'closed outcome');
         },
       },
     });

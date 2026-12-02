@@ -18,10 +18,15 @@ export function reviewOutcome(issue: Pick<Issue, 'status' | 'review'>): ReviewOu
 /**
  * Whether a write returns a bead that released its dependents to blocking them. Every
  * such write owes an impact report. Defined by {@link blockerReleases}, so the report
- * follows any change to what releases.
+ * follows any change to what releases; `issueById` must hold the `duplicate_of` chain
+ * of a bead closed as a duplicate, or that bead reads as not having released.
  */
-export function reblocksDependents(previous: Issue, next: Issue): boolean {
-  return blockerReleases(previous) && !blockerReleases(next);
+export function reblocksDependents(
+  previous: Issue,
+  next: Issue,
+  issueById: ReadonlyMap<string, Issue>,
+): boolean {
+  return blockerReleases(previous, issueById) && !blockerReleases(next, issueById);
 }
 
 /**

@@ -1,6 +1,6 @@
 ---
 title: Decision Beads and Review State
-description: Add a review state that works for every bead kind, a decision kind built on it, and scoped decision autonomy for agents, keeping kind-specific behavior to one registry and trait table
+description: Add a review state that works for every bead kind and a decision kind built on it, whose answers release dependents only with a matching approval, keeping kind-specific behavior to one registry and trait table
 author: Drafted with Claude Code for review
 category: general
 ---
@@ -10,11 +10,11 @@ category: general
 
 **Author:** Drafted with Claude Code for review
 
-**Status:** Phase 1 complete.
-Phase 2 redesigned on 2026-12-02 after a design review and implemented in four stacked
-layers.
-Repositories can create decisions only after Release B moves the migration target
-to f09 (see Rollout Plan).
+**Status:** Phase 1 complete in stack layer 1 (in review).
+Phase 2 was redesigned on 2026-12-02 after a design review; it is being implemented as
+four stacked layers above Phase 1, and its checklist below records progress.
+Repositories can create decisions only after Release B moves the migration target to f09
+(see Rollout Plan).
 
 ## Overview
 
@@ -179,14 +179,7 @@ Universal mechanisms (status, hold, resolution, review, `blocks` edges, parents,
 
 `KNOWN_KINDS` (`lib/kinds.ts`) is the one kind list.
 The trait table lives beside it and arrives with its first consumer, the `decision` kind
-in Phase 2, with two traits:
-
-| Trait | Meaning | `decision` | Others |
-| --- | --- | --- | --- |
-| `ready` | Open, unblocked beads of this kind appear in `tbd ready` | false | true |
-| `answerable` | Pending review and completed closure both require a nonblank `answer` | true | false |
-
-Epics keep `ready: true` to avoid an unrelated behavior change; see Settled for Phase 1.
+in Phase 2; see Traits under the decision kind.
 
 ### The `review` field (all kinds)
 
@@ -203,6 +196,10 @@ tentative decision included.
   `review: pending` (`blockerReleases`, shared by `tbd ready`, `tbd blocked`, and the
   prime summary). A bead pending review is not itself offered as ready work: its outcome
   exists, and its dependents are already proceeding on it.
+  Readiness also selects the tracker’s Todo versus Backlog slot, so a mirrored bead that
+  is open and pending review (reachable through `tbd update --review pending`) projects
+  as Backlog, and `tbd changes` reports it leaving the ready set.
+  The review mapping (`tbd-lvhn`) is what gives it the In Review slot.
 - **Accept:** Clears `review` and closes the bead as completed.
   Signing off ends the work, so it also clears any hold.
 - **Reject:** Clears `review`, returns the bead to `open`, appends the reason to
@@ -211,16 +208,24 @@ tentative decision included.
   status is `in_progress` or `closed` (`dependentsAtRisk` in
   `lib/issue-dependency-graph.ts`). It is computed from existing edges; v1 stores no
   per-dependent record of which outcome each one assumed.
-  Every write that returns a released bead to blocking prints it, not only `reject`:
+  Every CLI write that returns a released bead to blocking prints it, not only `reject`:
   `tbd reopen`, `tbd update --status`, and `tbd update --review none`
-  (`reblocksDependents` in `lib/issue-review.ts`; `cli/lib/review-impact.ts`).
+  (`reblocksDependents` in `lib/issue-review.ts`; `cli/lib/review-impact.ts`). For those
+  three it is advisory: an unreadable dependent is named and the write proceeds.
+  Tracker pulls and sync merges can also re-block work; they print no report, and
+  `tbd blocked` shows the result.
+  The walk stops at an unstarted dependent, since work beyond it waited on it.
 - **Close:** A terminal write clears `review`. A concurrent close outranks a new request
   for review from a shared non-pending base.
-  Closing as `duplicate` copies the bead’s outgoing `blocks` edges onto its
-  `duplicate_of` target before the close is written, so the work it gated waits for the
-  canonical bead instead of being released with no outcome.
-  `dependencies` union-merges, so the copy survives concurrent replicas.
+  A bead closed as `duplicate` releases its dependents only when its `duplicate_of` bead
+  releases, following a chain; a missing target or a cycle blocks.
+  This is decided in `blockerReleases` at read time, so it covers dependents added after
+  the close, merges, tracker pulls, hand edits, and duplicates closed before the change.
   Closing as `canceled` releases dependents: the work no longer needs the outcome.
+  The options considered and the reasons for the choice are recorded in the design doc
+  (`tbd-design.md` §7.1, Decision 8); the first implementation copied edges onto the
+  canonical bead at close time, which review A on PR #354 showed covers only that one
+  command at that one moment.
   Rival dispositions reconcile with their closing metadata and use `review_changed_at`
   for ordering. The losing outcome is visible in the attic.
   A merge with ambiguous competing review transitions keeps dependents blocked.
@@ -273,7 +278,7 @@ One helper, `decisionState`, computes it for every surface.
 | Tentative | `answer`, `review: pending`, approval matches | released |
 | Decided | closed as completed, approval matches | released |
 | Moot | closed as `canceled` | released |
-| Duplicate | closed as `duplicate`, `duplicate_of` | handed to the canonical decision |
+| Duplicate | closed as `duplicate`, `duplicate_of` | released when the canonical decision releases |
 | Unapproved | pending or completed, approval missing or for another answer | blocked |
 
 **Approval binds to the answer.** `approval` is an optional `{answer, by, at}` object.
@@ -281,7 +286,8 @@ Only the transitions that release dependents write it: `tbd review request`,
 `tbd review accept`, `tbd close` as completed, and `tbd decide`. `blockerReleases` asks
 one more question of a bead whose kind has the `answerable` trait: it releases when
 pending or completed only if `answer` is nonblank and `approval.answer` equals it.
-A canceled or duplicate close releases as for any kind.
+A canceled close releases, and a duplicate releases through its `duplicate_of` bead, as
+for any kind.
 
 This places the invariant in the read path, where it fails closed, instead of in the
 record validator, where it would break sync.
@@ -415,10 +421,13 @@ CLI, Phase 1:
   `tbd review reject <ids...> --reason "…"`, for any kind.
 - `tbd update --review pending|none`.
 - `tbd list --review pending`.
-- `tbd close` clears `review`; `tbd close --as duplicate` hands dependents to the
-  canonical bead and reports them (`redirected`, `redirected_to` in JSON).
+- `tbd close` clears `review`. `tbd close --as duplicate` writes nothing else; the
+  duplicate releases through its `duplicate_of` bead.
 - `tbd reopen` and `tbd update` print the impact report when they block dependents again
-  (`at_risk` in JSON, present only when nonempty).
+  (`at_risk` in JSON, present only when nonempty, and in the `--dry-run` preview); a
+  dependent record the advisory report cannot read is listed in `at_risk_unreadable`.
+- `tbd update --status` moving work out of `closed` clears the terminal fields, as
+  `tbd reopen` does.
 - The prime summary line and `tbd stats` report beads pending review.
   (`tbd status` has no issue counts.)
 
@@ -470,7 +479,8 @@ dependency; each layer builds and passes tests on its own.
 - [x] Docs: README, CLI manual, design doc, prime doc, and skill baseline.
 - [x] Readiness excludes beads that are themselves pending review (`tbd-j4qt`).
 - [x] The impact report on every write that blocks dependents again (`tbd-zk7e`).
-- [x] Duplicate close hands dependents to the canonical bead (`tbd-cseg`).
+- [x] A duplicate releases through its canonical bead, at read time (`tbd-cseg`; design
+  doc Decision 8).
 - [x] Web: pending-review filter and stats (`tbd-ncbs`).
 
 ### Phase 2: Decisions (format bump)
@@ -484,9 +494,10 @@ dependency; each layer builds and passes tests on its own.
 - [ ] **Layer 4:** `tbd decide`, the `--answer` flags, `decisionState` in `show`,
   `list`, `stats`, and `prime`, the doctor check, and the answer inline on web rows
   (`tbd-he2w`).
-- [ ] **Layer 5:** the `decisions` grant; `agent-policy-grants`,
-  `plan-implementation-with-beads`, the skill’s Record Key Decisions section, the CLI
-  manual, the design and prime references; regenerated skill copies (`tbd-bhor`).
+- [ ] **Layer 5:** the `decisions` grant; `agent-policy-grants`, the CLI manual, the
+  design and prime references, and the decision kind in the skill as an option on f09
+  repositories; regenerated skill copies (`tbd-bhor`). The skill’s default
+  recommendation stays the task-bead convention until the pilot.
 - [ ] **Release B:** at least 14 days after Release A is published, move
   `CURRENT_FORMAT` to f09, re-pin `tbdFallbackVersion` to Release A, add the
   old-client-fails-closed case to the format compatibility tryscript, and stamp this
@@ -529,7 +540,10 @@ dependency; each layer builds and passes tests on its own.
   it. Follow `docs/tbd-format-versioning.md`: publish the client before any repository is
   stamped.
 - Pilot the decision kind on this repository’s existing decision records before teaching
-  the shipped shortcuts to use `tbd decide`.
+  the shipped shortcuts to use `tbd decide` by default.
+  Release A documents the kind as available on f09 repositories; the default in
+  `plan-implementation-with-beads` and the skill’s Record Key Decisions section changes
+  after the pilot reports.
 
 ## Settled for Phase 1
 
@@ -555,7 +569,8 @@ were proposed in the design review and await sign-off in their beads.
 5. **Transition coverage:** refuse, through one rule in `recordReviewTransition`, and
    make safety independent of the refusal through the approval rule (`tbd-s14o`).
 6. **Superseded decisions:** a ref or note plus `resolution: duplicate`, with no typed
-   edge; duplicate close hands dependents to the canonical bead (`tbd-s8la`).
+   edge; a duplicate releases through its canonical bead at read time, chosen by the
+   repository owner over a close-time edge copy (`tbd-s8la`; design doc Decision 8).
 7. **Tracker sign-off:** a pulled Done remains sign-off for ordinary kinds and cannot
    release a decision (`tbd-33j9`).
 

@@ -43,10 +43,11 @@ import {
 import { issueNotFoundHint } from '../lib/id-suggestions.js';
 import type { Issue } from '../../lib/types.js';
 import {
-  atRiskEntries,
+  impactReport,
+  NO_IMPACT,
   readImpactClosure,
-  renderAtRisk,
-  type AtRiskEntry,
+  renderImpact,
+  type ImpactReport,
 } from '../lib/review-impact.js';
 
 type ReviewVerb = 'request' | 'accept' | 'reject';
@@ -136,7 +137,7 @@ class ReviewHandler extends BaseCommand {
     const spec = VERBS[this.verb];
     const outcomes = new Map<string, BulkItemResult>();
     let results: BulkItemResult[] = [];
-    let atRisk: AtRiskEntry[] = [];
+    let impact: ImpactReport = NO_IMPACT;
     let wasDryRun = false;
 
     await this.execute(async () => {
@@ -224,6 +225,7 @@ class ReviewHandler extends BaseCommand {
                   toMutate.map(({ internalId }) => internalId),
                   new Map([...snapshots].map(([id, snapshot]) => [id, snapshot.issue])),
                   display,
+                  'required',
                 )
               : null;
 
@@ -255,7 +257,7 @@ class ReviewHandler extends BaseCommand {
           }
 
           if (impactClosure !== null && rejected.length > 0) {
-            atRisk = atRiskEntries(impactClosure, rejected);
+            impact = impactReport(impactClosure, rejected);
           }
 
           results = orderedResults(orderedInputs, outcomes);
@@ -280,9 +282,9 @@ class ReviewHandler extends BaseCommand {
       extra:
         this.verb === 'reject'
           ? {
-              json: { at_risk: atRisk },
+              json: { at_risk: impact.atRisk },
               render: () => {
-                renderAtRisk(this.output, atRisk, 'rejected outcome');
+                renderImpact(this.output, impact, 'rejected outcome');
               },
             }
           : undefined,

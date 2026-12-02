@@ -149,11 +149,86 @@ describe('readiness with a blocker in review', () => {
   });
 
   it('defines release in one predicate the blocked views share', () => {
-    expect(blockerReleases(asIssue(bead({ status: 'open' })))).toBe(false);
-    expect(blockerReleases(asIssue(bead({ review: 'pending' })))).toBe(true);
+    const none = new Map<string, Issue>();
+    expect(blockerReleases(asIssue(bead({ status: 'open' })), none)).toBe(false);
+    expect(blockerReleases(asIssue(bead({ review: 'pending' })), none)).toBe(true);
     expect(
-      blockerReleases(asIssue(bead({ status: 'closed', closed_at: '2026-11-30T01:00:00.000Z' }))),
+      blockerReleases(
+        asIssue(bead({ status: 'closed', closed_at: '2026-11-30T01:00:00.000Z' })),
+        none,
+      ),
     ).toBe(true);
+  });
+});
+
+describe('a bead closed as a duplicate releases through its canonical bead', () => {
+  // The duplicate tracked the same question as its canonical bead, so the work it gates
+  // needs that bead's outcome. Resolved at read time: no edge is copied, so dependents
+  // added later, merges, and hand edits are covered alike (tbd-design.md Decision 8).
+  const NOW = Date.parse('2026-11-30T12:00:00.000Z');
+  const DUPLICATE = 'is-01ffffffffffffffffffffffff';
+  const CANONICAL = 'is-01gggggggggggggggggggggggg';
+  const OTHER = 'is-01hhhhhhhhhhhhhhhhhhhhhhhh';
+  const DEPENDENT = 'is-01jjjjjjjjjjjjjjjjjjjjjjjj';
+  const CLOSED = { status: 'closed', closed_at: '2026-11-30T01:00:00.000Z' };
+  const duplicateOf = (target: string) => ({
+    ...CLOSED,
+    resolution: 'duplicate',
+    duplicate_of: target,
+  });
+
+  function graph(beads: Record<string, unknown>[]): Issue[] {
+    return [
+      asIssue(
+        bead({
+          id: DUPLICATE,
+          dependencies: [{ type: 'blocks', target: DEPENDENT }],
+          ...duplicateOf(CANONICAL),
+        }),
+      ),
+      asIssue(bead({ id: DEPENDENT, status: 'open' })),
+      ...beads.map((overrides) => asIssue(bead(overrides))),
+    ];
+  }
+  const dependentReady = (beads: Record<string, unknown>[]) =>
+    readyIssueIds(graph(beads), NOW).has(DEPENDENT);
+
+  it('blocks while the canonical bead has no outcome', () => {
+    expect(dependentReady([{ id: CANONICAL, status: 'open' }])).toBe(false);
+  });
+
+  it('releases once the canonical bead closes or is pending review', () => {
+    expect(dependentReady([{ id: CANONICAL, ...CLOSED }])).toBe(true);
+    expect(dependentReady([{ id: CANONICAL, review: 'pending' }])).toBe(true);
+  });
+
+  it('follows a chain of duplicates to the bead with the outcome', () => {
+    expect(
+      dependentReady([
+        { id: CANONICAL, ...duplicateOf(OTHER) },
+        { id: OTHER, status: 'open' },
+      ]),
+    ).toBe(false);
+    expect(
+      dependentReady([
+        { id: CANONICAL, ...duplicateOf(OTHER) },
+        { id: OTHER, ...CLOSED },
+      ]),
+    ).toBe(true);
+  });
+
+  it('blocks when no outcome exists: a missing target or a cycle of duplicates', () => {
+    expect(dependentReady([])).toBe(false);
+    expect(dependentReady([{ id: CANONICAL, ...duplicateOf(DUPLICATE) }])).toBe(false);
+  });
+
+  it('still releases a bead closed as canceled: the work no longer needs an outcome', () => {
+    const canceled = graph([]).map((issue) =>
+      issue.id === DUPLICATE
+        ? { ...issue, resolution: 'canceled' as const, duplicate_of: null }
+        : issue,
+    );
+    expect(readyIssueIds(canceled, NOW).has(DEPENDENT)).toBe(true);
   });
 });
 
@@ -217,6 +292,17 @@ describe('work at risk when a review is rejected', () => {
     const ids = dependentsAtRisk(issues, [A]).map((issue) => issue.id);
     expect(ids).not.toContain(A);
     expect(ids).not.toContain(E);
+  });
+
+  it('does not reach past unstarted work, which never built on the outcome', () => {
+    const F = 'is-01ffffffffffffffffffffffff';
+    // A blocks C (open, unstarted), which blocks F (in progress): F waited on C, not A.
+    const throughUnstarted = [
+      asIssue(bead({ id: A, dependencies: [{ type: 'blocks', target: C }] })),
+      asIssue(bead({ id: C, status: 'open', dependencies: [{ type: 'blocks', target: F }] })),
+      asIssue(bead({ id: F, status: 'in_progress' })),
+    ];
+    expect(dependentsAtRisk(throughUnstarted, [A])).toEqual([]);
   });
 
   it('terminates on a dependency cycle', () => {

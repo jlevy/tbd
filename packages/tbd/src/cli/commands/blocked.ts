@@ -83,7 +83,7 @@ class BlockedHandler extends BaseCommand {
       const blockerIds = blockedByMap.get(issue.id) ?? [];
       for (const blockerId of blockerIds) {
         const blocker = issueMap.get(blockerId);
-        if (blocker && !blockerReleases(blocker)) {
+        if (blocker && !blockerReleases(blocker, issueMap)) {
           const blockerDisplayId = showDebug
             ? formatDebugId(blockerId, mapping, prefix)
             : formatDisplayId(blockerId, mapping, prefix);

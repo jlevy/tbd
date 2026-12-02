@@ -128,31 +128,53 @@ describe('tbd review reject', () => {
   });
 });
 
-describe('closing a duplicate hands its dependents to the canonical bead', () => {
-  it('keeps the dependents blocked until the canonical bead releases them', () => {
+describe('a bead closed as a duplicate releases through its canonical bead', () => {
+  it('blocks dependents, including ones added after the close, until the canonical releases', () => {
     const canonical = create('Canonical question');
     const duplicate = create('Same question, asked again');
-    const dependent = create('Needs the answer', '--depends-on', duplicate);
-
-    const output = JSON.parse(
-      tbd(['close', duplicate, '--as', 'duplicate', '--duplicate-of', canonical, '--json']),
-    ) as { redirected?: string[]; redirected_to?: string };
-    expect(output.redirected).toEqual([dependent]);
-    expect(output.redirected_to).toBe(canonical);
-    expect(readyIds()).not.toContain(dependent);
-
-    tbd(['close', canonical]);
-    expect(readyIds()).toContain(dependent);
-  });
-
-  it('keeps its legacy JSON when the duplicate blocked nothing', () => {
-    const canonical = create('Canonical, nothing waiting');
-    const duplicate = create('Duplicate, nothing waiting');
+    const before = create('Needed the answer before the close', '--depends-on', duplicate);
     expect(
       JSON.parse(
         tbd(['close', duplicate, '--as', 'duplicate', '--duplicate-of', canonical, '--json']),
       ),
     ).toEqual({ id: duplicate, closed: true, alreadyClosed: false });
+    const after = create('Needs the answer after the close', '--depends-on', duplicate);
+    expect(readyIds()).not.toContain(before);
+    expect(readyIds()).not.toContain(after);
+    // Nothing is written to the canonical bead: release is decided at read time.
+    expect(show(canonical).dependencies ?? []).toEqual([]);
+
+    tbd(['close', canonical]);
+    expect(readyIds()).toEqual(expect.arrayContaining([before, after]));
+  });
+
+  it('reports work at risk on reopen only when the canonical bead had released it', () => {
+    const canonical = create('Answered elsewhere');
+    const duplicate = create('Answered elsewhere, again');
+    const dependent = create('Built on the answer', '--depends-on', duplicate);
+    tbd(['close', duplicate, '--as', 'duplicate', '--duplicate-of', canonical]);
+    tbd(['start', dependent]);
+    expect(JSON.parse(tbd(['reopen', duplicate, '--json']))).toEqual({
+      id: duplicate,
+      reopened: true,
+    });
+    tbd(['close', canonical]);
+    tbd(['close', duplicate, '--as', 'duplicate', '--duplicate-of', canonical]);
+    expect(
+      (JSON.parse(tbd(['reopen', duplicate, '--json'])) as { at_risk: { id: string }[] }).at_risk,
+    ).toEqual([expect.objectContaining({ id: dependent })]);
+  });
+
+  it('can be returned to work with update --status, which clears the terminal fields', () => {
+    const canonical = create('Canonical for update');
+    const duplicate = create('Duplicate for update');
+    tbd(['close', duplicate, '--as', 'duplicate', '--duplicate-of', canonical]);
+    tbd(['update', duplicate, '--status', 'open']);
+    const after = show(duplicate);
+    expect(after.status).toBe('open');
+    expect(after.resolution ?? null).toBeNull();
+    expect(after.duplicate_of ?? null).toBeNull();
+    expect(after.closed_at ?? null).toBeNull();
   });
 });
 
@@ -182,6 +204,33 @@ describe('every other write that blocks dependents again names work at risk', ()
   it('tbd update --status open on closed work', () => {
     const { blocker, dependent } = released('close');
     expect(atRiskIds(tbd(['update', blocker, '--status', 'open', '--json']))).toEqual([dependent]);
+  });
+
+  it('reports an unreadable dependent instead of failing the write (advisory)', async () => {
+    const { blocker, dependent } = released('close');
+    const path = await storedPath(dependent);
+    const saved = await readFile(path, 'utf-8');
+    await rm(path);
+    try {
+      const output = JSON.parse(tbd(['reopen', blocker, '--json'])) as {
+        reopened: boolean;
+        at_risk_unreadable: string[];
+      };
+      expect(output.reopened).toBe(true);
+      expect(output.at_risk_unreadable).toHaveLength(1);
+      expect(show(blocker).status).toBe('open');
+    } finally {
+      await writeFile(path, saved);
+    }
+  });
+
+  it('previews work at risk in --dry-run', () => {
+    const { blocker, dependent } = released('close');
+    const preview = JSON.parse(tbd(['reopen', blocker, '--dry-run', '--json'])) as {
+      at_risk?: { id: string }[];
+    };
+    expect(preview.at_risk?.map((entry) => entry.id)).toEqual([dependent]);
+    expect(show(blocker).status).toBe('closed');
   });
 
   it('tbd update --review none, single and bulk', () => {
@@ -326,9 +375,19 @@ describe('review validation and terminal cleanup', () => {
     expect(quiet.stdout).toBe('');
     expect(quiet.stderr).toBe('');
     tbd(['review', 'request', blocker]);
-    const text = tbd(['review', 'reject', blocker, '--reason', 'Change']);
-    expect(text).toContain('Line one Line two withformat');
-    expect(text).not.toMatch(/[\u202e\t]/u);
+    // The rows go to stderr with their warning header, so stdout stays the result.
+    const text = spawnSync(
+      process.execPath,
+      [BIN, 'review', 'reject', blocker, '--reason', 'Change'],
+      {
+        cwd: repo,
+        encoding: 'utf-8',
+        env: { ...process.env, TBD_AGENT: 'claude-code' },
+      },
+    );
+    expect(text.stderr).toContain('Line one Line two withformat');
+    expect(text.stderr).not.toMatch(/[\u202e\t]/u);
+    expect(text.stdout).not.toContain('Line one');
     tbd(['review', 'request', blocker]);
     const json = JSON.parse(tbd(['review', 'reject', blocker, '--reason', 'Change', '--json'])) as {
       at_risk: { title: string }[];

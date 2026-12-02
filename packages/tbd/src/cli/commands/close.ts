@@ -14,8 +14,8 @@ import { Command } from 'commander';
 import { BaseCommand } from '../lib/base-command.js';
 import { requireInit, NotFoundError, ValidationError } from '../lib/errors.js';
 import { IssueResolution } from '../../lib/schemas.js';
-import type { Issue, IssueResolutionType } from '../../lib/types.js';
-import { readIssue, writeIssue } from '../../file/storage.js';
+import type { IssueResolutionType } from '../../lib/types.js';
+import { writeIssue } from '../../file/storage.js';
 import { formatDisplayId, formatDebugId } from '../../lib/ids.js';
 import { now } from '../../utils/time-utils.js';
 import { recordReviewTransition } from '../../lib/issue-review.js';
@@ -72,9 +72,6 @@ class CloseHandler extends BaseCommand {
     const outcomes = new Map<string, BulkItemResult>();
     let results: BulkItemResult[] = [];
     let wasDryRun = false;
-    /** Dependents handed to the canonical bead by a duplicate close, as display ids. */
-    let redirected: string[] = [];
-    let redirectedTo: string | null = null;
 
     await this.execute(async () => {
       const reason = await resolveBodyInput(
@@ -147,43 +144,6 @@ class CloseHandler extends BaseCommand {
             toMutate.push(item);
           }
 
-          // A duplicate tracked the same question as its canonical bead, so the work it
-          // blocked needs the canonical outcome. Closing it alone would release that
-          // work with no outcome at all. Copy its outgoing `blocks` edges onto the
-          // canonical bead; `dependencies` union-merges, so the copy survives replicas.
-          const display = (id: string) =>
-            this.ctx.debug
-              ? formatDebugId(id, mapping, config.display.id_prefix)
-              : formatDisplayId(id, mapping, config.display.id_prefix);
-          let canonical: Issue | null = null;
-          let canonicalClosesHere = false;
-          const handedOff: string[] = [];
-          if (resolution === 'duplicate' && duplicateOf !== null) {
-            const closing = toMutate.find(({ issue }) => issue.id === duplicateOf);
-            canonicalClosesHere = closing !== undefined;
-            canonical = closing?.issue ?? (await readIssue(dataSyncDir, duplicateOf));
-            const present = new Set(
-              canonical.dependencies
-                .filter((dependency) => dependency.type === 'blocks')
-                .map((dependency) => dependency.target),
-            );
-            for (const { issue } of toMutate) {
-              for (const dependency of issue.dependencies) {
-                const target = dependency.target;
-                if (
-                  dependency.type === 'blocks' &&
-                  target !== duplicateOf &&
-                  !present.has(target)
-                ) {
-                  present.add(target);
-                  handedOff.push(target);
-                }
-              }
-            }
-            redirected = handedOff.map(display);
-            redirectedTo = display(duplicateOf);
-          }
-
           // Dry-run stops here — after resolution, reads, and state checks.
           // A lone already-closed ID keeps the legacy idempotent output (which
           // never consulted dry-run); every other shape previews, including a
@@ -201,20 +161,6 @@ class CloseHandler extends BaseCommand {
             if (this.checkDryRun(dryRunMessage, dryRunDetail)) {
               wasDryRun = true;
               return;
-            }
-          }
-
-          // The canonical bead takes the edges before any duplicate closes: in the
-          // other order, a failed write here would leave the work released.
-          if (canonical !== null && handedOff.length > 0) {
-            canonical.dependencies = [
-              ...canonical.dependencies,
-              ...handedOff.map((target) => ({ type: 'blocks' as const, target })),
-            ];
-            if (!canonicalClosesHere) {
-              canonical.version += 1;
-              canonical.updated_at = now();
-              await writeIssue(dataSyncDir, canonical);
             }
           }
 
@@ -276,31 +222,16 @@ class CloseHandler extends BaseCommand {
     // missing ID (only reachable with --ignore-missing, a new flag with no
     // legacy contract) falls through to the bulk summary so the skip is
     // reported instead of exiting silently.
-    // Present only when a duplicate handed work on, so every other close keeps its
-    // legacy JSON.
-    const redirectJson = redirected.length > 0 ? { redirected, redirected_to: redirectedTo } : {};
-    const renderRedirect = () => {
-      if (redirected.length > 0 && !this.output.isQuiet()) {
-        this.output.info(
-          `Handed ${redirected.length} dependent(s) to ${redirectedTo}: ${redirected.join(', ')}`,
-        );
-      }
-    };
     if (ids.length === 1 && results[0]!.action !== 'missing') {
       const r = results[0]!;
       const alreadyClosed = r.action === 'skipped';
-      this.output.data({ id: r.id, closed: true, alreadyClosed, ...redirectJson }, () => {
+      this.output.data({ id: r.id, closed: true, alreadyClosed }, () => {
         this.output.success(`Closed ${r.id}`);
-        renderRedirect();
       });
       return;
     }
 
-    emitBulkSummary(this.output, results, {
-      verb: 'Closed',
-      skippedNote: 'already closed',
-      extra: { json: redirectJson, render: renderRedirect },
-    });
+    emitBulkSummary(this.output, results, { verb: 'Closed', skippedNote: 'already closed' });
 
     // Partial application is reported above; name every failed write on stderr
     // (visible under --quiet too) and exit non-zero.

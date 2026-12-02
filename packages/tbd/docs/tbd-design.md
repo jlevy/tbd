@@ -2000,6 +2000,10 @@ dependencies:
 | `related` | No | Soft link: “See also” references (future) |
 | `discovered-from` | No | Provenance: “Found while working on X” (future) |
 
+A `blocks` edge releases its target when the blocker is closed or pending review.
+A blocker closed as a duplicate releases only when its `duplicate_of` bead does
+([Decision 8](#decision-8-a-duplicate-releases-through-its-canonical-bead)).
+
 **Commands:**
 
 ```bash
@@ -3596,6 +3600,10 @@ tbd close proj-a1b2 proj-c3d4 proj-e5f6 --reason "Sprint complete"  # bulk, one 
 ```
 
 Closing clears `review`, since closing is the sign-off.
+Closing as `duplicate` writes nothing to the `duplicate_of` bead; the duplicate then
+releases its dependents only when that bead releases
+([Decision 8](#decision-8-a-duplicate-releases-through-its-canonical-bead)). Closing as
+`canceled` releases them.
 
 #### Reopen
 
@@ -3610,6 +3618,15 @@ Options:
 
 Reopen clears `closed_at`, `close_reason`, `resolution`, and `duplicate_of` and returns
 the bead to `status: open`; `started_at` remains historical.
+`tbd update --status` clears the same fields when it moves work out of `closed`.
+
+When the reopened bead had released its dependents, the output lists those already
+`in_progress` or `closed` (`at_risk` in `--json`, present only when nonempty), as
+`tbd review reject` does; `tbd update --status` and `--review none` do the same.
+For these commands the report is advisory: an unreadable dependent is named
+(`at_risk_unreadable`) and the write proceeds.
+`review reject` instead refuses before writing, since its report is part of the verb.
+The walk stops at unstarted dependents, since work beyond them waited on them.
 
 #### Pause and Resume
 
@@ -3638,8 +3655,8 @@ tbd review reject <ids...> --reason <text> [--ignore-missing]
   `close_reason`. Signing off ends the work, so it also clears any hold.
 - `reject` clears `review`, sets `status: open`, and appends `Review rejected: <reason>`
   to `notes`. The output (and `at_risk` in `--json`) lists dependents reachable through
-  `blocks` edges, transitively, that are `in_progress` or `closed`: work that may have
-  built on the rejected outcome.
+  `blocks` edges, transitively through work that itself started or finished, that are
+  `in_progress` or `closed`: work that may have built on the rejected outcome.
   The list is computed from existing edges; no record of which outcome each dependent
   assumed is stored.
 
@@ -3675,9 +3692,14 @@ Options:
 
 - `deferred_until` is absent or has elapsed
 
-- Every bead with a `blocks` dependency targeting it is closed or has `review: pending`
-  (`blockerReleases` in `lib/issue-selection.ts`, which `tbd blocked` and the prime
-  summary also use)
+- The bead is not itself pending review: its outcome exists, and its dependents are
+  already proceeding on it
+
+- Every bead with a `blocks` dependency targeting it has released it: it is closed or
+  has `review: pending`, and a blocker closed as a duplicate releases only when its
+  `duplicate_of` bead does (`blockerReleases` in `lib/issue-selection.ts`, which
+  `tbd blocked`, the prime summary, the web board, and tracker slots also use;
+  [Decision 8](#decision-8-a-duplicate-releases-through-its-canonical-bead))
 
 > **Performance note:** No query index is implemented.
 > `tbd ready` currently loads and scans all issues, builds the blocking-target set in
@@ -6437,6 +6459,91 @@ checkout.
 - Space overhead is minimal (issues are small files)
 
 - Clear error messages route destructive repair through `tbd doctor --fix`
+
+#### Decision 8: A duplicate releases through its canonical bead
+
+**Choice**: A blocker closed with `resolution: duplicate` releases the work it blocks
+only when its `duplicate_of` bead releases.
+`blockerReleases` follows the chain at read time; a missing target or a cycle of
+duplicates blocks. Nothing is written to the canonical bead when a duplicate closes.
+
+**Context**: Closing ordinarily releases dependents, because it means the work has an
+outcome. A duplicate closes for a different reason: another bead tracks the same
+question. Before this decision every closed blocker released, so closing a duplicate
+released its dependents with no outcome anywhere, and the gated work looked ready.
+Decision beads sharpen the problem: their dependents need an answer, and duplicate
+questions are common.
+
+**Alternatives Considered**:
+
+1. **Release on any close** (the previous behavior)
+   - Pro: Simplest; readiness reads only the blocker
+
+   - Con: Closing a duplicate releases work that still needs an outcome
+
+2. **Copy edges at close time**: `tbd close --as duplicate` copies the duplicate’s
+   outgoing `blocks` edges onto the canonical bead.
+   This was implemented first and replaced after code review.
+   - Pro: Readiness stays a check of each blocker on its own, and the edge is visible on
+     the canonical bead
+
+   - Con: It covers one command at one moment.
+     A dependent added later, a concurrent replica’s edge, a merge, a tracker pull, a
+     hand edit, and every duplicate closed before the change still release with no
+     outcome
+
+   - Con: Reopening the duplicate leaves the copied edges on the canonical bead with no
+     record of why they are there
+
+   - Con: The copy can create a dependency cycle on a bead the user did not name, and
+     its two-record write needs careful ordering to fail safe
+
+3. **Resolve through the canonical bead at read time** (chosen)
+   - Pro: Correct for every path that produces the state, because it is a property of
+     the state rather than of the command that wrote it
+
+   - Pro: Writes nothing extra, so there is no ordering, partial failure, undo, or cycle
+     to handle
+
+   - Con: A bead’s readiness depends on a bead it has no edge to, so `blockerReleases`
+     needs the snapshot rather than only the blocker
+
+**Rationale**:
+
+- **Fail closed in the read path**: the decision-bead design uses the same principle for
+  answers, which release dependents only with a matching approval record.
+  A state that should not release dependents does not, whoever wrote it
+
+- **Matching semantics**: the duplicate’s dependents need the canonical bead’s outcome,
+  and following `duplicate_of` says exactly that
+
+- **Nothing new to merge**: `resolution` and `duplicate_of` already reconcile together
+  in the review lifecycle tuple (`file/git.ts`)
+
+**Tradeoffs**:
+
+- Upgrading changes the readiness of existing data: work blocked only by a duplicate
+  whose canonical bead is still open leaves `tbd ready`, and a mirrored tracker issue
+  moves from Todo to Backlog.
+  This is the intended correction, but it is visible
+
+- A duplicate whose `duplicate_of` bead is missing blocks until the pointer is fixed or
+  the duplicate is reopened or closed another way
+
+- `tbd blocked` names the closed duplicate as the blocker; the canonical bead is one
+  `tbd show` away
+
+**Implementation Notes**:
+
+- `blockerReleases(blocker, issueById)` in `lib/issue-selection.ts` is the single
+  definition; every readiness view shares it
+
+- `reblocksDependents` is defined through the same predicate, so reopening a duplicate
+  reports work at risk only if its canonical bead had released it.
+  Commands that load only the selected beads read the `duplicate_of` chain first
+  (`loadDuplicateChains` in `cli/lib/review-impact.ts`)
+
+- Closing as `canceled` still releases dependents: the work no longer needs an outcome
 
 ### 7.2 Future Enhancements
 

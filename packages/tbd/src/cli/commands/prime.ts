@@ -571,7 +571,7 @@ class PrimeHandler extends BaseCommand {
         for (const dep of issue.dependencies) {
           if (dep.type === 'blocks') {
             const target = issueById.get(dep.target);
-            if (target && target.status !== 'closed' && !blockerReleases(issue)) {
+            if (target && target.status !== 'closed' && !blockerReleases(issue, issueById)) {
               blockedIds.add(dep.target);
             }
           }

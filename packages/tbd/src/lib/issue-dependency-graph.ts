@@ -194,11 +194,12 @@ function findPath(
 /**
  * Work that may have been built on a blocker's outcome.
  *
- * When a review is rejected, everything the blocker released may have proceeded on an
- * answer that no longer stands. This walks `blocks` edges from `blockerIds`
- * transitively (a dependent of a dependent assumed the same answer) and returns the
- * reachable issues that are `in_progress` or `closed`: the ones that actually moved.
- * Unstarted work is not at risk; it simply blocks again.
+ * When a blocker stops releasing (a rejected review, a reopen), everything it released
+ * may have proceeded on an outcome that no longer stands. This walks `blocks` edges from
+ * `blockerIds` transitively (a dependent of a dependent assumed the same answer) and
+ * returns the reachable issues that are `in_progress` or `closed`: the ones that
+ * actually moved. Unstarted work is not at risk; it simply blocks again, and the walk
+ * does not continue past it, since anything beyond waited on that unstarted work.
  *
  * Computed from existing edges rather than a stored record of which answer each
  * dependent assumed, which the review spec defers until something needs that
@@ -224,9 +225,9 @@ export function dependentsAtRisk(issues: readonly Issue[], blockerIds: Iterable<
       if (target === undefined) {
         continue;
       }
-      queue.push(target.id);
       if (target.status === 'in_progress' || target.status === 'closed') {
         reached.push(target);
+        queue.push(target.id);
       }
     }
   }

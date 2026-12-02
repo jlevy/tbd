@@ -48,8 +48,9 @@ export interface IssueQuery {
   /** `--review`: keep only beads in this review state. Null means no filter. */
   review: IssueReviewType | null;
   /**
-   * `tbd ready` semantics per `readyIssueIds`: open, undelegated, unheld, unblocked,
-   * and not deferred into the future. `assignee` does not affect readiness.
+   * `tbd ready` semantics per `readyIssueIds`: open, undelegated, unheld, not pending
+   * review, unblocked, and not deferred into the future. `assignee` does not affect
+   * readiness.
    * Time-dependent, so the evaluation instant is passed in.
    */
   ready: boolean;
