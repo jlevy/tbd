@@ -78,6 +78,17 @@ describe('an f09 repository under a client whose target is still f08', () => {
     expect(await layoutFormat()).toBe('f09');
   });
 
+  it('gets a fallback pin from setup that reads f09, so doctor stops warning', () => {
+    // Init pinned the built-in, pre-f09 release; the earlier setup ran on the f09 stamp.
+    const doctor = JSON.parse(tbd(['doctor', '--json'])) as {
+      healthChecks: { name: string; status: string; message?: string }[];
+    };
+    expect(doctor.healthChecks.find((check) => check.name === 'Launcher fallback')).toEqual({
+      name: 'Launcher fallback',
+      status: 'ok',
+    });
+  });
+
   it('serves a branch whose config predates the stamp, without lowering the clone', async () => {
     // One layout per clone, one config per branch: an older branch still says f08.
     const configPath = join(repo, '.tbd', 'config.yml');

@@ -2375,7 +2375,8 @@ class SetupDefaultHandler extends BaseCommand {
         version: VERSION,
         fallbackVersion: PINNED_NPM_VERSION,
       });
-      // The stamp keeps a newer recorded pin, so compare against what it wrote.
+      // The stamp may keep the recorded pin or record one that reads the repository's
+      // format rather than this build's, so compare against what it wrote.
       const fallbackVersionChanged = stamped.tbd_fallback_version !== config.tbd_fallback_version;
       const configStamped = stamped !== config;
 
@@ -2384,7 +2385,7 @@ class SetupDefaultHandler extends BaseCommand {
           this.output.dryRun('Would update .tbd/config.yml', {
             migrated,
             version: VERSION,
-            fallbackVersion: PINNED_NPM_VERSION,
+            fallbackVersion: stamped.tbd_fallback_version,
             ghCliChanged,
           });
         }

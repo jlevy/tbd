@@ -20,7 +20,13 @@ import {
   droppedConfigKeys,
 } from '../src/file/config.js';
 import { CONFIG_FILE } from '../src/lib/paths.js';
-import { CURRENT_FORMAT, READABLE_FORMAT } from '../src/lib/tbd-format.js';
+import {
+  CURRENT_FORMAT,
+  FORMAT_HISTORY,
+  READABLE_FORMAT,
+  isFormatCompatibleWithSupported,
+  supportedFormatForVersion,
+} from '../src/lib/tbd-format.js';
 import type { Config } from '../src/lib/types.js';
 import {
   TBD_COOL_OFF_NOTE,
@@ -73,8 +79,10 @@ describe('config operations', () => {
   });
 
   describe('stampSetupVersion', () => {
+    // A repository as 0.3.0 set it up: f06 is the newest format 0.3.0 reads, so the
+    // 0.3.x pins below read it and setup records them as given.
     const base: Config = {
-      tbd_format: CURRENT_FORMAT,
+      tbd_format: 'f06',
       tbd_version: '0.3.0',
       tbd_fallback_version: '0.3.0',
       tbd_upgrades: [{ version: '0.3.0', at: '2026-06-12T00:00:00.000Z' }],
@@ -98,6 +106,22 @@ describe('config operations', () => {
         { version: '0.13.0', fallbackVersion: '0.11.0' },
       );
       expect(unchanged.tbd_fallback_version).toBe('0.13.0');
+    });
+
+    it('replaces a pin that cannot read the format with the earliest release that can', () => {
+      // An f09 repository still pinned to a pre-f09 release (a write-path migration stamps
+      // the format without refreshing the pin), set up again by Release A, whose own
+      // built-in pin is pre-f09 too. Keeping either pin leaves doctor's warning in place.
+      const stale: Config = { ...base, tbd_format: 'f09', tbd_fallback_version: '0.11.0' };
+      const stamped = stampSetupVersion(stale, {
+        version: '0.13.0',
+        fallbackVersion: '0.11.0',
+        at: '2026-06-13T00:00:00.000Z',
+      });
+      const pin = stamped.tbd_fallback_version!;
+      // Doctor's launcher check (checkLauncherFallbackVersion) passes on this pin.
+      expect(isFormatCompatibleWithSupported('f09', supportedFormatForVersion(pin)!)).toBe(true);
+      expect(pin).toBe(FORMAT_HISTORY.f09.introduced);
     });
 
     it('appends a new entry and updates tbd_version when the version changed', () => {
