@@ -240,13 +240,27 @@ describe('decision surfaces', () => {
   it('reports a released-looking decision without an approved answer in doctor', async () => {
     const decision = create('Approved, then edited by hand', '--type', 'decision');
     tbd(['decide', decision, '--answer', 'Original', '--tentative']);
-    const issues = join(repo, '.git', 'tbd', 'data-sync-worktree', '.tbd', 'data-sync', 'issues');
-    const file = execFileSync('grep', ['-rl', 'title: Approved, then edited by hand', issues], {
-      encoding: 'utf-8',
-    }).split('\n')[0]!;
+    const file = join(
+      repo,
+      '.git',
+      'tbd',
+      'data-sync-worktree',
+      '.tbd',
+      'data-sync',
+      'issues',
+      `${String(show(decision).id)}.md`,
+    );
     const text = await readFile(file, 'utf-8');
     await writeFile(file, text.replace(/^answer: Original$/mu, 'answer: Edited'));
     expect(show(decision).decision_state).toBe('unapproved');
+    expect(tbdFails(['decide', decision, '--answer', 'Original', '--propose'])).toContain(
+      'reject its pending review',
+    );
+    expect(tbdFails(['decide', decision, '--answer', 'Edited', '--tentative'])).toContain(
+      'reject its pending review',
+    );
+    expect(show(decision).decision_state).toBe('unapproved');
+    expect(show(decision).answer).toBe('Edited');
 
     let output: string;
     try {
@@ -258,6 +272,34 @@ describe('decision surfaces', () => {
     expect(output).toContain('Decision approvals');
     expect(output).toContain('look released, but their dependents stay blocked');
     expect(output).toContain('pending review, answer not approved');
+  });
+
+  it('recognizes idempotent answers only in the requested mode', () => {
+    const decision = create('Status on a repeated answer', '--type', 'decision');
+    tbd(['decide', decision, '--answer', 'Yes', '--tentative']);
+    tbd(['decide', decision, '--answer', 'Yes', '--tentative']);
+    expect(tbdFails(['decide', decision, '--answer', 'Yes', '--propose'])).toContain(
+      'reject its pending review',
+    );
+    tbd(['close', decision, '--as', 'canceled']);
+    expect(tbdFails(['decide', decision, '--answer', 'Yes'])).toContain('already closed');
+    expect(show(decision).decision_state).toBe('moot');
+  });
+
+  it('keeps the decision annotation out of the body when show output is reused', async () => {
+    const decision = create('Markdown fixture', '--type', 'decision');
+    const path = join(repo, 'decision-round-trip.md');
+    const body = 'An example:\n\n```yaml\nkind: example\n```';
+    tbd(['update', decision, '--description', body]);
+    try {
+      const shown = tbd(['show', decision, '--no-parent']);
+      expect(shown.match(/# Decision:/gu)).toHaveLength(1);
+      await writeFile(path, shown);
+      tbd(['update', decision, '--from-file', path]);
+      expect(show(decision).description).toBe(body);
+    } finally {
+      await rm(path, { force: true });
+    }
   });
 
   it('counts open decisions that still hold their dependents in prime', () => {

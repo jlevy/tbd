@@ -28,7 +28,12 @@ import { formatDisplayId, formatDebugId } from '../../lib/ids.js';
 import { now } from '../../utils/time-utils.js';
 import { approveDecisionRelease, recordReviewTransition } from '../../lib/issue-review.js';
 import { identityFor } from '../lib/acting-identity.js';
-import { parseAnswerOption, refusalFor, requireOneIdForAnswer } from '../lib/decision-answer.js';
+import {
+  parseAnswerOption,
+  refusalFor,
+  requireOneIdForAnswer,
+  validateDecideTransition,
+} from '../lib/decision-answer.js';
 import { IssueSchema } from '../../lib/schemas.js';
 import { serializeIssue } from '../../file/parser.js';
 import { formatZodError } from '../../utils/zod-error-utils.js';
@@ -58,6 +63,7 @@ type ReviewVerb = 'request' | 'accept' | 'reject';
 interface ReviewOptions {
   reason?: string;
   answer?: string;
+  decisionMode?: 'tentative';
   ignoreMissing?: boolean;
 }
 
@@ -198,6 +204,14 @@ export class ReviewHandler extends BaseCommand {
 
           const toMutate: typeof loaded = [];
           for (const item of loaded) {
+            if (options.decisionMode !== undefined) {
+              validateDecideTransition(
+                item.issue,
+                options.decisionMode,
+                answer,
+                display(item.internalId),
+              );
+            }
             const skippedReason = spec.skip(item.issue);
             // A skip would drop a new answer without a word: refuse instead.
             if (

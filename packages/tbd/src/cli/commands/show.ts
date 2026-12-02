@@ -61,10 +61,12 @@ function renderIssueLines(
 
   const state = decisionState(issue);
 
-  for (const line of serialized.split('\n')) {
+  let frontmatter = true;
+  for (const [index, line] of serialized.split('\n').entries()) {
     if (line === '---') {
+      frontmatter = index === 0;
       output.push(colors.dim(line));
-    } else if (line.startsWith('kind:') && state !== null) {
+    } else if (frontmatter && line.startsWith('kind:') && state !== null) {
       // Derived, so it is a comment rather than a field: nothing stores it.
       output.push(line);
       output.push(colors.dim(`# Decision: ${state} (${DECISION_STATE_MEANING[state]})`));

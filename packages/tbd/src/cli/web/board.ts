@@ -116,6 +116,7 @@ export interface BeadBody {
   kind: IssueKindType;
   status: IssueStatusType;
   priority: number;
+  answer: string | null;
   description: string | null;
   notes: string | null;
   spec_path: string | null;
@@ -813,6 +814,7 @@ export class BoardState {
         kind: issue.kind,
         status: issue.status,
         priority: issue.priority,
+        answer: traitsFor(issue.kind).answerable ? (issue.answer ?? null) : null,
         description: issue.description ?? null,
         notes: issue.notes ?? null,
         spec_path: issue.spec_path ?? null,

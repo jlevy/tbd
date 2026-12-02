@@ -43,7 +43,7 @@ import {
   recordReviewTransition,
   reviewOutcome,
 } from '../../lib/issue-review.js';
-import { parseAnswerOption } from '../lib/decision-answer.js';
+import { parseAnswerOption, validateDecideTransition } from '../lib/decision-answer.js';
 import { kindAllowedOnFormat, kindFormatMessage } from '../../lib/tbd-format.js';
 import { identityFor } from '../lib/acting-identity.js';
 import {
@@ -95,6 +95,7 @@ interface UpdateOptions {
   spec?: string;
   childOrder?: string;
   answer?: string;
+  decisionMode?: 'propose';
   ignoreMissing?: boolean;
 }
 
@@ -172,7 +173,7 @@ export class UpdateHandler extends BaseCommand {
           // error (same contract as loadAllIssues in the bulk paths).
           let issue;
           try {
-            if (parsedUpdates?.review !== undefined) {
+            if (parsedUpdates?.review !== undefined || options.decisionMode !== undefined) {
               snapshot = await readIssueSnapshot(dataSyncDir, internalId, REVIEW_MAX_ISSUE_BYTES);
             }
             issue = snapshot?.issue ?? (await readIssue(dataSyncDir, internalId));
@@ -212,6 +213,10 @@ export class UpdateHandler extends BaseCommand {
             displayId = this.ctx.debug
               ? formatDebugId(internalId, mapping, config.display.id_prefix)
               : formatDisplayId(internalId, mapping, config.display.id_prefix);
+          }
+
+          if (options.decisionMode !== undefined) {
+            validateDecideTransition(issue, options.decisionMode, updates.answer, displayId);
           }
 
           // Predict the written state once, before the dry run, so the preview, the

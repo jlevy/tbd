@@ -892,6 +892,7 @@ function renderDelta(parent: HTMLElement, watch: ObservationStateView, id: strin
 }
 
 function renderLoadedBody(parent: HTMLElement, body: BeadBodyView): void {
+  appendSection(parent, 'Answer', body.answer);
   appendSection(parent, 'Description', body.description);
   appendSection(parent, 'Notes', body.notes);
   appendSection(parent, 'Spec', body.spec_path, true);

@@ -19,13 +19,7 @@
 import { Command, Option } from 'commander';
 
 import { BaseCommand } from '../lib/base-command.js';
-import { requireInit, ValidationError } from '../lib/errors.js';
-import { loadDataContext } from '../lib/data-context.js';
-import { resolveIssueId } from '../lib/id-suggestions.js';
-import { parseAnswerOption } from '../lib/decision-answer.js';
-import { readIssue } from '../../file/storage.js';
-import { formatDisplayId } from '../../lib/ids.js';
-import { traitsFor } from '../../lib/kinds.js';
+import { ValidationError } from '../lib/errors.js';
 import { CloseHandler } from './close.js';
 import { ReviewHandler } from './review.js';
 import { UpdateHandler } from './update.js';
@@ -43,7 +37,7 @@ class DecideHandler extends BaseCommand {
   }
 
   async run(id: string, options: DecideOptions): Promise<void> {
-    const answer = parseAnswerOption(options.answer);
+    const answer = options.answer;
     if (options.reason !== undefined && (options.propose || options.tentative)) {
       throw new ValidationError(
         '--reason is the close reason, so it goes with a final answer only. Put the ' +
@@ -51,26 +45,19 @@ class DecideHandler extends BaseCommand {
       );
     }
 
-    await this.execute(async () => {
-      const tbdRoot = await requireInit();
-      const { dataSyncDir, mapping, config } = await loadDataContext(tbdRoot);
-      const internalId = resolveIssueId(id, mapping, config.display.id_prefix);
-      const issue = await readIssue(dataSyncDir, internalId);
-      if (!traitsFor(issue.kind).answerable) {
-        throw new ValidationError(
-          `${formatDisplayId(issue.id, mapping, config.display.id_prefix)} is a ${issue.kind}, ` +
-            'not a decision: tbd decide records the answer to a decision. Close other ' +
-            'work with tbd close.',
-        );
-      }
-    }, 'Failed to decide');
-
     if (options.propose) {
-      await new UpdateHandler(this.command).run([id], { answer });
+      await new UpdateHandler(this.command).run([id], { answer, decisionMode: 'propose' });
     } else if (options.tentative) {
-      await new ReviewHandler(this.command, 'request').run([id], { answer });
+      await new ReviewHandler(this.command, 'request').run([id], {
+        answer,
+        decisionMode: 'tentative',
+      });
     } else {
-      await new CloseHandler(this.command).run([id], { answer, reason: options.reason });
+      await new CloseHandler(this.command).run([id], {
+        answer,
+        reason: options.reason,
+        decisionMode: 'final',
+      });
     }
   }
 }

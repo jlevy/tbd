@@ -163,6 +163,7 @@ export interface BoardResponse {
 export interface BeadBodyView {
   id: string;
   title?: string;
+  answer?: string | null;
   description?: string | null;
   notes?: string | null;
   spec_path?: string | null;

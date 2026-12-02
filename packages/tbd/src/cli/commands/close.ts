@@ -26,7 +26,12 @@ import {
 } from '../../lib/issue-review.js';
 import type { Issue } from '../../lib/types.js';
 import { identityFor } from '../lib/acting-identity.js';
-import { parseAnswerOption, refusalFor, requireOneIdForAnswer } from '../lib/decision-answer.js';
+import {
+  parseAnswerOption,
+  refusalFor,
+  requireOneIdForAnswer,
+  validateDecideTransition,
+} from '../lib/decision-answer.js';
 import {
   duplicateCloseRefusal,
   impactJson,
@@ -56,6 +61,7 @@ interface CloseOptions {
   as?: string;
   duplicateOf?: string;
   answer?: string;
+  decisionMode?: 'final';
   ignoreMissing?: boolean;
 }
 
@@ -165,6 +171,9 @@ export class CloseHandler extends BaseCommand {
             const displayId = this.ctx.debug
               ? formatDebugId(item.issue.id, mapping, config.display.id_prefix)
               : formatDisplayId(item.issue.id, mapping, config.display.id_prefix);
+            if (options.decisionMode !== undefined) {
+              validateDecideTransition(item.issue, options.decisionMode, answer, displayId);
+            }
             if (item.issue.status === 'closed') {
               // Skipping would drop a new answer without a word: refuse instead.
               if (answer !== undefined && (item.issue.answer ?? '').trim() !== answer) {
