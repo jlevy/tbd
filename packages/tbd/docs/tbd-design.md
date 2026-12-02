@@ -1537,7 +1537,8 @@ const BaseEntity = z.object({
 const IssueStatus = z.enum(['open', 'in_progress', 'blocked', 'deferred', 'closed']);
 const IssueResolution = z.enum(['completed', 'canceled', 'duplicate']);
 const IssueHold = z.enum(['blocked', 'paused']);
-const IssueKind = z.enum(['bug', 'feature', 'task', 'epic', 'chore']);
+const IssueKind = z.string().min(1); // open-valued: any nonempty kind
+const KnownIssueKind = z.enum(KNOWN_KINDS); // typed CLI input only
 const Priority = z.number().int().min(0).max(4);
 
 const Dependency = z.object({
@@ -1621,10 +1622,20 @@ than dropping them.
 
 - `status`: Matches Beads statuses (open, in_progress, blocked, deferred, closed)
 
-- `kind`: Matches Beads types (bug, feature, task, epic, chore).
+- `kind`: Any nonempty string, preserved as written.
+  The known kinds match Beads types (bug, feature, task, epic, chore) and are listed in
+  `KNOWN_KINDS` (`lib/kinds.ts`), which sets their display order; `KnownIssueKind`,
+  stats, CLI help, and the web board’s type choosers derive from it.
   Note: CLI uses `--type` flag for Beads compatibility, which maps to the `kind` field
-  internally. The list lives once, in `KNOWN_KINDS` (`lib/kinds.ts`); the schema enum,
-  stats, CLI help, and web board derive from it.
+  internally. The rules for reading and writing differ:
+  - Reads and merges accept any nonempty kind on every repository format.
+  - Typed CLI input (`create --type`, `update --type`, `--from-file` front matter) is
+    validated against `KNOWN_KINDS` with `KnownIssueKind`, so a typo cannot mint a kind.
+  - Writing a kind outside the f08 set requires a repository on f09 or later
+    (`kindAllowedOnFormat` in `lib/tbd-format.ts`), because an f08 client parses `kind`
+    as a closed enum and skips a bead it cannot parse.
+    `F08_KINDS` there is a frozen copy of that enum, separate from `KNOWN_KINDS`.
+
   Kind classifies work and does not switch behavior: status, holds, review, `blocks`
   edges, parents, and `spec_path` work the same for every kind.
 

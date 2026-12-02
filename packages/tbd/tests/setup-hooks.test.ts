@@ -179,7 +179,8 @@ describeUnix('setup hooks (project-local)', { timeout: subprocessTestTimeout(60_
         '#!/bin/bash\n' +
           'if [ "$1" = "--version" ]; then echo 0.12.0; exit 0; fi\n' +
           'if [ "$1 $2 $3" = "config get tbd_format" ]; then\n' +
-          '  if [ "$FAKE_TBD_CAN_READ" = "true" ]; then printf "f07\\n"; exit 0; fi\n' +
+          '  if [ "$4" = "--effective" ] && [ "$FAKE_LAYOUT_READABLE" = "false" ]; then exit 1; fi\n' +
+          '  if [ "$FAKE_TBD_CAN_READ" = "true" ]; then printf "f08\\n"; exit 0; fi\n' +
           '  exit 1\n' +
           'fi\n' +
           'printf "tbd %s\\n" "$*" >> "$TBD_RUNNER_LOG"\n',
@@ -214,6 +215,17 @@ describeUnix('setup hooks (project-local)', { timeout: subprocessTestTimeout(60_
         },
       ];
 
+      // The checkout still says f08 while the shared clone requires an f09 reader.
+      const layoutPath = join(projectDir, '.git', 'tbd', 'layout.yml');
+      await writeFile(
+        layoutPath,
+        (await readFile(layoutPath, 'utf8')).replace('tbd_format: f08', 'tbd_format: f09'),
+      );
+      cases.push({
+        ...cases[1]!,
+        name: 'local reads checkout but refuses shared layout',
+        canRead: true,
+      });
       for (const testCase of cases) {
         await writeFile(runnerLog, '');
         const result = spawnSync('bash', [scriptPath, '--brief'], {
@@ -224,6 +236,7 @@ describeUnix('setup hooks (project-local)', { timeout: subprocessTestTimeout(60_
             HOME: fakeHome,
             PATH: `${fakeBin}${delimiter}${process.env.PATH ?? ''}`,
             FAKE_TBD_CAN_READ: String(testCase.canRead),
+            FAKE_LAYOUT_READABLE: String(!testCase.fallback),
             TBD_RUNNER_LOG: runnerLog,
             XDG_CACHE_HOME: '',
           },
@@ -255,7 +268,7 @@ describeUnix('setup hooks (project-local)', { timeout: subprocessTestTimeout(60_
         configPath,
         (await readFile(configPath, 'utf-8')).replace(
           /^tbd_fallback_version:.*$/mu,
-          'tbd_fallback_version: 0.6.3; touch SHOULD_NOT_RUN',
+          'tbd_fallback_version: 9.6.3; touch SHOULD_NOT_RUN',
         ),
       );
 

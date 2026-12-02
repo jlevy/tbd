@@ -77,16 +77,13 @@ import {
 import {
   CommonDirLayoutError,
   isLayoutUpgradeable,
+  readEffectiveFormat,
   readCommonDirLayout,
   validateCommonDirLayout,
   withSharedDataSyncLock,
   writeCommonDirLayout,
 } from '../../file/common-dir-layout.js';
-import {
-  isCompatibleFormat,
-  isFormatCompatibleWithSupported,
-  supportedFormatForVersion,
-} from '../../lib/tbd-format.js';
+import { isCompatibleFormat, versionReadsFormat } from '../../lib/tbd-format.js';
 import { type DiagnosticResult, renderDiagnostics } from '../lib/diagnostics.js';
 import { VERSION } from '../lib/version.js';
 import { now } from '../../utils/time-utils.js';
@@ -197,8 +194,21 @@ export function dependencyFinding(
   const invalidIds = invalidIssueFileIds(invalidIssueFiles);
   const orphans: string[] = [];
   const blocked: string[] = [];
+  const duplicateTargets: string[] = [];
 
   for (const issue of issues) {
+    const target = issue.duplicate_of;
+    if (
+      issue.status === 'closed' &&
+      issue.resolution === 'duplicate' &&
+      target &&
+      !issueIds.has(target)
+    ) {
+      const problem = invalidIds.has(target) ? 'target file present but invalid' : 'missing';
+      duplicateTargets.push(
+        `${formatIssueId(issue.id)} duplicates ${formatIssueId(target)} (${problem})`,
+      );
+    }
     for (const dependency of issue.dependencies) {
       if (issueIds.has(dependency.target)) {
         continue;
@@ -214,6 +224,17 @@ export function dependencyFinding(
 
   const blockedClause = blocked.length === 0 ? '' : `, ${blocked.length} into invalid file(s)`;
   const cycles = findDependencyCycles(issues);
+  const duplicateSuggestion =
+    'Restore each duplicate target, or reopen the duplicate to record a different outcome.';
+  if (duplicateTargets.length > 0 && cycles.length === 0 && orphans.length === 0) {
+    return {
+      name: 'Dependencies',
+      status: 'warn',
+      message: `${duplicateTargets.length} unavailable duplicate target(s)${blockedClause}`,
+      details: [...duplicateTargets, ...blocked],
+      suggestion: duplicateSuggestion,
+    };
+  }
   if (cycles.length === 0 && orphans.length === 0 && blocked.length === 0) {
     return { name: 'Dependencies', status: 'ok' };
   }
@@ -231,9 +252,12 @@ export function dependencyFinding(
       name: 'Dependencies',
       status: 'warn',
       message: `${orphans.length} orphaned reference(s)${blockedClause}`,
-      details: [...orphans, ...blocked],
+      details: [...orphans, ...blocked, ...duplicateTargets],
       fixable: true,
-      suggestion: 'Run: tbd doctor --fix',
+      suggestion:
+        duplicateTargets.length > 0
+          ? `Run: tbd doctor --fix to repair orphaned references. ${duplicateSuggestion}`
+          : 'Run: tbd doctor --fix',
     };
   }
 
@@ -255,17 +279,20 @@ export function dependencyFinding(
       name: 'Dependencies',
       status: 'error',
       message: `${cycles.length} directed cycle(s)${blockedClause}`,
-      details: [...cycleDetails, ...blocked],
-      suggestion: cycleSuggestion,
+      details: [...cycleDetails, ...blocked, ...duplicateTargets],
+      suggestion:
+        duplicateTargets.length > 0 ? `${cycleSuggestion} ${duplicateSuggestion}` : cycleSuggestion,
     };
   }
   return {
     name: 'Dependencies',
     status: 'error',
     message: `${cycles.length} directed cycle(s) and ${orphans.length} orphaned reference(s)${blockedClause}`,
-    details: [...cycleDetails, ...orphans, ...blocked],
+    details: [...cycleDetails, ...orphans, ...blocked, ...duplicateTargets],
     fixable: true,
-    suggestion: `${cycleSuggestion} Run: tbd doctor --fix to repair the orphaned reference(s).`,
+    suggestion:
+      `${cycleSuggestion} Run: tbd doctor --fix to repair the orphaned reference(s).` +
+      (duplicateTargets.length > 0 ? ` ${duplicateSuggestion}` : ''),
   };
 }
 
@@ -1406,12 +1433,13 @@ class DoctorHandler extends BaseCommand {
       return { name, status: 'ok' };
     }
 
-    const supported = supportedFormatForVersion(pinned);
-    if (supported && !isFormatCompatibleWithSupported(config.tbd_format, supported)) {
+    const { sharedLayoutPath } = await resolveSharedTbdPaths(this.cwd);
+    const format = await readEffectiveFormat(sharedLayoutPath, config);
+    if (!versionReadsFormat(pinned, format)) {
       return {
         name,
         status: 'warn',
-        message: `tbd_fallback_version ${pinned} cannot read format ${config.tbd_format}`,
+        message: `tbd_fallback_version ${pinned} cannot read format ${format}`,
         suggestion: 'Run: tbd setup --auto',
       };
     }
@@ -1457,8 +1485,7 @@ class DoctorHandler extends BaseCommand {
   private checkStateResolution(): DiagnosticResult {
     const linear = this.config?.integrations?.linear;
     const stateMap = (linear?.identity?.state_map ?? linear?.state_map) as
-      | Record<string, string>
-      | undefined;
+      Record<string, string> | undefined;
     if (!linear?.enabled) {
       return { name: 'State resolution', status: 'ok', message: 'no tracker enabled' };
     }

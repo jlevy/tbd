@@ -81,10 +81,11 @@ export function computeIssueStats(issues: Iterable<Issue>): IssueStats {
     }
 
     const isActive = issue.status !== 'closed';
-    const kindCounts = isActive ? byKindActive : byKindClosed;
     const priorityCounts = isActive ? byPriorityActive : byPriorityClosed;
-    // A kind outside the registry gets its own counter rather than NaN.
-    kindCounts[issue.kind] = (kindCounts[issue.kind] ?? 0) + 1;
+    // Emit an own count in both buckets. JSON readers have an Object prototype,
+    // so a missing count for a kind named 'constructor' would resolve to a function.
+    byKindActive[issue.kind] = (byKindActive[issue.kind] ?? 0) + Number(isActive);
+    byKindClosed[issue.kind] = (byKindClosed[issue.kind] ?? 0) + Number(!isActive);
     if (issue.priority >= 0 && issue.priority <= 4) {
       priorityCounts[issue.priority] = (priorityCounts[issue.priority] ?? 0) + 1;
     }

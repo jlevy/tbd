@@ -27,7 +27,8 @@ export const TBD_COOL_OFF_NOTE =
   '14 days old: wait, or ask the user for an exception (tbd guidelines supply-chain-hardening).';
 
 /** An exact release as setup records it in `tbd_fallback_version`; nothing else is quoted. */
-const EXACT_RELEASE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/u;
+export const EXACT_RELEASE =
+  /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/u;
 
 /**
  * The upgrade command for a repository this tbd cannot read. With `requiredVersion`,

@@ -76,7 +76,7 @@ export type IssueHoldType = z.infer<typeof IssueHold>;
 export type IssueReviewType = z.infer<typeof IssueReview>;
 
 /**
- * Issue kind enum values.
+ * Issue kind: any nonempty string. `KnownKind` (lib/kinds.ts) names the registered ones.
  */
 export type IssueKindType = z.infer<typeof IssueKind>;
 

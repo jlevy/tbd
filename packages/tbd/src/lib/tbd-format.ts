@@ -58,7 +58,7 @@
  * See ConfigSchema in schemas.ts and checkFormatCompatibility() in config.ts.
  */
 
-import { tbdUpgradeAdvice } from './install-advice.js';
+import { EXACT_RELEASE, tbdUpgradeAdvice } from './install-advice.js';
 
 // =============================================================================
 // Format Constants
@@ -761,7 +761,7 @@ export function compareVersions(a: string, b: string): number {
  * for an unparseable version, so callers can skip the check rather than guess.
  */
 export function supportedFormatForVersion(version: string): FormatVersion | undefined {
-  if (!/^\d+\.\d+\.\d+/.test(version)) {
+  if (!EXACT_RELEASE.test(version)) {
     return undefined;
   }
   let best: FormatVersion | undefined;
@@ -773,6 +773,26 @@ export function supportedFormatForVersion(version: string): FormatVersion | unde
     }
   }
   return best;
+}
+
+/**
+ * Whether published `version` reads a repository on `format`, by the same stamps as
+ * {@link supportedFormatForVersion}. False when the version is unparseable or the format
+ * unknown: neither can be shown to read.
+ */
+export function versionReadsFormat(version: string, format: string): boolean {
+  const supported = supportedFormatForVersion(version);
+  return supported !== undefined && isFormatCompatibleWithSupported(format, supported);
+}
+
+/**
+ * The earliest published version that reads `format`: its `introduced` stamp, since the
+ * stamps never decrease along {@link FORMAT_HISTORY}. Undefined for an unknown format.
+ */
+export function earliestVersionReading(format: string): string | undefined {
+  return Object.hasOwn(FORMAT_HISTORY, format)
+    ? FORMAT_HISTORY[format as FormatVersion].introduced
+    : undefined;
 }
 
 /**

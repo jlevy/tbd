@@ -69,7 +69,12 @@ export const NO_IMPACT: ImpactReport = { atRisk: [], unreadable: [] };
 export async function scanDuplicates(dataSyncDir: string): Promise<Map<string, Issue[]>> {
   // Silent: the scan is internal, `--quiet` must stay quiet, and `tbd doctor` reports
   // invalid files.
-  return duplicatesByCanonical(await listIssues(dataSyncDir, { warnOnInvalid: false }));
+  const issues = await listIssues(dataSyncDir, {
+    warnOnInvalid: false,
+    validateFileName: true,
+    maxBytes: REVIEW_MAX_ISSUE_BYTES,
+  });
+  return duplicatesByCanonical(issues);
 }
 
 /**
@@ -100,7 +105,6 @@ export async function readImpactClosure(
   const unreadable: string[] = [];
   // Starts and duplicates of reached beads are walked through whatever their state.
   const passThrough = new Set(startIds);
-  const byId = new Map(known);
   const queue = [...startIds];
   const visited = new Set(queue);
   for (let cursor = 0; cursor < queue.length; ) {
@@ -109,7 +113,7 @@ export async function readImpactClosure(
     const read = await Promise.allSettled(
       batch.map(
         async (id) =>
-          byId.get(id) ?? (await readIssueSnapshot(dataSyncDir, id, REVIEW_MAX_ISSUE_BYTES)).issue,
+          known.get(id) ?? (await readIssueSnapshot(dataSyncDir, id, REVIEW_MAX_ISSUE_BYTES)).issue,
       ),
     );
     for (let index = 0; index < read.length; index += 1) {
@@ -142,7 +146,6 @@ export async function readImpactClosure(
         if (!visited.has(duplicate.id)) {
           visited.add(duplicate.id);
           passThrough.add(duplicate.id);
-          byId.set(duplicate.id, duplicate);
           queue.push(duplicate.id);
         }
       }
@@ -215,9 +218,9 @@ export async function loadDuplicateChains(
 /**
  * Why closing `issue` as a duplicate of `target` would leave work waiting forever, or
  * null. A duplicate releases only through its target (`blockerReleases`), so it must not
- * be its own target, be reached again by the target's own duplicate chain, or block the
- * target through `blocks` edges: each of those is a wait cycle in which nothing becomes
- * ready. Unreadable records are skipped; `tbd doctor` reports any cycle they hide.
+ * be its own target or already block its target. The wait graph contains both explicit
+ * blockers and implicit edges from canonical beads to their closed duplicates.
+ * Unreadable records are skipped; `tbd doctor` reports any cycle they hide.
  */
 export async function duplicateCloseRefusal(
   dataSyncDir: string,
@@ -230,38 +233,51 @@ export async function duplicateCloseRefusal(
   }
   const read = async (id: string): Promise<Issue | undefined> => {
     try {
-      return await readIssue(dataSyncDir, id);
+      return (await readIssueSnapshot(dataSyncDir, id, REVIEW_MAX_ISSUE_BYTES)).issue;
     } catch {
       return undefined;
     }
   };
   const chain = new Set<string>();
-  for (let next: string | null | undefined = target; next != null && !chain.has(next); ) {
+  for (let next: string | null | undefined = target; next != null; ) {
     if (next === issue.id) {
       return `${display(target)} is already closed as a duplicate that leads back to it`;
     }
+    if (chain.has(next)) {
+      return `${display(target)} already belongs to a duplicate cycle`;
+    }
     chain.add(next);
     const current: Issue | undefined = await read(next);
+    if (current === undefined) {
+      return `duplicate target ${displayOrInternal(display, next)} is missing or unreadable`;
+    }
     next =
-      current?.status === 'closed' && current.resolution === 'duplicate'
+      current.status === 'closed' && current.resolution === 'duplicate'
         ? current.duplicate_of
         : null;
   }
+  const duplicates = await scanDuplicates(dataSyncDir);
   const visited = new Set<string>([issue.id]);
   const queue: Issue[] = [issue];
-  for (let current = queue.shift(); current !== undefined; current = queue.shift()) {
-    for (const dependency of current.dependencies) {
-      if (dependency.type !== 'blocks' || visited.has(dependency.target)) {
-        continue;
-      }
-      if (dependency.target === target) {
+  for (const current of queue) {
+    const blockedIds = [
+      ...current.dependencies
+        .filter((dependency) => dependency.type === 'blocks')
+        .map((dependency) => dependency.target),
+      ...(duplicates.get(current.id) ?? []).map((duplicate) => duplicate.id),
+    ];
+    for (const blockedId of blockedIds) {
+      if (blockedId === target) {
         return (
           `it blocks ${display(target)}, directly or through other work, and as its ` +
           'duplicate it would wait on that bead forever'
         );
       }
-      visited.add(dependency.target);
-      const next = await read(dependency.target);
+      if (visited.has(blockedId)) {
+        continue;
+      }
+      visited.add(blockedId);
+      const next = await read(blockedId);
       if (next !== undefined) {
         queue.push(next);
       }

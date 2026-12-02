@@ -169,6 +169,9 @@ label can be added without another bump
 ([decision beads plan](project/specs/active/plan-2026-11-30-decision-beads-and-review-state.md)).
 It is a universal format: every repository moves to it through ordinary setup, with no
 enable step. The bump is a stamp; no bead file is rewritten.
+A client that reads f09 reads and merges any nonempty kind on every format; the format
+gates only writing. A kind outside the f08 set is written only to an f09 repository
+(`kindAllowedOnFormat`), and typed CLI input is validated against `KNOWN_KINDS`.
 
 It is required because an f08 client reads `kind` as a closed enum and silently skips a
 bead whose kind it does not know: one warning, exit status zero, and the bead disappears
@@ -193,8 +196,14 @@ config: the clone was stamped f09 while a branch checked out later still says f0
 state is consistent, because the clone’s shared data has moved on, so a client that
 reads both formats runs in it without error (`isLayoutAheadOfConfig`). Neither a write
 nor `tbd doctor --fix` lowers the layout, which would remove the clone’s fence.
-Setup never lowers the recorded fallback pin either, which may name the only release
-that reads the format.
+Setup does not lower a recorded fallback pin that reads the format either, since it may
+name the only release that does.
+A pin that cannot read the format is replaced: with the running release’s built-in pin
+(`tbdFallbackVersion`) when that one reads it, and otherwise with the earliest release
+that does, its `introduced` stamp in `FORMAT_HISTORY` (`stampSetupVersion` in
+`packages/tbd/src/file/config.ts`). The second case is a repository that a write-path
+migration stamped f09, which does not refresh the pin, set up again by Release A.
+Doctor’s launcher check reads the same stamps, so `tbd setup --auto` clears its warning.
 
 The readable ceiling and the migration target are separate constants in
 `packages/tbd/src/lib/tbd-format.ts`, and f09 ships in two releases:

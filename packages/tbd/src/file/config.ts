@@ -16,6 +16,7 @@ import { parse as parseYaml } from 'yaml';
 import { sortKeys, stringifyYaml } from '../utils/yaml-utils.js';
 import { now } from '../utils/time-utils.js';
 import { git } from './git.js';
+import { readEffectiveFormat } from './common-dir-layout.js';
 import { assertRealDirectories, writeRegularFileAtomically } from './bounded-file.js';
 import type { Config, LocalState } from '../lib/types.js';
 import {
@@ -29,10 +30,14 @@ import {
   CURRENT_FORMAT,
   READABLE_FORMAT,
   compareVersions,
+  earliestVersionReading,
+  kindAllowedOnFormat,
+  kindFormatMessage,
   formatUpgradeMessage,
   needsMigration,
   migrateToLatest,
   isCompatibleFormat,
+  versionReadsFormat,
   type RawConfig,
 } from '../lib/tbd-format.js';
 
@@ -104,14 +109,58 @@ export async function initConfig(
   version: string,
   prefix: string,
   fallbackVersion?: string,
+  sharedLayoutPath?: string,
 ): Promise<Config> {
+  const config = createDefaultConfig(version, prefix, fallbackVersion);
+  // A new checkout may belong to a clone whose shared store already uses a newer format.
+  if (sharedLayoutPath) {
+    config.tbd_format = await readEffectiveFormat(sharedLayoutPath, config);
+    if (fallbackVersion) {
+      config.tbd_fallback_version = fallbackPinFor(config.tbd_format, undefined, fallbackVersion);
+    }
+  }
   const tbdDir = join(baseDir, '.tbd');
   await mkdir(tbdDir, { recursive: true });
 
-  const config = createDefaultConfig(version, prefix, fallbackVersion);
   await writeConfig(baseDir, config);
 
   return config;
+}
+
+/**
+ * The fallback pin setup records for a repository on `format`: a release that reads it.
+ *
+ * 1. A recorded pin newer than this build's is kept while it reads the format, so a
+ *    working pin is never lowered. Release B pins the first release to read f09, and a
+ *    later run of Release A's setup, whose built-in pin predates f09, must not put a
+ *    release back that refuses the repository.
+ * 2. Otherwise this build's pin, when it reads the format: the ordinary case, since a
+ *    release's pin reads its CURRENT_FORMAT.
+ * 3. Otherwise neither pin reads the format. That happens on a readable format above
+ *    this build's CURRENT_FORMAT whose recorded pin predates it, because a write-path
+ *    migration stamps the format without refreshing the pin. Record the earliest release
+ *    that reads the format, its FORMAT_HISTORY `introduced` stamp. Neither pin reads the
+ *    format, so that release is newer than both.
+ *
+ * Case 3 uses the stamp rather than the running version, which also reads the format.
+ * Doctor's launcher check reads the same stamps, so the stamp always passes it. The
+ * running version need not be installable: a dev build (0.12.2-dev.6.abc1234) is not on
+ * the registry, and its base version can sit below the first release of a format it
+ * already reads. The stamp of a released format is a fact the publishing checklist
+ * confirms when the format first becomes readable (docs/publishing.md).
+ */
+function fallbackPinFor(format: string, recorded: string | undefined, built: string): string {
+  if (
+    recorded !== undefined &&
+    compareVersions(recorded, built) > 0 &&
+    versionReadsFormat(recorded, format)
+  ) {
+    return recorded;
+  }
+  if (versionReadsFormat(built, format)) {
+    return built;
+  }
+  return earliestVersionReading(format) ?? built;
 }
 
 /**
@@ -127,18 +176,14 @@ export async function initConfig(
  */
 export function stampSetupVersion(
   config: Config,
-  options: { version: string; fallbackVersion: string; at?: string },
+  options: { version: string; fallbackVersion: string; effectiveFormat?: string; at?: string },
 ): Config {
   const { version, at = now() } = options;
-  // Never move the pin backward. A newer pin may be the only release that reads this
-  // repository's format (Release B pins the first release to read f09), and an older
-  // client's setup would otherwise point format-incompatible launchers at a release
-  // that refuses the repository.
-  const recorded = config.tbd_fallback_version;
-  const fallbackVersion =
-    recorded !== undefined && compareVersions(recorded, options.fallbackVersion) > 0
-      ? recorded
-      : options.fallbackVersion;
+  const fallbackVersion = fallbackPinFor(
+    options.effectiveFormat ?? config.tbd_format,
+    config.tbd_fallback_version,
+    options.fallbackVersion,
+  );
   const upgrades = config.tbd_upgrades ?? [];
   const last = upgrades[upgrades.length - 1];
 
@@ -234,6 +279,23 @@ export async function readConfigWithMigration(baseDir: string): Promise<{
  */
 export async function writeConfig(baseDir: string, config: Config): Promise<void> {
   const configPath = join(baseDir, CONFIG_FILE);
+
+  // Released f08 clients parse these fields as a closed enum before opening the store.
+  for (const provider of [config.integrations?.linear, config.integrations?.github]) {
+    const policy = provider?.policy;
+    const kinds = [
+      ...(provider?.select?.kinds ?? []),
+      ...(typeof policy === 'object' ? (policy.outbound?.kinds ?? []) : []),
+    ];
+    if (typeof policy === 'object' && policy.inbound?.as_kind) {
+      kinds.push(policy.inbound.as_kind);
+    }
+    for (const kind of kinds) {
+      if (!kindAllowedOnFormat(kind, config.tbd_format)) {
+        throw new Error('Integration config: ' + kindFormatMessage(kind, config.tbd_format));
+      }
+    }
+  }
 
   // Sort keys using canonical field order, then serialize with compact output.
   // sortMapEntries: false preserves our manual ordering.

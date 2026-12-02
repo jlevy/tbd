@@ -44,7 +44,7 @@ import { syncDocsWithDefaults } from '../../file/doc-sync.js';
 import { previewDocSync, printDocSyncWarnings } from '../lib/docs-sync-output.js';
 import { PINNED_NPM_VERSION, VERSION } from '../lib/version.js';
 import { NODE_RUNTIME_GUARD_JS, VERSION_COMPARISON_JS } from '../lib/node-runtime.cjs';
-import { tbdUpgradeAdvice } from '../../lib/install-advice.js';
+import { EXACT_RELEASE, tbdUpgradeAdvice } from '../../lib/install-advice.js';
 import {
   TBD_DIR,
   TBD_DOCS_DIR,
@@ -82,7 +82,11 @@ import { readForkManifest } from '../../file/fork-manifest.js';
 import { computeForkDriftSummary } from '../../file/doc-fork.js';
 import { docsPostureMenuLines } from '../lib/docs-menu.js';
 import { DocCache, generateShortcutDirectory } from '../../file/doc-cache.js';
-import { withSharedDataSyncLock, writeCommonDirLayout } from '../../file/common-dir-layout.js';
+import {
+  ensureCommonDirLayout,
+  readEffectiveFormat,
+  withSharedDataSyncLock,
+} from '../../file/common-dir-layout.js';
 import { withDataSyncContext } from '../lib/data-context.js';
 import {
   ManagedArtifactTargetError,
@@ -487,7 +491,8 @@ const TBD_FALLBACK_COOL_OFF_DAYS = 14;
 /**
  * Shell helpers shared by generated hooks. Compatibility is defined by the repository
  * format, not by the release that last ran setup: `tbd config get tbd_format` succeeds
- * only when the local CLI can safely read the config. The exact network fallback pin is
+ * when the local CLI can read the config. A clone ahead of the checkout also requires
+ * that CLI to read the effective format from the shared layout. The network fallback pin is
  * read from config so patch releases do not rewrite every generated script, and it runs
  * under the supply-chain cool-off: npm resolves get-tbd and every dependency only from
  * versions published at least `TBD_FALLBACK_COOL_OFF_DAYS` ago (the pin included) and
@@ -536,7 +541,7 @@ tbd_prime_requires_brief() {
 tbd_configured_fallback_version() {
   local config_path=$1
   local line configured_fallback_version
-  local version_pattern='^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$'
+  local version_pattern='${EXACT_RELEASE.source}'
 
   while IFS= read -r line; do
     if [[ $line =~ ^tbd_fallback_version:[[:space:]]*([^[:space:]]+)[[:space:]]*$ ]]; then
@@ -552,7 +557,24 @@ tbd_configured_fallback_version() {
 }
 
 tbd_local_can_read_repository() {
-  command -v tbd &> /dev/null && tbd config get tbd_format >/dev/null 2>&1
+  local checkout_format common_dir line
+  command -v tbd &> /dev/null || return 1
+  checkout_format=$(tbd config get tbd_format 2>/dev/null) || return 1
+  common_dir=.git
+  if [ -f .git ]; then
+    common_dir=$(git rev-parse --git-common-dir 2>/dev/null) || return 1
+  fi
+  if [ -f "$common_dir/tbd/layout.yml" ]; then
+    while IFS= read -r line; do
+      if [[ $line =~ ^tbd_format:[[:space:]]*(f[0-9]+)[[:space:]]*$ ]]; then
+        if [[ \${BASH_REMATCH[1]} > $checkout_format ]]; then
+          tbd config get tbd_format --effective >/dev/null 2>&1 || return 1
+        fi
+        break
+      fi
+    done < "$common_dir/tbd/layout.yml"
+  fi
+  return 0
 }
 
 TBD_FALLBACK_COOL_OFF_DAYS=${TBD_FALLBACK_COOL_OFF_DAYS}
@@ -2371,11 +2393,14 @@ class SetupDefaultHandler extends BaseCommand {
       // every setup, including same-format upgrades where no migration fires.
       const setupVersionChanged =
         config.tbd_version !== VERSION || config.tbd_upgrades.at(-1)?.version !== VERSION;
+      const { sharedLayoutPath } = await resolveSharedTbdPaths(projectDir);
       const stamped = stampSetupVersion(config, {
+        effectiveFormat: await readEffectiveFormat(sharedLayoutPath, config),
         version: VERSION,
         fallbackVersion: PINNED_NPM_VERSION,
       });
-      // The stamp keeps a newer recorded pin, so compare against what it wrote.
+      // The stamp may keep the recorded pin or record one that reads the repository's
+      // format rather than this build's, so compare against what it wrote.
       const fallbackVersionChanged = stamped.tbd_fallback_version !== config.tbd_fallback_version;
       const configStamped = stamped !== config;
 
@@ -2384,7 +2409,7 @@ class SetupDefaultHandler extends BaseCommand {
           this.output.dryRun('Would update .tbd/config.yml', {
             migrated,
             version: VERSION,
-            fallbackVersion: PINNED_NPM_VERSION,
+            fallbackVersion: stamped.tbd_fallback_version,
             ghCliChanged,
           });
         }
@@ -2781,7 +2806,14 @@ class SetupDefaultHandler extends BaseCommand {
     const colors = this.output.getColors();
 
     // 1. Create .tbd/ directory with config.yml
-    const config = await initConfig(cwd, VERSION, prefix, PINNED_NPM_VERSION);
+    const sharedPaths = await resolveSharedTbdPaths(cwd);
+    const config = await initConfig(
+      cwd,
+      VERSION,
+      prefix,
+      PINNED_NPM_VERSION,
+      sharedPaths.sharedLayoutPath,
+    );
     console.log(`  ${colors.success('✓')} Created .tbd/config.yml`);
 
     // 2. Create/update .tbd/.gitignore (idempotent)
@@ -2849,8 +2881,7 @@ class SetupDefaultHandler extends BaseCommand {
       // lock so concurrent agents from sibling worktrees cannot race init.
       await withSharedDataSyncLock(cwd, async () => {
         await initWorktree(cwd);
-        const sharedPaths = await resolveSharedTbdPaths(cwd);
-        await writeCommonDirLayout(sharedPaths, config);
+        await ensureCommonDirLayout(sharedPaths, config);
       });
 
       // Verify worktree health after creation (prevents silent failures)

@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { mergeIssues } from '../src/file/git.js';
+import { initConfig } from '../src/file/config.js';
 import { readIssue, writeIssue } from '../src/file/storage.js';
 import { importFromWorkspace, saveToWorkspace } from '../src/file/workspace.js';
 import { recordReviewTransition } from '../src/lib/issue-review.js';
@@ -29,6 +30,7 @@ let live: string;
 let workspace: string;
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'tbd-review-workspace-'));
+  await initConfig(root, '0.12.1', 'test');
   live = join(root, 'live');
   workspace = join(root, 'workspace');
   for (const dir of [live, workspace]) {

@@ -91,6 +91,16 @@ export function isLayoutAheadOfConfig(layout: CommonDirLayout, config: Config): 
   );
 }
 
+/** The format a launcher needs to read both this checkout and its shared data. */
+export async function readEffectiveFormat(layoutPath: string, config: Config): Promise<string> {
+  const layout = await readCommonDirLayout(layoutPath);
+  if (!layout || isLayoutUpgradeable(layout, config)) {
+    return config.tbd_format;
+  }
+  validateCommonDirLayout(layout, config);
+  return layout.tbd_format;
+}
+
 /**
  * Validate that common-dir layout metadata matches the checkout config.
  */
