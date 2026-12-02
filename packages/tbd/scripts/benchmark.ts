@@ -2,22 +2,34 @@
 /**
  * Performance benchmark for tbd.
  *
+ * Times the published entry point, dist/bin-bootstrap.cjs, which enables Node's compile
+ * cache before it loads dist/bin.mjs. Build first.
+ *
  * Measures:
  * 1. Startup time (--version, --help) - pure CLI initialization cost
  * 2. Command performance with 5K issues - tests scaling behavior
- * 3. Native-comment transition classification with 50K valid records
+ * 3. Native-comment transition classification with 50K valid records (in process)
+ *
+ * Each round runs every command once, `node -e 0` included, so load on a shared machine
+ * affects all of them alike. For each command it prints the median wall time over the
+ * timed rounds and that median minus the `node -e 0` median, which is the cost tbd
+ * adds to starting Node. Nothing is compared with a fixed target: wall time on a shared
+ * machine measures contention as much as the code. The run fails only on a wrong
+ * result: a command that exits nonzero, a repository that does not list every generated
+ * issue, or an invalid native-comment plan.
  *
  * For detailed profiling analysis, see:
  * docs/project/research/current/research-cli-startup-performance.md
  *
- * Usage: pnpm bench
+ * Usage: pnpm build && pnpm bench
  */
 
-import { mkdtemp, rm, mkdir } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { writeFile } from 'atomically';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 import { buildDataSyncInventory } from '../src/file/data-sync-inventory.js';
@@ -32,135 +44,121 @@ const execFileAsync = promisify(execFile);
 // Configuration
 const ISSUE_COUNT = 5000;
 const NATIVE_COMMENT_COUNT = 50_000;
-const STARTUP_TARGET_MS = 100; // Target for --version, --help
-const COMMAND_TARGET_MS = 500; // Target for commands with 5K issues
-const NATIVE_COMMENT_TRANSITION_TARGET_MS = 2000;
+const WARMUP_ROUNDS = 2;
+const TIMED_ROUNDS = 15;
+const BOOTSTRAP_PATH = fileURLToPath(new URL('../dist/bin-bootstrap.cjs', import.meta.url));
+// `list --all` prints a line per issue; execFile's 1 MB default could cut it off.
+const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
 
-interface BenchResult {
+/** One process to time: `node -e 0` or a tbd command. */
+interface BenchCase {
   name: string;
-  duration: number;
-  target: number;
-  passed: boolean;
+  /** Arguments to the node executable. */
+  nodeArgs: string[];
 }
 
-async function setupRepo(dir: string): Promise<void> {
-  // Initialize git repo
-  await execFileAsync('git', ['init', '--initial-branch=main'], { cwd: dir });
-  await execFileAsync('git', ['config', 'user.email', 'bench@test.com'], { cwd: dir });
-  await execFileAsync('git', ['config', 'user.name', 'Benchmark'], { cwd: dir });
-  await execFileAsync('git', ['config', 'commit.gpgsign', 'false'], { cwd: dir });
+const NODE_BASELINE: BenchCase = { name: 'node -e 0', nodeArgs: ['-e', '0'] };
 
-  // Create .tbd structure
-  const tbdDir = join(dir, '.tbd');
-  const issuesDir = join(tbdDir, 'issues');
-  await mkdir(issuesDir, { recursive: true });
+async function runNode(nodeArgs: string[], cwd: string): Promise<string> {
+  try {
+    const { stdout } = await execFileAsync(process.execPath, nodeArgs, {
+      cwd,
+      env: { ...process.env, NO_COLOR: '1' },
+      maxBuffer: MAX_OUTPUT_BYTES,
+    });
+    return stdout;
+  } catch (error) {
+    const stderr = (error as { stderr?: string }).stderr ?? '';
+    throw new Error(`node ${nodeArgs.join(' ')} failed: ${String(error)}\n${stderr}`);
+  }
+}
 
-  // Write config
-  await writeFile(
-    join(tbdDir, 'config.yml'),
-    `tbd_version: "0.1.0"
-sync:
-  branch: tbd-sync
-  remote: origin
-display:
-  id_prefix: bd
-settings:
-  auto_sync: false
-`,
-  );
+function tbdCase(args: string[]): BenchCase {
+  return { name: args.join(' '), nodeArgs: [BOOTSTRAP_PATH, ...args] };
+}
 
-  // Generate issues
-  console.log(`Generating ${ISSUE_COUNT} issues...`);
+/** A git repository initialized by the CLI, holding ISSUE_COUNT imported issues. */
+async function setupRepo(workDir: string): Promise<string> {
+  const repoDir = join(workDir, 'repo');
+  await mkdir(repoDir);
+  await execFileAsync('git', ['init', '--quiet', '--initial-branch=main'], { cwd: repoDir });
+  await execFileAsync('git', ['config', 'user.email', 'bench@test.com'], { cwd: repoDir });
+  await execFileAsync('git', ['config', 'user.name', 'Benchmark'], { cwd: repoDir });
+  await execFileAsync('git', ['config', 'commit.gpgsign', 'false'], { cwd: repoDir });
+  await execFileAsync('git', ['commit', '--quiet', '--allow-empty', '-m', 'init'], {
+    cwd: repoDir,
+  });
+  await runNode([BOOTSTRAP_PATH, 'init', '--prefix=bench'], repoDir);
+
+  console.log(`Importing ${ISSUE_COUNT} issues...`);
   const now = new Date().toISOString();
   const statuses = ['open', 'closed', 'in_progress', 'blocked', 'deferred'];
   const kinds = ['bug', 'feature', 'task', 'epic', 'chore'];
   const labels = ['frontend', 'backend', 'api', 'database', 'security', 'performance', 'ux'];
-
+  const lines: string[] = [];
   for (let i = 0; i < ISSUE_COUNT; i++) {
-    const id = `is-${i.toString().padStart(26, '0')}`;
-    const status = statuses[i % statuses.length];
-    const kind = kinds[i % kinds.length];
-    const priority = i % 5;
-    const issueLabels = [labels[i % labels.length], labels[(i + 1) % labels.length]];
-
-    const content = `---
-type: is
-id: ${id}
-version: 1
-title: "Test issue ${i}: Performance benchmark issue"
-description: |
-  This is a test issue for benchmarking purposes.
-  It contains some description text to simulate real issues.
-kind: ${kind}
-status: ${status}
-priority: ${priority}
-assignee: null
-labels:
-  - ${issueLabels[0]}
-  - ${issueLabels[1]}
-dependencies: []
-parent_id: null
-due_date: null
-deferred_until: null
-created_by: benchmark
-created_at: "${now}"
-updated_at: "${now}"
-closed_at: null
-close_reason: null
----
-
-## Notes
-
-This is a benchmark issue for performance testing.
-`;
-    await writeFile(join(issuesDir, `${id}.md`), content);
-
-    if ((i + 1) % 1000 === 0) {
-      console.log(`  Created ${i + 1} issues...`);
-    }
+    const status = statuses[i % statuses.length]!;
+    lines.push(
+      JSON.stringify({
+        id: `bd-${i}`,
+        title: `Test issue ${i}: Performance benchmark issue`,
+        description:
+          'This is a test issue for benchmarking purposes.\n' +
+          'It contains some description text to simulate real issues.',
+        status,
+        priority: i % 5,
+        issue_type: kinds[i % kinds.length],
+        labels: [labels[i % labels.length], labels[(i + 1) % labels.length]],
+        created_at: now,
+        updated_at: now,
+        ...(status === 'closed' ? { closed_at: now } : {}),
+      }),
+    );
   }
-
-  // Initial commit
-  await execFileAsync('git', ['add', '.'], { cwd: dir });
-  await execFileAsync('git', ['commit', '-m', 'Initial benchmark setup'], { cwd: dir });
+  const beadsFile = join(workDir, 'issues.jsonl');
+  await writeFile(beadsFile, `${lines.join('\n')}\n`);
+  await runNode([BOOTSTRAP_PATH, 'import', beadsFile], repoDir);
+  return repoDir;
 }
 
-async function runBenchmark(
-  name: string,
-  dir: string,
-  args: string[],
-  target: number,
-  iterations = 3,
-): Promise<BenchResult> {
-  const binPath = join(process.cwd(), 'dist', 'bin.mjs');
-  const times: number[] = [];
-
-  for (let i = 0; i < iterations; i++) {
-    const start = performance.now();
-    try {
-      await execFileAsync('node', [binPath, ...args], {
-        cwd: dir,
-        env: { ...process.env, NO_COLOR: '1' },
-      });
-    } catch {
-      // Some commands may fail, that's ok for benchmarking
-    }
-    times.push(performance.now() - start);
+/** Return the display ID of one issue, after checking that every issue is listed. */
+async function checkImportedIssues(repoDir: string): Promise<string> {
+  const issues = JSON.parse(
+    await runNode([BOOTSTRAP_PATH, '--json', 'list', '--all'], repoDir),
+  ) as { id: string }[];
+  if (issues.length !== ISSUE_COUNT) {
+    throw new Error(`Expected ${ISSUE_COUNT} issues in the benchmark repo, found ${issues.length}`);
   }
-
-  // Use median to exclude outliers
-  times.sort((a, b) => a - b);
-  const duration = times[Math.floor(times.length / 2)] ?? 0;
-
-  return {
-    name,
-    duration,
-    target,
-    passed: duration < target,
-  };
+  return issues[0]!.id;
 }
 
-function runNativeCommentTransitionBenchmark(): BenchResult {
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
+}
+
+/**
+ * Run every case once per round, starting each round one case later so no case is
+ * always first, and return the median wall time of the timed rounds for each case.
+ */
+async function timeCases(cases: BenchCase[], cwd: string): Promise<Map<string, number>> {
+  const samples = new Map<string, number[]>(cases.map((c) => [c.name, []]));
+  for (let round = 0; round < WARMUP_ROUNDS + TIMED_ROUNDS; round++) {
+    for (let i = 0; i < cases.length; i++) {
+      const benchCase = cases[(round + i) % cases.length]!;
+      const start = performance.now();
+      await runNode(benchCase.nodeArgs, cwd);
+      const elapsed = performance.now() - start;
+      if (round >= WARMUP_ROUNDS) {
+        samples.get(benchCase.name)!.push(elapsed);
+      }
+    }
+  }
+  return new Map([...samples].map(([name, times]) => [name, median(times)]));
+}
+
+function runNativeCommentTransitionBenchmark(): number {
   const inputs = Array.from({ length: NATIVE_COMMENT_COUNT }, (_, index) => {
     const id = asInternalCommentId(`cm-${index.toString().padStart(26, '0')}`);
     const comment: NativeComment = {
@@ -187,114 +185,67 @@ function runNativeCommentTransitionBenchmark(): BenchResult {
   if (plan.status !== 'clean' || plan.decisions.size !== NATIVE_COMMENT_COUNT) {
     throw new Error('Native-comment transition benchmark produced an invalid plan');
   }
+  return duration;
+}
 
-  return {
-    name: `comments (${NATIVE_COMMENT_COUNT.toLocaleString('en-US')})`,
-    duration,
-    target: NATIVE_COMMENT_TRANSITION_TARGET_MS,
-    passed: duration < NATIVE_COMMENT_TRANSITION_TARGET_MS,
-  };
+function formatMs(ms: number): string {
+  return `${ms.toFixed(0).padStart(6)} ms`;
 }
 
 async function main(): Promise<void> {
   console.log('tbd Performance Benchmark');
-  console.log('='.repeat(50));
+  console.log('='.repeat(60));
+  console.log(`Node ${process.version}, timing ${BOOTSTRAP_PATH}`);
   console.log();
 
-  // Create temp directory
   const tempDir = await mkdtemp(join(tmpdir(), 'tbd-bench-'));
   console.log(`Working directory: ${tempDir}`);
   console.log();
 
   try {
-    // Setup repo with issues
-    await setupRepo(tempDir);
+    const repoDir = await setupRepo(tempDir);
+    const showId = await checkImportedIssues(repoDir);
     console.log();
 
-    const results: BenchResult[] = [];
-
-    console.log('Running benchmarks...');
-    console.log();
-
-    // Warm up (exclude from results)
-    await runBenchmark('warmup', tempDir, ['--version'], STARTUP_TARGET_MS);
-
-    // Startup benchmarks
-    console.log(`Startup (target: <${STARTUP_TARGET_MS}ms):`);
-    results.push(await runBenchmark('--version', tempDir, ['--version'], STARTUP_TARGET_MS));
-    results.push(await runBenchmark('--help', tempDir, ['--help'], STARTUP_TARGET_MS));
-    console.log();
-
-    // Command benchmarks
-    console.log(`Commands with ${ISSUE_COUNT} issues (target: <${COMMAND_TARGET_MS}ms):`);
-    results.push(await runBenchmark('list --all', tempDir, ['list', '--all'], COMMAND_TARGET_MS));
-    results.push(
-      await runBenchmark(
-        'list --status=open',
-        tempDir,
-        ['list', '--status', 'open'],
-        COMMAND_TARGET_MS,
-      ),
+    const cases = [
+      NODE_BASELINE,
+      tbdCase(['--version']),
+      tbdCase(['--help']),
+      tbdCase(['list', '--all']),
+      tbdCase(['list', '--status', 'open']),
+      tbdCase(['list', '--limit', '10']),
+      tbdCase(['show', showId]),
+      tbdCase(['search', 'benchmark']),
+      tbdCase(['stats']),
+      tbdCase(['status']),
+      tbdCase(['doctor']),
+    ];
+    console.log(
+      `Running ${WARMUP_ROUNDS} warm-up and ${TIMED_ROUNDS} timed rounds of ` +
+        `${cases.length} commands (${ISSUE_COUNT} issues)...`,
     );
-    results.push(
-      await runBenchmark('list --limit=10', tempDir, ['list', '--limit', '10'], COMMAND_TARGET_MS),
-    );
-    results.push(
-      await runBenchmark(
-        'show',
-        tempDir,
-        ['show', 'is-00000000000000000000000001'],
-        COMMAND_TARGET_MS,
-      ),
-    );
-    results.push(await runBenchmark('search', tempDir, ['search', 'benchmark'], COMMAND_TARGET_MS));
-    results.push(await runBenchmark('stats', tempDir, ['stats'], COMMAND_TARGET_MS));
-    results.push(await runBenchmark('status', tempDir, ['status'], COMMAND_TARGET_MS));
-    results.push(await runBenchmark('doctor', tempDir, ['doctor'], COMMAND_TARGET_MS));
-    console.log();
+    const medians = await timeCases(cases, repoDir);
+    const baseline = medians.get(NODE_BASELINE.name)!;
 
     console.log(
-      `Native comments (${NATIVE_COMMENT_COUNT.toLocaleString('en-US')} records, ` +
-        `target: <${NATIVE_COMMENT_TRANSITION_TARGET_MS}ms):`,
+      `Native comments (${NATIVE_COMMENT_COUNT.toLocaleString('en-US')} records, in process)...`,
     );
-    results.push(runNativeCommentTransitionBenchmark());
+    const nativeCommentMs = runNativeCommentTransitionBenchmark();
 
-    // Print results
     console.log();
-    console.log('Results:');
-    console.log('-'.repeat(50));
-
-    let allPassed = true;
-    for (const result of results) {
-      const status = result.passed ? '✓' : '✗';
-      const color = result.passed ? '\x1b[32m' : '\x1b[31m';
-      const reset = '\x1b[0m';
-      console.log(
-        `${color}${status}${reset} ${result.name.padEnd(20)} ${result.duration.toFixed(0).padStart(6)}ms`,
-      );
-      if (!result.passed) {
-        allPassed = false;
-      }
+    console.log(
+      `${'Command'.padEnd(28)}${'median'.padStart(9)}  ${'above node -e 0'.padStart(15)}`,
+    );
+    console.log('-'.repeat(60));
+    for (const benchCase of cases) {
+      const value = medians.get(benchCase.name)!;
+      const above = benchCase === NODE_BASELINE ? '' : formatMs(value - baseline).padStart(15);
+      console.log(`${benchCase.name.slice(0, 27).padEnd(28)}${formatMs(value)}  ${above}`);
     }
-
-    console.log('-'.repeat(50));
-
-    // Summary statistics
-    const startupResults = results.filter((r) => r.target === STARTUP_TARGET_MS);
-    const commandResults = results.filter((r) => r.target === COMMAND_TARGET_MS);
-
-    const startupAvg = startupResults.reduce((s, r) => s + r.duration, 0) / startupResults.length;
-    const commandAvg = commandResults.reduce((s, r) => s + r.duration, 0) / commandResults.length;
-
-    console.log(`Startup avg:  ${startupAvg.toFixed(0)}ms`);
-    console.log(`Command avg:  ${commandAvg.toFixed(0)}ms`);
-    console.log();
-
-    if (allPassed) {
-      console.log('\x1b[32m✓ All benchmarks passed!\x1b[0m');
-    } else {
-      console.log('\x1b[33m⚠ Some benchmarks exceeded target\x1b[0m');
-    }
+    console.log('-'.repeat(60));
+    console.log(
+      `${`comments (${NATIVE_COMMENT_COUNT.toLocaleString('en-US')})`.padEnd(28)}${formatMs(nativeCommentMs)}`,
+    );
   } finally {
     console.log();
     console.log('Cleaning up...');
@@ -302,4 +253,7 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch(console.error);
+main().catch((error: unknown) => {
+  console.error(error);
+  process.exitCode = 1;
+});

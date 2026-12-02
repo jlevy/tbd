@@ -292,7 +292,7 @@ class DocsShowHandler extends BaseCommand {
         }
         const combined = bundled.map((b) => b.content).join('\n\n');
         if (shouldUseInteractiveOutput(this.ctx)) {
-          await paginateOutput(renderMarkdown(combined, this.ctx.color), true);
+          await paginateOutput(await renderMarkdown(combined, this.ctx.color), true);
         } else {
           console.log(combined);
         }
@@ -413,7 +413,7 @@ class DocsShowHandler extends BaseCommand {
       }
       const combined = resolvedDocs.map((m) => m.content).join('\n\n');
       if (shouldUseInteractiveOutput(this.ctx)) {
-        await paginateOutput(renderMarkdown(combined, this.ctx.color), true);
+        await paginateOutput(await renderMarkdown(combined, this.ctx.color), true);
       } else {
         console.log(combined);
       }
@@ -549,7 +549,7 @@ class DocsShowHandler extends BaseCommand {
       }
 
       if (shouldUseInteractiveOutput(this.ctx)) {
-        const rendered = renderMarkdown(content, this.ctx.color);
+        const rendered = await renderMarkdown(content, this.ctx.color);
         await paginateOutput(rendered, true);
       } else {
         console.log(content);

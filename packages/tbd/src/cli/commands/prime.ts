@@ -462,7 +462,7 @@ class PrimeHandler extends BaseCommand {
 
     // Output with interactive formatting (colors, pagination) when appropriate
     if (shouldUseInteractiveOutput(this.ctx)) {
-      const rendered = renderMarkdown(markdownContent, this.ctx.color);
+      const rendered = await renderMarkdown(markdownContent, this.ctx.color);
       await paginateOutput(rendered, true);
     } else {
       console.log(markdownContent);
@@ -478,7 +478,7 @@ class PrimeHandler extends BaseCommand {
 
     // Abbreviated skill content with interactive formatting
     if (shouldUseInteractiveOutput(this.ctx)) {
-      console.log(renderMarkdown(BRIEF_SKILL_CONTENT, this.ctx.color));
+      console.log(await renderMarkdown(BRIEF_SKILL_CONTENT, this.ctx.color));
     } else {
       console.log(BRIEF_SKILL_CONTENT);
     }
@@ -498,7 +498,7 @@ class PrimeHandler extends BaseCommand {
 
     // Value proposition with interactive formatting
     if (shouldUseInteractiveOutput(this.ctx)) {
-      console.log(renderMarkdown(VALUE_PROPOSITION, this.ctx.color));
+      console.log(await renderMarkdown(VALUE_PROPOSITION, this.ctx.color));
     } else {
       console.log(VALUE_PROPOSITION);
     }
