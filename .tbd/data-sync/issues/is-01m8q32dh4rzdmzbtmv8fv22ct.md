@@ -5,18 +5,20 @@ title: "Linear: project review: pending to the in_review slot (outbound only)"
 kind: task
 status: open
 priority: 2
-version: 8
+version: 9
 spec_path: docs/project/specs/active/plan-2026-11-30-decision-beads-and-review-state.md
 delegate: claude-code@vm
 labels: []
 dependencies:
   - type: blocks
     target: is-01m8q32gv88t4vm3c2gskxbnrv
+  - type: blocks
+    target: is-01m8vzt3np98k0q28j57gc5akf
 parent_id: is-01m8q32gv88t4vm3c2gskxbnrv
 hold: null
 hold_until: null
 created_at: 2026-11-30T20:41:46.788Z
-updated_at: 2026-11-30T21:03:58.155Z
+updated_at: 2026-12-02T19:05:39.833Z
 started_at: 2026-11-30T21:01:28.585Z
 ---
 Spec Open Question 1 (Linear review mapping). Decide inbound semantics, then project review: pending to the in_review slot. See notes.
