@@ -5,7 +5,7 @@ title: "Phase 1: Review state and kind consolidation (f08, no bump)"
 kind: epic
 status: open
 priority: 1
-version: 14
+version: 15
 spec_path: docs/project/specs/active/plan-2026-11-30-decision-beads-and-review-state.md
 labels: []
 dependencies:
@@ -25,7 +25,8 @@ child_order_hints:
   - is-01m8tr86rjwdzjmf05272r41n8
   - is-01m8tr88451acf1wndt0p65qew
   - is-01m8tr8n3zc8a0gb5sxxm2hz1x
+  - is-01m8vzsee7sykbxdy93ktmjye9
 created_at: 2026-11-30T20:41:43.636Z
-updated_at: 2026-12-02T06:49:54.559Z
+updated_at: 2026-12-02T18:20:39.239Z
 ---
 Spec section Implementation Plan / Phase 1. One PR, on the spec branch.
