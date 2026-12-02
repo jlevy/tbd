@@ -561,22 +561,22 @@ Usage: tbd config [options] [command]
 Manage configuration
 
 Options:
-  -h, --help         display help for command
+  -h, --help           display help for command
 
 Global Options:
-  --version          Show version number
-  --dry-run          Show what would be done without making changes
-  --verbose          Enable verbose output
-  --quiet            Suppress non-essential output
-  --json             Output as JSON
-  --color <when>     Colorize output: auto, always, never (default: "auto")
-  --debug            Show internal IDs alongside public IDs for debugging
+  --version            Show version number
+  --dry-run            Show what would be done without making changes
+  --verbose            Enable verbose output
+  --quiet              Suppress non-essential output
+  --json               Output as JSON
+  --color <when>       Colorize output: auto, always, never (default: "auto")
+  --debug              Show internal IDs alongside public IDs for debugging
 
 Commands:
-  show               Show all configuration
-  set <key> <value>  Set a configuration value
-  get <key>          Get a configuration value
-  help [command]     display help for command
+  show                 Show all configuration
+  set <key> <value>    Set a configuration value
+  get [options] <key>  Get a configuration value
+  help [command]       display help for command
 
 IMPORTANT:
   Agents unfamiliar with tbd should run `tbd prime` for full workflow context.

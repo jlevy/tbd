@@ -55,7 +55,7 @@ class ReadmeHandler extends BaseCommand {
 
     // Output the README with Markdown colorization and pagination for interactive
     if (shouldUseInteractiveOutput(this.ctx)) {
-      const rendered = renderMarkdown(content, this.ctx.color);
+      const rendered = await renderMarkdown(content, this.ctx.color);
       await paginateOutput(rendered, true);
     } else {
       console.log(content);

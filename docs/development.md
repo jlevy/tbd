@@ -281,6 +281,21 @@ pnpm test:coverage
 pnpm --filter get-tbd test:watch
 ```
 
+CI runs the vitest suite in shards on macOS and Windows (`vitest run --shard=N/M`).
+`packages/tbd/tests/shard-sequencer.ts` splits them by the per-file durations in
+`packages/tbd/tests/shard-weights.json` rather than by file count.
+A file missing from the weights gets the median weight, so a new test file always runs;
+it may only be placed less evenly.
+Regenerate the weights when slow test files (those that spawn the CLI or git) are added,
+removed, or substantially changed, from a full unsharded run on Linux (vitest writes the
+report even when a test fails):
+
+```bash
+cd packages/tbd
+pnpm exec vitest run --reporter=json --outputFile=tmp/vitest-report.json
+pnpm generate:shard-weights tmp/vitest-report.json
+```
+
 ### Formatting and Linting
 
 ```bash

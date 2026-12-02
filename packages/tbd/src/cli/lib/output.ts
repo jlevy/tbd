@@ -7,7 +7,6 @@
 import pc from 'picocolors';
 import type { Command } from 'commander';
 import { marked } from 'marked';
-import { markedTerminal } from 'marked-terminal';
 import { spawn } from 'node:child_process';
 
 import type { CommandContext, ColorOption } from './context.js';
@@ -197,13 +196,25 @@ export function createColors(colorOption: ColorOption) {
  * @param colorOption - Color option to determine if colors should be enabled
  * @returns Rendered string (colorized or plain)
  */
-export function renderMarkdown(content: string, colorOption: ColorOption = 'auto'): string {
+export async function renderMarkdown(
+  content: string,
+  colorOption: ColorOption = 'auto',
+): Promise<string> {
   const useColors = shouldColorize(colorOption);
 
   if (!useColors) {
     // Return plain markdown when colors are disabled
     return content;
   }
+
+  // A deliberate dynamic import: marked-terminal brings highlight.js with every language
+  // registered at load, parse5, and emoji data. Imported statically, that was 1.9 MB of
+  // the 4 MB bin.mjs and about 60 ms of CPU on every command (measured 2026-12-02,
+  // Node 22). Only colorized Markdown needs it. The bundler puts it in a separate chunk
+  // that imports shared code back from ./bin.mjs, which is correct only while dist/tbd
+  // launches the CLI with `import './bin.mjs'` (scripts/copy-docs.mjs) rather than a
+  // copy of it. tests/startup-bundle.test.ts keeps it off the startup path.
+  const { markedTerminal } = await import('marked-terminal');
 
   // Configure marked with terminal renderer for this parse
   // Note: @types/marked-terminal is outdated; markedTerminal returns MarkedExtension in v7+
@@ -255,10 +266,10 @@ function renderYamlFrontmatter(frontmatter: string): string {
  * @param colorOption - Color option to determine if colors should be enabled
  * @returns Rendered string (colorized or plain)
  */
-export function renderMarkdownWithFrontmatter(
+export async function renderMarkdownWithFrontmatter(
   content: string,
   colorOption: ColorOption = 'auto',
-): string {
+): Promise<string> {
   const useColors = shouldColorize(colorOption);
 
   if (!useColors) {
@@ -279,7 +290,7 @@ export function renderMarkdownWithFrontmatter(
 
   // Render body as markdown
   if (body) {
-    result += renderMarkdown(body, colorOption);
+    result += await renderMarkdown(body, colorOption);
   }
 
   return result;
