@@ -1,10 +1,10 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const GATE = join(REPO_ROOT, 'scripts', 'check-workflow-timeouts.mjs');
@@ -26,6 +26,7 @@ function runGate(directory?: string): { status: number; output: string } {
 
 function workflowDirWith(contents: Record<string, string>): string {
   const directory = mkdtempSync(join(tmpdir(), 'workflow-timeouts-'));
+  onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
   for (const [name, body] of Object.entries(contents)) {
     writeFileSync(join(directory, name), body);
   }
