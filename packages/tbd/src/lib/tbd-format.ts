@@ -209,6 +209,7 @@ export const FORMAT_HISTORY = {
       'IssueSchema accepts any nonempty kind; KNOWN_KINDS keeps the known values and order',
       'Unknown kinds render as written and take the default trait row',
       'Integration config kinds and inbound as_kind accept any kind',
+      'A decision releases dependents on its answer only with a matching approval recording the actor and time',
       'tbd create --type decision, refused on repositories below f09',
     ],
     migration:

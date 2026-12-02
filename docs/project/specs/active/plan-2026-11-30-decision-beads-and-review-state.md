@@ -301,7 +301,16 @@ Fields merge independently: with base open, one replica requesting review while 
 edits the answer yields `review: pending` with an answer nobody approved.
 Under the approval rule that record is simply blocked, as is a tracker pull of Done onto
 an unanswered decision, a `tbd update --type decision` on closed work, and any hand
-edit. `tbd doctor` reports released-looking decisions whose approval does not match.
+edit. `tbd doctor` identifies decisions whose approval does not match and files with
+malformed approval or answer fields.
+A reader that needs the whole dependency graph refuses an incomplete result when it
+encounters such a file.
+
+To confirm a pending or completed decision with missing or stale approval, supply its
+current answer explicitly with `tbd update <id> --review pending --answer "…"` or
+`tbd update <id> --status closed --answer "…"`. A metadata edit cannot confirm it.
+Reject or reopen an unapproved decision before retyping it to a kind that releases on
+review or completion alone.
 
 Changing the answer of a tentative or decided decision through `tbd update --answer` is
 refused with a hint to reject or reopen it first, since the change would silently revoke
@@ -465,9 +474,11 @@ Linear:
   approves the answer in tbd.
   A pulled Done on a tentatively approved decision keeps its approval: its dependents
   were already released on that answer, and the approval still names who released them.
-  A tracker move never releases work that was not already released.
-- Decisions follow the standard selection rules and do not mirror under this
-  repository’s `kinds: [epic]` default.
+  A tracker move to Canceled or Duplicate that would release a blocked decision reports
+  a sync failure. Record the disposition in tbd before syncing again.
+- Decisions follow the standard selection rules.
+  This repository selects epics, beads with active specs, and previously linked beads.
+  A decision can therefore mirror through its spec or an existing link.
 
 ## Implementation Plan
 

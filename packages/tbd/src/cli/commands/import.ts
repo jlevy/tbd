@@ -27,6 +27,7 @@ import {
 } from '../../file/id-mapping.js';
 import { IssueStatus } from '../../lib/schemas.js';
 import type { Issue, IssueStatusType, IssueKindType, DependencyType } from '../../lib/types.js';
+import { kindAllowedOnFormat, kindFormatMessage } from '../../lib/tbd-format.js';
 import { isKnownKind } from '../../lib/kinds.js';
 import { now, normalizeTimestamp } from '../../utils/time-utils.js';
 import { readConfig, writeConfig } from '../../file/config.js';
@@ -226,9 +227,9 @@ class ImportHandler extends BaseCommand {
     // File import requires initialization
     if (file) {
       this.tbdRoot = await requireInit();
-      await withDataSyncContext(this.tbdRoot, { lock: true }, async ({ dataSyncDir }) => {
+      await withDataSyncContext(this.tbdRoot, { lock: true }, async ({ dataSyncDir, config }) => {
         this.dataSyncDir = dataSyncDir;
-        await this.importFromFile(file, options);
+        await this.importFromFile(file, options, config.tbd_format);
       });
     }
   }
@@ -487,23 +488,16 @@ class ImportHandler extends BaseCommand {
     });
   }
 
-  private async importFromFile(filePath: string, options: ImportOptions): Promise<void> {
+  private async importFromFile(
+    filePath: string,
+    options: ImportOptions,
+    format: string,
+  ): Promise<void> {
     // Check file exists
     try {
       await access(filePath);
     } catch {
       throw new NotFoundError('File', filePath);
-    }
-
-    if (this.checkDryRun('Would import issues', { file: filePath })) {
-      // For dry run, still parse and show what would happen
-      const content = await readFile(filePath, 'utf-8');
-      const lines = content
-        .trim()
-        .split('\n')
-        .filter((l) => l);
-      this.output.info(`Would import ${lines.length} issues from ${filePath}`);
-      return;
     }
 
     // Load file content
@@ -530,6 +524,18 @@ class ImportHandler extends BaseCommand {
 
     if (beadsIssues.length === 0) {
       this.output.info('No valid issues found in file');
+      return;
+    }
+
+    // Preflight every kind before changing the configured prefix, mappings, or any issue.
+    for (const bead of beadsIssues) {
+      const kind = mapKind(bead.type ?? bead.issue_type);
+      if (!kindAllowedOnFormat(kind, format)) {
+        throw new ValidationError(`${bead.id}: ${kindFormatMessage(kind, format)}`);
+      }
+    }
+    if (this.checkDryRun('Would import issues', { file: filePath })) {
+      this.output.info(`Would import ${beadsIssues.length} issues from ${filePath}`);
       return;
     }
 

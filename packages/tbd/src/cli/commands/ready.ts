@@ -10,7 +10,7 @@ import { BaseCommand } from '../lib/base-command.js';
 import { applyLimit } from '../lib/limit-utils.js';
 import { loadDataContext } from '../lib/data-context.js';
 import { requireInit, NotInitializedError, ValidationError } from '../lib/errors.js';
-import { listIssues } from '../../file/storage.js';
+import { InvalidDecisionDataError, listIssues } from '../../file/storage.js';
 import { IncompatibleFormatError } from '../../file/config.js';
 import { CommonDirLayoutError } from '../../file/common-dir-layout.js';
 import { IssueKind } from '../../lib/schemas.js';
@@ -43,7 +43,11 @@ class ReadyHandler extends BaseCommand {
     } catch (error) {
       // A format or layout refusal names its own remedy (upgrade tbd, run doctor);
       // reporting it as a missing store would send the user to `tbd init`.
-      if (error instanceof IncompatibleFormatError || error instanceof CommonDirLayoutError) {
+      if (
+        error instanceof IncompatibleFormatError ||
+        error instanceof CommonDirLayoutError ||
+        error instanceof InvalidDecisionDataError
+      ) {
         throw error;
       }
       throw new NotInitializedError('No issue store found. Run `tbd init` first.');

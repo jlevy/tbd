@@ -60,10 +60,27 @@ afterAll(async () => {
 });
 
 describe('on an f08 repository', () => {
-  it('refuses a decision, whose kind f08 clients would silently drop', () => {
+  it('refuses a decision, whose kind f08 clients would silently drop', async () => {
     expect(tbdFails(['create', 'Too early', '--type', 'decision'])).toContain(
       'needs repository format f09',
     );
+    expect(tbdFails(['create', 'Preview', '--type', 'decision', '--dry-run'])).toContain(
+      'needs repository format f09',
+    );
+    const imported = join(repo, 'mixed-kinds.jsonl');
+    await writeFile(
+      imported,
+      [
+        { id: 'dec-a100', type: 'task', title: 'Earlier valid record' },
+        { id: 'dec-a101', type: 'decision', title: 'Unsupported kind' },
+      ]
+        .map((entry) => JSON.stringify(entry))
+        .join('\n'),
+    );
+    for (const flags of [[], ['--dry-run']]) {
+      expect(tbdFails(['import', imported, ...flags])).toContain('dec-a101');
+      expect(tbd(['list', '--all', '--json'])).not.toContain('Earlier valid record');
+    }
     const task = create('A task to retype');
     expect(tbdFails(['update', task, '--type', 'decision'])).toContain(
       'needs repository format f09',
@@ -124,6 +141,25 @@ describe('on an f09 repository', () => {
       'needs an answer',
     );
     expect(show(answered).review ?? null).toBeNull();
+    expect(tbdFails(['review', 'request', answered, unanswered])).toContain(unanswered);
+    expect(show(answered).review ?? null).toBeNull();
+  });
+
+  it('closes on the edited answer from a file, ignoring supplied approval metadata', async () => {
+    const decision = create('Question in a file', '--type', 'decision');
+    tbd(['update', decision, '--answer', 'Earlier']);
+    const path = join(repo, 'edited-decision.md');
+    await writeFile(path, '---\nstatus: closed\nanswer: null\n---\n');
+    expect(tbdFails(['update', decision, '--from-file', path])).toContain('needs an answer');
+    expect(show(decision).status).toBe('open');
+    await writeFile(path, '---\nstatus: closed\nanswer: Revised\napproval: {by: wrong}\n---\n');
+    tbd(['update', decision, '--from-file', path]);
+    expect(show(decision).approval).toMatchObject({ answer: 'Revised', by: 'decider' });
+    expect(tbdFails(['update', decision, '--answer', 'New', '--dry-run'])).toContain(
+      'reject or reopen',
+    );
+    tbd(['reopen', decision]);
+    expect(show(decision).approval ?? null).toBeNull();
   });
 
   it('blocks again when an approved answer is edited outside the CLI', async () => {
@@ -134,13 +170,31 @@ describe('on an f09 repository', () => {
     expect(readyIds()).toContain(dependent);
 
     const issues = join(repo, '.git', 'tbd', 'data-sync-worktree', '.tbd', 'data-sync', 'issues');
-    const file = execFileSync('grep', ['-rl', 'title: Edited by hand', issues], {
-      encoding: 'utf-8',
-    }).split('\n')[0]!;
+    const file = join(issues, `${String(show(decision).id)}.md`);
     const text = await readFile(file, 'utf-8');
     expect(text).toMatch(/^answer: Original$/mu);
     // Only the top-level answer changes; the approval still names the original.
     await writeFile(file, text.replace(/^answer: Original$/mu, 'answer: Changed'));
     expect(readyIds()).not.toContain(dependent);
+    expect(tbdFails(['review', 'accept', decision])).toMatch(/confirm/iu);
+    expect(tbdFails(['close', decision])).toMatch(/confirm/iu);
+    expect(tbdFails(['review', 'request', decision])).toContain('confirm');
+    expect(tbdFails(['update', decision, '--review', 'pending'])).toContain('confirm');
+    expect(tbdFails(['update', decision, '--type', 'task'])).toContain('before retyping');
+    tbd(['update', decision, '--add-label', 'needs-confirmation']);
+    expect(show(decision).approval ?? null).toBeNull();
+    expect(readyIds()).not.toContain(dependent);
+    tbd(['update', decision, '--review', 'pending', '--answer', 'Changed']);
+    expect(readyIds()).toContain(dependent);
+    tbd(['review', 'accept', decision]);
+    expect(show(decision).approval).toMatchObject({ answer: 'Changed' });
+
+    const signed = await readFile(file, 'utf-8');
+    await writeFile(file, signed.replace(/^answer: Changed$/mu, 'answer: ' + 'A'.repeat(2001)));
+    try {
+      expect(tbdFails(['ready', '--json'])).toContain('Cannot read a complete issue store');
+    } finally {
+      await writeFile(file, signed);
+    }
   });
 });

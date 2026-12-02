@@ -105,6 +105,27 @@ describe('a decision releases its dependents only on an approved answer', () => 
     expect(releases(decision({ status: 'closed', closed_at: T2, ...approved('  ') }))).toBe(false);
   });
 
+  it.each([
+    ['decision', 'decision'],
+    ['task', 'decision'],
+    ['decision', 'task'],
+  ])('follows a %s duplicate through its %s canonical bead', (kind, canonicalKind) => {
+    const duplicate = decision({
+      kind,
+      status: 'closed',
+      resolution: 'duplicate',
+      duplicate_of: DEPENDENT,
+    });
+    const canonical = { ...dependent, kind: canonicalKind };
+    expect(blockerReleases(duplicate, new Map([[canonical.id, canonical]]))).toBe(false);
+    const closed = { ...canonical, status: 'closed' as const };
+    expect(blockerReleases(duplicate, new Map([[closed.id, closed]]))).toBe(
+      canonicalKind === 'task',
+    );
+    const approvedCanonical = { ...closed, ...approved('Final') };
+    expect(blockerReleases(duplicate, new Map([[closed.id, approvedCanonical]]))).toBe(true);
+  });
+
   it('releases a canceled decision with no answer: the work no longer needs one', () => {
     expect(releases(decision({ status: 'closed', closed_at: T2, resolution: 'canceled' }))).toBe(
       true,
@@ -134,15 +155,56 @@ describe('approval follows the transitions that release dependents', () => {
     ).toBeNull();
   });
 
-  it('clears approval on every write that leaves a released state, tracker pulls included', () => {
+  it('clears approval on reopening and on closing as moot or duplicate', () => {
     const pending = decision({ status: 'in_progress', review: 'pending', ...approved('B') });
     const reopened: Issue = { ...pending, status: 'open', review: null };
     recordReviewTransition(pending, reopened, T2);
     expect(reopened.approval ?? null).toBeNull();
+    for (const resolution of ['canceled', 'duplicate'] as const) {
+      const closed: Issue = { ...pending, status: 'closed', review: null, resolution };
+      recordReviewTransition(pending, closed, T2);
+      expect(closed.approval).toBeNull();
+    }
   });
 });
 
 describe('merges cannot pair an approval with an answer nobody approved', () => {
+  it('clears approval when an outbox import cannot order review and completion', () => {
+    const base = decision({ answer: 'A' });
+    const pending = decision({
+      ...approved('A'),
+      review: 'pending',
+      updated_at: T1,
+      review_changed_at: T1,
+    });
+    const closed = decision({ ...approved('A'), status: 'closed', closed_at: T2, updated_at: T2 });
+    const { merged } = mergeIssues(base, pending, closed, { baseIsApproximate: true });
+    expect(merged.status).toBe('open');
+    expect(merged.approval ?? null).toBeNull();
+    expect(releases({ ...merged, status: 'closed' })).toBe(false);
+  });
+
+  it('keeps competing direct closes and reopens from leaving an approval on open work', () => {
+    const base = decision({ ...approved('A'), status: 'closed', closed_at: T0 });
+    const open = decision({ answer: 'A', approval: null, version: 2, updated_at: T1 });
+    const changed = decision({
+      ...approved('B'),
+      status: 'closed',
+      closed_at: T2,
+      updated_at: T2,
+      version: 4,
+    });
+    for (const [ours, theirs] of [
+      [open, changed],
+      [changed, open],
+    ] as const) {
+      const { merged } = mergeIssues(base, ours, theirs);
+      expect(merged.status).toBe('open');
+      expect(merged.approval ?? null).toBeNull();
+      expect(releases({ ...merged, status: 'closed' })).toBe(false);
+    }
+  });
+
   it('blocks when one replica requests review while another edits the answer', () => {
     const base = decision({ answer: 'B', updated_at: T0 });
     const requested = decision({

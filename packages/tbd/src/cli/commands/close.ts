@@ -152,6 +152,13 @@ class CloseHandler extends BaseCommand {
               : formatDisplayId(id, mapping, config.display.id_prefix);
           const actor = (await identityFor(tbdRoot)).name;
           const storedResolution = resolution === 'completed' ? null : resolution;
+          const closedState = (issue: Issue): Issue => ({
+            ...issue,
+            status: 'closed',
+            review: null,
+            resolution: storedResolution,
+            duplicate_of: duplicateOf,
+          });
           const toMutate: typeof loaded = [];
           for (const item of loaded) {
             const displayId = this.ctx.debug
@@ -188,15 +195,11 @@ class CloseHandler extends BaseCommand {
             }
             const refusal = approveDecisionRelease(
               item.issue,
-              {
-                ...item.issue,
-                status: 'closed',
-                review: null,
-                resolution: storedResolution,
-                duplicate_of: duplicateOf,
-              },
+              closedState(item.issue),
               actor,
               now(),
+              undefined,
+              displayId,
             );
             if (refusal !== null) {
               if (ids.length === 1) {
@@ -216,13 +219,6 @@ class CloseHandler extends BaseCommand {
           // Closing normally releases dependents. A duplicate releases only through its
           // target, so closing work that was pending review as a duplicate of a bead with
           // no outcome blocks its dependents again: report them, advisory as for reopen.
-          const closedState = (issue: Issue): Issue => ({
-            ...issue,
-            status: 'closed',
-            review: null,
-            resolution: storedResolution,
-            duplicate_of: duplicateOf,
-          });
           const known = new Map(toMutate.map(({ issue }) => [issue.id, issue]));
           const chains = await loadDuplicateChains(
             dataSyncDir,
