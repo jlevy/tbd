@@ -82,6 +82,9 @@ describe('on an f08 repository', () => {
       expect(tbd(['list', '--all', '--json'])).not.toContain('Earlier valid record');
     }
     const task = create('A task to retype');
+    expect(tbdFails(['update', task, '--answer', 'Yes'])).toContain(
+      'only a decision takes an answer',
+    );
     expect(tbdFails(['update', task, '--type', 'decision'])).toContain(
       'needs repository format f09',
     );
@@ -133,7 +136,22 @@ describe('on an f09 repository', () => {
     expect(readyIds()).toContain(dependent);
   });
 
-  it('refuses a bulk review request before writing anything when one decision is unanswered', () => {
+  it('releases on a direct completed close, reblocks on reopen, and approves an explicit status update', () => {
+    const decision = create('Which implementation?', '--type', 'decision');
+    const dependent = create('Implement the choice', '--depends-on', decision);
+    tbd(['update', decision, '--answer', 'B']);
+    tbd(['close', decision]);
+    expect(show(decision).approval).toMatchObject({ answer: 'B', by: 'decider' });
+    expect(readyIds()).toContain(dependent);
+    tbd(['reopen', decision]);
+    expect(show(decision).approval ?? null).toBeNull();
+    expect(readyIds()).not.toContain(dependent);
+    tbd(['update', decision, '--status', 'closed']);
+    expect(show(decision).approval).toMatchObject({ answer: 'B', by: 'decider' });
+    expect(readyIds()).toContain(dependent);
+  });
+
+  it('refuses both bulk review commands before writing when a decision is unanswered', () => {
     const answered = create('Answered', '--type', 'decision');
     const unanswered = create('Unanswered', '--type', 'decision');
     tbd(['update', answered, '--answer', 'Yes']);
@@ -181,6 +199,10 @@ describe('on an f09 repository', () => {
     expect(tbdFails(['review', 'request', decision])).toContain('confirm');
     expect(tbdFails(['update', decision, '--review', 'pending'])).toContain('confirm');
     expect(tbdFails(['update', decision, '--type', 'task'])).toContain('before retyping');
+    expect(tbdFails(['update', dependent, decision, '--type', 'chore'])).toContain(
+      'before retyping',
+    );
+    expect(show(dependent).kind).toBe('task');
     tbd(['update', decision, '--add-label', 'needs-confirmation']);
     expect(show(decision).approval ?? null).toBeNull();
     expect(readyIds()).not.toContain(dependent);
@@ -197,9 +219,15 @@ describe('on an f09 repository', () => {
     expect(readyIds()).toContain(dependent);
 
     const signed = await readFile(file, 'utf-8');
-    await writeFile(file, signed.replace(/^answer: Updated$/mu, 'answer: ' + 'A'.repeat(2001)));
     try {
-      expect(tbdFails(['ready', '--json'])).toContain('Cannot read a complete issue store');
+      for (const invalid of [
+        signed.replace(/^answer: Updated$/mu, 'answer: ' + 'A'.repeat(2001)),
+        signed.replace(/^  at: .+$/mu, '  at: yesterday'),
+      ]) {
+        expect(invalid).not.toBe(signed);
+        await writeFile(file, invalid);
+        expect(tbdFails(['ready', '--json'])).toContain('Cannot read a complete issue store');
+      }
     } finally {
       await writeFile(file, signed);
     }

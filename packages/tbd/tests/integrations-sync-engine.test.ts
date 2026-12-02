@@ -875,11 +875,12 @@ describe('the sync engine', () => {
   it.each([
     { slot: 'completed', tentative: false, refused: false },
     { slot: 'completed', tentative: true, refused: false },
+    { slot: 'completed', tentative: false, refused: false, orphaned: true },
     { slot: 'canceled', tentative: false, refused: true },
     { slot: 'duplicate', tentative: false, refused: true },
   ])(
     'pulls $slot with tentative=$tentative and refuses a new release=$refused',
-    async ({ slot, tentative, refused }) => {
+    async ({ slot, tentative, refused, orphaned }) => {
       const policy = PolicyDefinitionSchema.parse({
         outbound: {
           kinds: ['decision'],
@@ -893,6 +894,9 @@ describe('the sync engine', () => {
       const decision = bead('is-01hx5zzkbkactav9wevgemmvrz', {
         kind: 'decision',
         answer: 'B: glob-only',
+        ...(orphaned
+          ? { approval: { answer: 'B: glob-only', by: 'previous', at: '2026-11-30T00:00:00.000Z' } }
+          : {}),
         ...(tentative
           ? ({
               status: 'in_progress',
@@ -920,7 +924,7 @@ describe('the sync engine', () => {
       expect(failures).toHaveLength(refused ? 1 : 0);
       const stored = await readIssue(dir, decision.id);
       expect(stored.status).toBe(refused ? linked.status : 'closed');
-      expect(stored.approval ?? null).toEqual(decision.approval ?? null);
+      expect(stored.approval ?? null).toEqual(tentative ? decision.approval : null);
       expect(readyIssueIds([stored, dependent], Date.now()).has(dependent.id)).toBe(tentative);
       if (tentative) {
         remote.state = server.states.find((state) => state.type === 'started')!;

@@ -184,6 +184,21 @@ describe('merges cannot pair an approval with an answer nobody approved', () => 
     expect(releases({ ...merged, status: 'closed' })).toBe(false);
   });
 
+  it('keeps a direct close and concurrent start from producing an active bead with closure metadata', () => {
+    const base = decision({ answer: 'A' });
+    const closed = decision({ ...approved('A'), status: 'closed', closed_at: T1, updated_at: T1 });
+    const started = decision({ answer: 'A', status: 'in_progress', updated_at: T2 });
+    for (const [ours, theirs] of [
+      [closed, started],
+      [started, closed],
+    ] as const) {
+      const { merged } = mergeIssues(base, ours, theirs);
+      expect(merged.status).toBe('in_progress');
+      expect(merged.closed_at ?? null).toBeNull();
+      expect(merged.approval ?? null).toBeNull();
+    }
+  });
+
   it('keeps competing direct closes and reopens from leaving an approval on open work', () => {
     const base = decision({ ...approved('A'), status: 'closed', closed_at: T0 });
     const open = decision({ answer: 'A', approval: null, version: 2, updated_at: T1 });
