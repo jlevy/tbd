@@ -5,11 +5,11 @@
 
 import { execFile, spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { access, mkdir, mkdtemp, readFile, readdir, rm, symlink } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
+import { promisify, stripVTControlCharacters } from 'node:util';
 
 const execFileAsync = promisify(execFile);
 const scriptDir = dirname(fileURLToPath(import.meta.url));
@@ -115,9 +115,6 @@ try {
   await execFileAsync('tar', ['-xzf', archive, '-C', temporaryDir]);
 
   const extracted = join(temporaryDir, 'package');
-  // Exercise the tarball's files while reusing this checkout's frozen-lockfile
-  // dependency tree. This avoids resolving fresh ranges during a packaging check.
-  await symlink(join(packageDir, 'node_modules'), join(extracted, 'node_modules'), 'junction');
   const bootstrap = join(extracted, 'dist', 'bin-bootstrap.cjs');
   const pagePath = join(extracted, 'dist', 'web', 'index.html');
   const manifest = JSON.parse(await readFile(join(extracted, 'package.json'), 'utf8'));
@@ -144,6 +141,24 @@ try {
     cwd: isolatedRepo,
   });
   const cliEnvironment = { ...process.env, NO_COLOR: '1' };
+  // Both launchers must reach the packed lazy renderer without a node_modules tree.
+  // A second copy of bin.mjs would run the command again when the renderer imports it.
+  for (const launcher of [bootstrap, join(extracted, 'dist', 'tbd')]) {
+    const { stdout } = await execFileAsync(
+      process.execPath,
+      [launcher, '--color=always', 'closing'],
+      {
+        cwd: isolatedRepo,
+        env: { ...process.env, FORCE_COLOR: '1' },
+      },
+    );
+    const rendered = stripVTControlCharacters(stdout);
+    invariant(rendered !== stdout, `Missing terminal colors in ${launcher}`);
+    invariant(
+      rendered.match(/session closing protocol/gi)?.length === 1,
+      `Expected one closing header from ${launcher}`,
+    );
+  }
   await execFileAsync(process.execPath, [bootstrap, 'init', '--prefix', 'qa'], {
     cwd: isolatedRepo,
     env: cliEnvironment,

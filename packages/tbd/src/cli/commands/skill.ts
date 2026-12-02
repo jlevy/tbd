@@ -69,7 +69,7 @@ class SkillHandler extends BaseCommand {
 
       // Output with interactive formatting (colors, pagination) when appropriate
       if (shouldUseInteractiveOutput(this.ctx)) {
-        const rendered = renderMarkdownWithFrontmatter(content, this.ctx.color);
+        const rendered = await renderMarkdownWithFrontmatter(content, this.ctx.color);
         await paginateOutput(rendered, true);
       } else {
         console.log(content);

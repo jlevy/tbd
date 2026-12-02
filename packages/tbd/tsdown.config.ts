@@ -41,25 +41,34 @@ export default defineConfig([
     clean: true,
   },
   // CLI binary - ESM entry (used by bootstrap)
-  // Bundle all dependencies for faster startup (no node_modules resolution at runtime)
+  // Bundle every dependency: an external import makes each command resolve and load that
+  // package from node_modules at startup. tsdown externalizes only the names listed in
+  // package.json dependencies and peerDependencies, so matching every id bundles all of
+  // them, including any added later. Node builtins stay external.
+  // tests/startup-bundle.test.ts checks the built output.
   {
     ...commonOptions,
     entry: { bin: 'src/cli/bin.ts' },
     banner: '#!/usr/bin/env node',
     clean: false,
-    noExternal: [
-      'yaml',
-      'commander',
-      'picocolors',
-      'marked',
-      'marked-terminal',
-      'atomically',
-      'ulid',
-      'github-slugger',
-      'zod',
-    ],
+    noExternal: () => true,
     // Acknowledge intentional dependency bundling (suppresses tsdown 0.20+ warning)
     inlineOnly: false,
+    // gray-matter's built-in JavaScript front-matter engine uses direct eval. tbd
+    // replaces that engine and rejects non-YAML front matter (src/utils/gray-matter.ts),
+    // so the eval is unreachable. Drop only that warning; pass all others on.
+    inputOptions: (options) => ({
+      onLog(level, log, defaultHandler) {
+        if (log.code === 'EVAL' && log.id?.replaceAll('\\', '/').includes('/gray-matter/')) {
+          return;
+        }
+        if (options.onLog) {
+          options.onLog(level, log, defaultHandler);
+        } else {
+          defaultHandler(level, log);
+        }
+      },
+    }),
   },
   // CLI bootstrap - CJS entry that enables compile cache before loading ESM
   {

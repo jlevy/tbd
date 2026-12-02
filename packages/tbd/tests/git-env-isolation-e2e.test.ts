@@ -6,12 +6,14 @@
  * and leave the other repository completely untouched.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execSync, spawnSync } from 'node:child_process';
+
+import { setupRepo } from '../scripts/benchmark.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const tbdBin = join(__dirname, '..', 'dist', 'bin.mjs');
@@ -112,6 +114,21 @@ describe('ambient GIT_DIR isolation (product)', { timeout: 120_000 }, () => {
       'utf-8',
     ).catch(() => null);
     expect(victimIdsAfter).toBe(victimIds);
+  });
+
+  it('benchmark setup leaves the calling repository refs and config untouched', async () => {
+    const refsBefore = snapshotRefs(victimRepo);
+    const configPath = join(victimRepo, '.git', 'config');
+    const configBefore = await readFile(configPath);
+    vi.stubEnv('GIT_DIR', join(victimRepo, '.git'));
+    vi.stubEnv('GIT_WORK_TREE', victimRepo);
+    try {
+      await setupRepo(workRepo, 1);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(snapshotRefs(victimRepo)).toBe(refsBefore);
+    expect(await readFile(configPath)).toEqual(configBefore);
   });
 
   it('status and docs commands resolve the cwd repository under ambient GIT_DIR', () => {
