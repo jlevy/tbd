@@ -1,5 +1,7 @@
 import { defineConfig } from 'vitest/config';
 
+import { WeightedShardSequencer } from './tests/shard-sequencer.js';
+
 // Windows GitHub Actions runners have markedly slower file I/O and process spawn,
 // so subprocess- and git-heavy setup hooks can exceed the 10s default hookTimeout
 // under parallel load. Raise the hook budget there to remove that flake class
@@ -23,6 +25,12 @@ export default defineConfig({
     // 5472ms. Raising it only on Windows keeps the tight budget everywhere it is
     // meaningful, and a genuine hang still fails rather than running forever.
     testTimeout: isWindows ? 20000 : 5000,
+    // CI runs `--shard`. Split by measured duration (tests/shard-weights.json) rather
+    // than file count, so the subprocess-heavy CLI files do not pile into one shard.
+    // See tests/shard-balance.ts.
+    sequence: {
+      sequencer: WeightedShardSequencer,
+    },
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json', 'json-summary', 'lcov', 'html'],
