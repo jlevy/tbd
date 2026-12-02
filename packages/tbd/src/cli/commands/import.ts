@@ -35,7 +35,7 @@ import {
   importFromWorkspace,
   type ImportOptions as WorkspaceImportOptions,
 } from '../../file/workspace.js';
-import { withDataSyncContext } from '../lib/data-context.js';
+import { previewDataSyncContext, withDataSyncContext } from '../lib/data-context.js';
 
 export interface ImportOptions {
   beadsDir?: string;
@@ -227,6 +227,11 @@ class ImportHandler extends BaseCommand {
     // File import requires initialization
     if (file) {
       this.tbdRoot = await requireInit();
+      if (this.ctx.dryRun) {
+        const { config } = await previewDataSyncContext(this.tbdRoot);
+        await this.importFromFile(file, options, config.tbd_format);
+        return;
+      }
       await withDataSyncContext(this.tbdRoot, { lock: true }, async ({ dataSyncDir, config }) => {
         this.dataSyncDir = dataSyncDir;
         await this.importFromFile(file, options, config.tbd_format);

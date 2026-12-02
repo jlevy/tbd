@@ -427,7 +427,13 @@ export async function commitToSyncBranch(
  * Field-level merge strategy types.
  */
 type MergeStrategy =
-  'lww' | 'union' | 'union_by_key' | 'max' | 'min_timestamp' | 'immutable' | 'namespace_merge';
+  | 'lww'
+  | 'union'
+  | 'union_by_key'
+  | 'max'
+  | 'min_timestamp'
+  | 'immutable'
+  | 'namespace_merge';
 
 /**
  * Identity field for `union_by_key` fields (f08+).
