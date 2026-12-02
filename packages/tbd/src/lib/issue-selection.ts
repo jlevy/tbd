@@ -57,11 +57,27 @@ function deferralPending(issue: Issue, now: number): boolean {
  * decision, a change in review) is what the review axis exists for. A rejection reopens
  * the blocker, which blocks again.
  *
+ * A blocker closed as a duplicate tracked the same question as its `duplicate_of`
+ * target, so it releases exactly when that target does, following a chain of duplicates.
+ * A missing target or a cycle of duplicates means no outcome exists, so it blocks.
+ * This is decided here, at read time, rather than by copying edges when the duplicate
+ * closes, so dependents added later, merges, and hand edits are all covered
+ * (tbd-design.md §7.1, Decision 8). `issueById` is the snapshot the blocker came from.
+ *
  * The one definition `tbd ready`, `tbd blocked`, and the prime summary share, so the
  * views cannot disagree about whether something is blocked.
  */
-export function blockerReleases(blocker: Issue): boolean {
-  return blocker.status === 'closed' || blocker.review === 'pending';
+export function blockerReleases(blocker: Issue, issueById: ReadonlyMap<string, Issue>): boolean {
+  const followed = new Set<string>();
+  let current: Issue | undefined = blocker;
+  while (current?.status === 'closed' && current.resolution === 'duplicate') {
+    if (current.duplicate_of == null || followed.has(current.id)) {
+      return false;
+    }
+    followed.add(current.id);
+    current = issueById.get(current.duplicate_of);
+  }
+  return current !== undefined && (current.status === 'closed' || current.review === 'pending');
 }
 
 /**
@@ -69,8 +85,8 @@ export function blockerReleases(blocker: Issue): boolean {
  *
  * A `blocks` relation is stored on the blocker and points to its blocked target.
  *
- * Ready means: open, unheld, unblocked, and nobody acting on it. Unblocked means every
- * blocker passes {@link blockerReleases}.
+ * Ready means: open, unheld, not pending review, unblocked, and nobody acting on it.
+ * Unblocked means every blocker passes {@link blockerReleases}.
  *
  * "Nobody acting" reads `delegate`, not `assignee`. The two stopped being the same
  * question when the actor axis landed: `assignee` is who is *accountable*, which in an
@@ -114,7 +130,9 @@ export function readyIssueIds(issues: Iterable<Issue>, now: number): ReadonlySet
   return new Set(
     allIssues
       .filter((issue) => {
-        if (issue.status !== 'open' || issue.delegate || issue.hold) {
+        // A bead pending review already has an outcome, and its dependents proceed on
+        // it; offering the bead itself as new work would invite redoing that outcome.
+        if (issue.status !== 'open' || issue.delegate || issue.hold || issue.review) {
           return false;
         }
         if (deferralPending(issue, now)) {
@@ -125,7 +143,7 @@ export function readyIssueIds(issues: Iterable<Issue>, now: number): ReadonlySet
           const blocker = issueById.get(blockerId);
           // Blocker ids come from this same snapshot, so the lookup cannot miss; if it
           // ever did, the edge would block.
-          return blocker !== undefined && blockerReleases(blocker);
+          return blocker !== undefined && blockerReleases(blocker, issueById);
         });
       })
       .map((issue) => issue.id),

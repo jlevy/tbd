@@ -183,6 +183,26 @@ describe('BoardState', () => {
     expect(response.state.stats.total).toBe(3);
   });
 
+  it('filters to beads pending review with the exact tbd list command', async () => {
+    const { board, setIssues } = harness();
+    const [root, child, leaf] = fixtureIssues();
+    setIssues([
+      root!,
+      { ...child!, status: 'in_progress', review: 'pending', review_changed_at: child!.updated_at },
+      leaf!,
+    ]);
+    await board.reload();
+
+    const response = board.buildBoardResponse(
+      new URLSearchParams('review=pending'),
+      stateFor(board),
+    );
+    expect(response.rows.map((row) => row.id)).toEqual(['web-kid1']);
+    expect(response.command).toBe('tbd list --review pending');
+    expect(response.commandExact).toBe(true);
+    expect(stateFor(board).stats?.pendingReview).toBe(1);
+  });
+
   it('keeps closed parents out of the default Active pretty tree', async () => {
     const { board } = harness();
     await board.reload();

@@ -30,7 +30,22 @@ import type {
   IssueReviewType,
 } from '../../lib/types.js';
 import { now } from '../../utils/time-utils.js';
-import { recordReviewTransition, reviewOutcome } from '../../lib/issue-review.js';
+import {
+  reblocksDependents,
+  recordReviewTransition,
+  reviewOutcome,
+} from '../../lib/issue-review.js';
+import {
+  impactJson,
+  impactReport,
+  loadDuplicateChains,
+  NO_IMPACT,
+  readImpactClosure,
+  renderImpact,
+  scanDuplicates,
+  type ImpactClosure,
+  type ImpactReport,
+} from '../lib/review-impact.js';
 import { formatZodError } from '../../utils/zod-error-utils.js';
 import { resolveToInternalId, type IdMapping } from '../../file/id-mapping.js';
 import { resolveSpecArg, getPathErrorMessage } from '../../lib/project-paths.js';
@@ -100,6 +115,7 @@ class UpdateHandler extends BaseCommand {
     let displayId = id;
     let didUpdate = false;
     let loneMissing = false;
+    let impact: ImpactReport = NO_IMPACT;
 
     await this.execute(async () => {
       // Resolve free-text bodies (description/notes) before the data context:
@@ -186,7 +202,51 @@ class UpdateHandler extends BaseCommand {
               : formatDisplayId(internalId, mapping, config.display.id_prefix);
           }
 
-          if (this.checkDryRun('Would update issue', { id: internalId, ...updates })) {
+          // A write that returns released work to blocking owes an impact report. It is
+          // advisory: an unreadable dependent is named in it rather than stopping the write.
+          const nextStatus = updates.status ?? issue.status;
+          const leavesClosed = issue.status === 'closed' && nextStatus !== 'closed';
+          const known = new Map([[internalId, issue]]);
+          const chains = await loadDuplicateChains(dataSyncDir, [issue], known);
+          const willReblock =
+            chains.unresolved.has(internalId) ||
+            reblocksDependents(
+              issue,
+              {
+                ...issue,
+                status: nextStatus,
+                review:
+                  nextStatus === 'closed'
+                    ? null
+                    : updates.review !== undefined
+                      ? updates.review
+                      : issue.review,
+                ...(leavesClosed ? { resolution: null, duplicate_of: null } : {}),
+              },
+              known,
+            );
+          const impactClosure = willReblock
+            ? await readImpactClosure(
+                dataSyncDir,
+                [internalId],
+                known,
+                await scanDuplicates(dataSyncDir),
+                (target) =>
+                  this.ctx.debug
+                    ? formatDebugId(target, mapping, config.display.id_prefix)
+                    : formatDisplayId(target, mapping, config.display.id_prefix),
+                'advisory',
+              )
+            : null;
+          impactClosure?.unreadable.push(...chains.unreadable);
+
+          if (
+            this.checkDryRun('Would update issue', {
+              id: internalId,
+              ...updates,
+              ...(impactClosure ? impactJson(impactReport(impactClosure, [internalId])) : {}),
+            })
+          ) {
             return;
           }
 
@@ -199,7 +259,19 @@ class UpdateHandler extends BaseCommand {
           }
           if (updates.status !== undefined) {
             issue.status = updates.status;
+            if (leavesClosed) {
+              // As in `tbd reopen`: the terminal fields exist only while the work is
+              // terminal, and the write boundary rejects a resolution on open work.
+              issue.closed_at = null;
+              issue.close_reason = null;
+              issue.resolution = null;
+              issue.duplicate_of = null;
+            }
             if (updates.status === 'closed') {
+              // As `tbd close` does: closed work records when it closed.
+              if (previous.status !== 'closed') {
+                issue.closed_at = now();
+              }
               issue.review = null;
               if (issue.hold !== undefined) {
                 issue.hold = null;
@@ -305,6 +377,9 @@ class UpdateHandler extends BaseCommand {
           recordReviewTransition(previous, issue, issue.updated_at);
 
           await writeIssue(dataSyncDir, issue, snapshot);
+          if (impactClosure !== null) {
+            impact = impactReport(impactClosure, [issue.id]);
+          }
 
           // When setting a new parent, append child to parent's child_order_hints
           if (updates.parent_id) {
@@ -369,8 +444,11 @@ class UpdateHandler extends BaseCommand {
       return;
     }
 
-    this.output.data({ id: displayId, updated: true }, () => {
+    // `at_risk` appears only when work moved on the released outcome, keeping the
+    // legacy contract for every other update.
+    this.output.data({ id: displayId, updated: true, ...impactJson(impact) }, () => {
       this.output.success(`Updated ${displayId}`);
+      renderImpact(this.output, impact, 'released outcome');
     });
   }
 
@@ -421,6 +499,7 @@ class UpdateHandler extends BaseCommand {
     const tbdRoot = await requireInit();
     const outcomes = new Map<string, BulkItemResult>();
     let results: BulkItemResult[] = [];
+    let impact: ImpactReport = NO_IMPACT;
     let wasDryRun = false;
 
     await this.execute(async () => {
@@ -479,6 +558,37 @@ class UpdateHandler extends BaseCommand {
             }
             validateReviewUpdate(issue, updates);
           }
+
+          // Bulk update cannot change status, so only `--review none` on work pending
+          // review can block dependents again. Read their closure before any write.
+          const known = new Map(loaded.map(({ internalId, issue }) => [internalId, issue]));
+          const reblocking = loaded
+            .filter(({ issue }) =>
+              reblocksDependents(
+                issue,
+                {
+                  ...issue,
+                  review: updates.review !== undefined ? updates.review : issue.review,
+                },
+                known,
+              ),
+            )
+            .map(({ internalId }) => internalId);
+          const impactClosure: ImpactClosure | null =
+            reblocking.length > 0
+              ? await readImpactClosure(
+                  dataSyncDir,
+                  reblocking,
+                  known,
+                  await scanDuplicates(dataSyncDir),
+                  (target) =>
+                    this.ctx.debug
+                      ? formatDebugId(target, mapping, config.display.id_prefix)
+                      : formatDisplayId(target, mapping, config.display.id_prefix),
+                  'advisory',
+                )
+              : null;
+          const reblocked: string[] = [];
 
           const prepareIssue = (source: Issue): Issue => {
             const issue = { ...source };
@@ -551,6 +661,7 @@ class UpdateHandler extends BaseCommand {
             this.checkDryRun(`Would update ${loaded.length} issues`, {
               ids: loaded.map((r) => r.internalId),
               ...updates,
+              ...(impactClosure ? impactJson(impactReport(impactClosure, reblocking)) : {}),
             })
           ) {
             wasDryRun = true;
@@ -580,8 +691,14 @@ class UpdateHandler extends BaseCommand {
               continue;
             }
             outcomes.set(input, { id: displayId, action: 'updated', ok: true });
+            if (reblocking.includes(internalId)) {
+              reblocked.push(internalId);
+            }
           }
 
+          if (impactClosure !== null && reblocked.length > 0) {
+            impact = impactReport(impactClosure, reblocked);
+          }
           results = orderedResults(orderedInputs, outcomes);
         },
       );
@@ -590,7 +707,16 @@ class UpdateHandler extends BaseCommand {
     if (wasDryRun || results.length === 0) {
       return;
     }
-    emitBulkSummary(this.output, results, { verb: 'Updated', skippedNote: 'unchanged' });
+    emitBulkSummary(this.output, results, {
+      verb: 'Updated',
+      skippedNote: 'unchanged',
+      extra: {
+        json: impactJson(impact),
+        render: () => {
+          renderImpact(this.output, impact, 'released outcome');
+        },
+      },
+    });
 
     // Partial application is reported above; name every failed write on stderr
     // (visible under --quiet too) and exit non-zero.

@@ -483,10 +483,32 @@ Options:
 
 Closing clears `review`: closing is the sign-off.
 
+Closing as `duplicate` writes nothing to the `--duplicate-of` bead.
+The duplicate tracked the same question, so the work it blocks waits for that bead’s
+outcome: it stays blocked until the `duplicate_of` bead closes or is pending review,
+following a chain of duplicates.
+A missing `duplicate_of` bead, or a cycle of duplicates, keeps the work blocked.
+`close --as duplicate` refuses a close that would wait on itself: a bead named as its
+own duplicate, a target whose duplicate chain leads back to it, or a target the bead
+blocks, directly or through other work.
+Closing work that was pending review as a duplicate of a bead with no outcome blocks its
+dependents again, and `close` lists the work at risk as `reopen` does.
+Closing as `canceled` releases the work it blocks, since that work no longer needs an
+outcome. The design doc records why (§7.1, Decision 8).
+
 ### reopen
 
 Reopen one or more closed issues — see **Bulk operations and the output contract**
 below.
+
+Reopening work that had released its dependents blocks them again, so `reopen` lists
+each reachable dependent already `in_progress` or `closed` (`at_risk` in `--json`,
+present only when nonempty; `--dry-run` previews it).
+`tbd update --status` and `tbd update --review none` print the same report when they
+return released work to blocking.
+The report is advisory for these commands: a dependent record it cannot read is named in
+a warning and in `at_risk_unreadable`, and the write proceeds; run `tbd doctor` to
+repair it.
 
 ```bash
 tbd reopen proj-a7k2                          # Reopen issue
@@ -540,6 +562,7 @@ tbd list --review=pending                            # The review queue
   It also lists every dependent reachable through `blocks` edges that is already
   `in_progress` or `closed`, since that work may have built on the rejected outcome
   (`at_risk` in `--json` output).
+  The walk does not continue past an unstarted dependent, which never used the outcome.
 
 All three accept multiple IDs and `--ignore-missing`. A bead in the wrong state for the
 verb (closed, already pending, or not pending) is reported and skipped.
@@ -628,9 +651,12 @@ per-command auto-sync.
 
 ### ready
 
-List issues ready to work on: `status` is open, no `delegate` or `hold` is set, any
-`deferred_until` has elapsed, and every blocker targeting the bead is closed or has
-`review: pending`. `assignee` records accountability and does not affect readiness.
+List issues ready to work on: `status` is open, no `delegate` or `hold` is set, the bead
+is not itself pending review, any `deferred_until` has elapsed, and every blocker
+targeting the bead has released it.
+A blocker releases when it is closed or has `review: pending`; a blocker closed as a
+duplicate releases only when its `duplicate_of` bead does (see `close`). `assignee`
+records accountability and does not affect readiness.
 
 ```bash
 tbd ready                                   # All ready issues
@@ -646,8 +672,8 @@ Options:
 
 ### blocked
 
-List open work that has the explicit `blocked` status or a blocker that is neither
-closed nor pending review.
+List open work that has the explicit `blocked` status or a blocker that has not released
+it (see `ready`).
 
 ```bash
 tbd blocked                                 # All blocked issues
@@ -897,7 +923,9 @@ The page uses the same local bead state, filter semantics, readiness rules, hier
 and statistics as the CLI, and displays the equivalent `tbd list` or `tbd ready` command
 for the current view.
 The Ready checkbox is the exact `tbd ready` predicate: open, without a delegate or hold,
-every blocker closed or pending review, and not deferred into the future.
+not itself pending review, every blocker released, and not deferred into the future.
+The In review checkbox is `tbd list --review pending`, and the stats panel shows the
+pending-review count when it is nonzero.
 `assignee` records accountability and does not affect readiness.
 A quiet unboxed row marker exposes that derived state while scanning; it is
 intentionally distinct from user labels.
@@ -1093,8 +1121,8 @@ An unknown `--bead` ID is an error rather than a silent wait.
 Label, spec, and status selections report a bead that matched *before or after*, so both
 entering and leaving the set count.
 `--ready` is edge-triggered: it reports only beads that were not ready before and are
-now, using the same definition as `tbd ready` (open, without a delegate or hold, every
-blocker closed or pending review, and not deferred into the future).
+now, using the same definition as `tbd ready` (open, without a delegate or hold, not
+itself pending review, every blocker released, and not deferred into the future).
 `assignee` does not affect readiness.
 A deferral that merely elapses does not wake the watcher: readiness is evaluated at one
 instant per comparison, so a bead becomes ready here only when an edit changes it.

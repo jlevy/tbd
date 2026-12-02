@@ -293,10 +293,11 @@ describe('client core pure helpers', () => {
         { key: 'updated', direction: 'desc' },
       ],
       ready: true,
+      review: true,
       pretty: true,
     };
     expect(buildQueryString(controls)).toBe(
-      'q=release+smoke&labelq=rare+label&type=bug&priority=1&spec=plan.md&label=release&label=urgent&order=priority%3Aasc&order=updated%3Adesc&all=1&ready=1&pretty=1',
+      'q=release+smoke&labelq=rare+label&type=bug&priority=1&spec=plan.md&label=release&label=urgent&order=priority%3Aasc&order=updated%3Adesc&all=1&ready=1&review=pending&pretty=1',
     );
   });
 

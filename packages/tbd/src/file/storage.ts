@@ -51,6 +51,8 @@ export interface ListIssuesOptions {
   onInvalidIssue?: (invalidIssue: InvalidIssueFile) => void;
   /** When true, require each parsed issue to live in `<issue.id>.md`. */
   validateFileName?: boolean;
+  /** Apply strict regular-file and byte limits per candidate when configured. */
+  maxBytes?: number;
 }
 
 /**
@@ -147,6 +149,9 @@ export async function listIssues(
 
   let files: string[];
   try {
+    if (options.maxBytes !== undefined) {
+      await assertRealDirectories(baseDir, ['issues']);
+    }
     files = await readdir(issuesDir);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
@@ -167,13 +172,21 @@ export async function listIssues(
 
   const issues: Issue[] = [];
 
-  for (let i = 0; i < mdFiles.length; i += ISSUE_READ_BATCH_SIZE) {
-    const batch = mdFiles.slice(i, i + ISSUE_READ_BATCH_SIZE);
+  const maxBytes = options.maxBytes;
+  const batchSize = maxBytes === undefined ? ISSUE_READ_BATCH_SIZE : 8;
+  for (let i = 0; i < mdFiles.length; i += batchSize) {
+    const batch = mdFiles.slice(i, i + batchSize);
     const fileContents = await Promise.all(
       batch.map(async (file) => {
         const filePath = join(issuesDir, file);
         try {
-          const content = await readFile(filePath, 'utf-8');
+          const content =
+            maxBytes === undefined
+              ? await readFile(filePath, 'utf-8')
+              : decodeUtf8Fatal(
+                  (await readBoundedRegularFileSnapshot(filePath, maxBytes)).bytes,
+                  `Issue file ${file}`,
+                );
           return { file, content };
         } catch (error) {
           return { file, error: formatUnknownError(error) };

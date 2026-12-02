@@ -33,6 +33,8 @@ export interface BoardControls {
   spec: string;
   sorts: BoardSortView[];
   ready: boolean;
+  /** Keep only beads pending review (`tbd list --review pending`). */
+  review: boolean;
   pretty: boolean;
 }
 
@@ -90,6 +92,8 @@ export interface IssueStatsView {
   total: number;
   active: number;
   closed: number;
+  /** Beads with `review: pending`: outcomes awaiting sign-off. Always active. */
+  pendingReview: number;
   byStatus: Record<IssueStatusView, number>;
   byKindActive: Record<IssueKindView, number>;
   byKindClosed: Record<IssueKindView, number>;
@@ -234,6 +238,7 @@ const DEFAULT_CONTROLS: BoardControls = {
   spec: '',
   sorts: [...DEFAULT_BOARD_SORTS],
   ready: false,
+  review: false,
   pretty: true,
 };
 const DEFAULT_RESUME_KEY = 'tbd.web.lastEventId';
@@ -920,6 +925,9 @@ export function buildQueryString(controls: BoardControls): string {
   }
   if (controls.ready) {
     params.set('ready', '1');
+  }
+  if (controls.review) {
+    params.set('review', 'pending');
   }
   if (controls.pretty) {
     params.set('pretty', '1');

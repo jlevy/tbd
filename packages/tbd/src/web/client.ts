@@ -92,6 +92,7 @@ const elements = {
   labelChoices: byId('labelchoices', HTMLDivElement),
   spec: byId('spec', HTMLInputElement),
   ready: byId('ready', HTMLInputElement),
+  review: byId('review', HTMLInputElement),
   pretty: byId('pretty', HTMLInputElement),
   sortReset: byId('sortreset', HTMLButtonElement),
   expandAll: byId('expandall', HTMLButtonElement),
@@ -444,6 +445,7 @@ function readControls(): BoardControls {
     spec: elements.spec.value,
     sorts: activeSorts.map((sort) => ({ ...sort })),
     ready: elements.ready.checked,
+    review: elements.review.checked,
     pretty: elements.pretty.checked,
   };
 }
@@ -1065,7 +1067,7 @@ function renderRow(
     ready.className = 'ready-marker';
     ready.textContent = 'ready';
     ready.dataset.tooltip =
-      'Open, unheld, not delegated or deferred, and every blocker is closed or pending review';
+      'Open, unheld, not delegated, deferred, or pending review, and every blocker has released it (closed or pending review; a closed duplicate only once its canonical bead has)';
     cluster.append(ready);
   }
   tags.append(cluster);
@@ -1154,6 +1156,14 @@ function renderStats(stats: IssueStatsView | null): void {
     ],
     'total',
   );
+  // Matches `tbd stats`: shown only when something awaits sign-off.
+  if (stats.pendingReview > 0) {
+    appendStatsRow([
+      ['', 'ico'],
+      ['pending review', ''],
+      [String(stats.pendingReview), 'num'],
+    ]);
+  }
   appendStatsRow([
     [STATUS_ICONS.closed, 'ico status-closed'],
     ['closed', 'status-closed'],
@@ -2039,7 +2049,13 @@ function debounceLabelSearch(): void {
 for (const input of [elements.search, elements.spec]) {
   input.addEventListener('input', debounceControls);
 }
-for (const input of [elements.status, elements.kind, elements.priority, elements.ready]) {
+for (const input of [
+  elements.status,
+  elements.kind,
+  elements.priority,
+  elements.ready,
+  elements.review,
+]) {
   input.addEventListener('change', applyControls);
 }
 elements.pretty.addEventListener('change', () => {
