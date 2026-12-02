@@ -211,9 +211,9 @@ describe('a bead closed as a duplicate releases through its canonical bead', () 
   it('rejects a missing duplicate target and diagnoses a target lost after closing', async () => {
     const unknown = 'is-01aaaaaaaaaaaaaaaaaaaaaaaa';
     const duplicate = create('Bead with a missing target');
-    expect(tbdFails(['close', duplicate, '--as', 'duplicate', '--duplicate-of', unknown])).toContain(
-      'is missing or unreadable',
-    );
+    expect(
+      tbdFails(['close', duplicate, '--as', 'duplicate', '--duplicate-of', unknown]),
+    ).toContain('is missing or unreadable');
     expect(show(duplicate).status).toBe('open');
 
     const target = create('Target lost after closing');

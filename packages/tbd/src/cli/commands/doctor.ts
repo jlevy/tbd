@@ -284,9 +284,7 @@ export function dependencyFinding(
       message: `${cycles.length} directed cycle(s)${blockedClause}`,
       details: [...cycleDetails, ...blocked, ...duplicateTargets],
       suggestion:
-        duplicateTargets.length > 0
-          ? `${cycleSuggestion} ${duplicateSuggestion}`
-          : cycleSuggestion,
+        duplicateTargets.length > 0 ? `${cycleSuggestion} ${duplicateSuggestion}` : cycleSuggestion,
     };
   }
   return {
@@ -1489,8 +1487,7 @@ class DoctorHandler extends BaseCommand {
   private checkStateResolution(): DiagnosticResult {
     const linear = this.config?.integrations?.linear;
     const stateMap = (linear?.identity?.state_map ?? linear?.state_map) as
-      | Record<string, string>
-      | undefined;
+      Record<string, string> | undefined;
     if (!linear?.enabled) {
       return { name: 'State resolution', status: 'ok', message: 'no tracker enabled' };
     }
