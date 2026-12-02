@@ -335,7 +335,7 @@ concluding gh is unavailable.
 
 | Command | Purpose |
 | --- | --- |
-| `tbd ready` | Beads ready to work (open; no delegate, hold, future deferral, or blocker that is neither closed nor pending review) |
+| `tbd ready` | Beads ready to work (open and not pending review; no delegate, hold, future deferral, or blocker that is neither closed nor pending review) |
 | `tbd list --status open` | All open beads |
 | `tbd list --status in_progress` | All in-progress work |
 | `tbd list --spec <path>` | Beads tracking a spec (filename or suffix is enough) |

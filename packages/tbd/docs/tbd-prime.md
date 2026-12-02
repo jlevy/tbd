@@ -63,8 +63,8 @@ Every session must end with tbd in a clean state:
 
 ### Finding Work
 
-- `tbd ready` - Show issues ready to work (open; no delegate, hold, future deferral, or
-  blocker that is neither closed nor pending review)
+- `tbd ready` - Show issues ready to work (open and not pending review; no delegate,
+  hold, future deferral, or blocker that is neither closed nor pending review)
 - `tbd list --status open` - All open issues
 - `tbd list --status in_progress` - All in-progress work
 - `tbd show <id1> [<id2> …]` - Detailed issue view with dependencies (several in one

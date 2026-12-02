@@ -30,7 +30,18 @@ import type {
   IssueReviewType,
 } from '../../lib/types.js';
 import { now } from '../../utils/time-utils.js';
-import { recordReviewTransition, reviewOutcome } from '../../lib/issue-review.js';
+import {
+  reblocksDependents,
+  recordReviewTransition,
+  reviewOutcome,
+} from '../../lib/issue-review.js';
+import {
+  atRiskEntries,
+  readImpactClosure,
+  renderAtRisk,
+  type AtRiskEntry,
+  type ImpactClosure,
+} from '../lib/review-impact.js';
 import { formatZodError } from '../../utils/zod-error-utils.js';
 import { resolveToInternalId, type IdMapping } from '../../file/id-mapping.js';
 import { resolveSpecArg, getPathErrorMessage } from '../../lib/project-paths.js';
@@ -100,6 +111,7 @@ class UpdateHandler extends BaseCommand {
     let displayId = id;
     let didUpdate = false;
     let loneMissing = false;
+    let atRisk: AtRiskEntry[] = [];
 
     await this.execute(async () => {
       // Resolve free-text bodies (description/notes) before the data context:
@@ -185,6 +197,31 @@ class UpdateHandler extends BaseCommand {
               ? formatDebugId(internalId, mapping, config.display.id_prefix)
               : formatDisplayId(internalId, mapping, config.display.id_prefix);
           }
+
+          // A write that returns released work to blocking owes an impact report. Read
+          // the closure before writing, so an unreadable record changes nothing.
+          const nextStatus = updates.status ?? issue.status;
+          const willReblock = reblocksDependents(issue, {
+            ...issue,
+            status: nextStatus,
+            review:
+              nextStatus === 'closed'
+                ? null
+                : updates.review !== undefined
+                  ? updates.review
+                  : issue.review,
+          });
+          const impactClosure = willReblock
+            ? await readImpactClosure(
+                dataSyncDir,
+                [internalId],
+                new Map([[internalId, issue]]),
+                (target) =>
+                  this.ctx.debug
+                    ? formatDebugId(target, mapping, config.display.id_prefix)
+                    : formatDisplayId(target, mapping, config.display.id_prefix),
+              )
+            : null;
 
           if (this.checkDryRun('Would update issue', { id: internalId, ...updates })) {
             return;
@@ -305,6 +342,9 @@ class UpdateHandler extends BaseCommand {
           recordReviewTransition(previous, issue, issue.updated_at);
 
           await writeIssue(dataSyncDir, issue, snapshot);
+          if (impactClosure !== null) {
+            atRisk = atRiskEntries(impactClosure, [issue.id]);
+          }
 
           // When setting a new parent, append child to parent's child_order_hints
           if (updates.parent_id) {
@@ -369,8 +409,12 @@ class UpdateHandler extends BaseCommand {
       return;
     }
 
-    this.output.data({ id: displayId, updated: true }, () => {
+    // `at_risk` appears only when work moved on the released outcome, keeping the
+    // legacy contract for every other update.
+    const atRiskJson = atRisk.length > 0 ? { at_risk: atRisk } : {};
+    this.output.data({ id: displayId, updated: true, ...atRiskJson }, () => {
       this.output.success(`Updated ${displayId}`);
+      renderAtRisk(this.output, atRisk, 'released outcome');
     });
   }
 
@@ -421,6 +465,7 @@ class UpdateHandler extends BaseCommand {
     const tbdRoot = await requireInit();
     const outcomes = new Map<string, BulkItemResult>();
     let results: BulkItemResult[] = [];
+    let atRisk: AtRiskEntry[] = [];
     let wasDryRun = false;
 
     await this.execute(async () => {
@@ -479,6 +524,30 @@ class UpdateHandler extends BaseCommand {
             }
             validateReviewUpdate(issue, updates);
           }
+
+          // Bulk update cannot change status, so only `--review none` on work pending
+          // review can block dependents again. Read their closure before any write.
+          const reblocking = loaded
+            .filter(({ issue }) =>
+              reblocksDependents(issue, {
+                ...issue,
+                review: updates.review !== undefined ? updates.review : issue.review,
+              }),
+            )
+            .map(({ internalId }) => internalId);
+          const impactClosure: ImpactClosure | null =
+            reblocking.length > 0
+              ? await readImpactClosure(
+                  dataSyncDir,
+                  reblocking,
+                  new Map(loaded.map(({ internalId, issue }) => [internalId, issue])),
+                  (target) =>
+                    this.ctx.debug
+                      ? formatDebugId(target, mapping, config.display.id_prefix)
+                      : formatDisplayId(target, mapping, config.display.id_prefix),
+                )
+              : null;
+          const reblocked: string[] = [];
 
           const prepareIssue = (source: Issue): Issue => {
             const issue = { ...source };
@@ -580,8 +649,14 @@ class UpdateHandler extends BaseCommand {
               continue;
             }
             outcomes.set(input, { id: displayId, action: 'updated', ok: true });
+            if (reblocking.includes(internalId)) {
+              reblocked.push(internalId);
+            }
           }
 
+          if (impactClosure !== null && reblocked.length > 0) {
+            atRisk = atRiskEntries(impactClosure, reblocked);
+          }
           results = orderedResults(orderedInputs, outcomes);
         },
       );
@@ -590,7 +665,16 @@ class UpdateHandler extends BaseCommand {
     if (wasDryRun || results.length === 0) {
       return;
     }
-    emitBulkSummary(this.output, results, { verb: 'Updated', skippedNote: 'unchanged' });
+    emitBulkSummary(this.output, results, {
+      verb: 'Updated',
+      skippedNote: 'unchanged',
+      extra: {
+        json: atRisk.length > 0 ? { at_risk: atRisk } : {},
+        render: () => {
+          renderAtRisk(this.output, atRisk, 'released outcome');
+        },
+      },
+    });
 
     // Partial application is reported above; name every failed write on stderr
     // (visible under --quiet too) and exit non-zero.

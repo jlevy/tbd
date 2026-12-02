@@ -135,6 +135,14 @@ describe('readiness with a blocker in review', () => {
     expect(ready.has(BLOCKER)).toBe(false);
   });
 
+  it('never offers an open bead pending review as work, since its outcome exists', () => {
+    // `tbd update --review pending`, `--status open`, and a tracker pull to a started slot
+    // all leave the pair open + pending without passing through `tbd review request`.
+    const ready = readyIssueIds(pair({ status: 'open', review: 'pending' }), NOW);
+    expect(ready.has(BLOCKER)).toBe(false);
+    expect(ready.has(DEPENDENT)).toBe(true);
+  });
+
   it('still releases the dependent when the blocker closes', () => {
     const closed = pair({ status: 'closed', closed_at: '2026-11-30T01:00:00.000Z' });
     expect(readyIssueIds(closed, NOW).has(DEPENDENT)).toBe(true);

@@ -536,6 +536,7 @@ function parseBoardQuery(params: URLSearchParams, context: TbdDataContext): Pars
     spec: optional(params, 'spec'),
     deferred: flag(params, 'deferred'),
     ready: flag(params, 'ready'),
+    review: optional(params, 'review') === 'pending' ? 'pending' : null,
     sort:
       sortValue !== null && SORTS.has(sortValue as IssueSort)
         ? (sortValue as IssueSort)

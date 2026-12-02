@@ -7,6 +7,9 @@
  * visible unsynced-changes hint. Already-open issues are a reported skip in the
  * bulk path only (single-ID keeps erroring for backward compatibility).
  *
+ * Reopening closed work blocks its dependents again, so the command names any reachable
+ * work that already moved on the closed outcome (`at_risk` in JSON, when present).
+ *
  * See: tbd-design.md §4.4 Reopen and
  * docs/project/specs/active/plan-2026-06-13-agent-cli-ergonomics.md
  */
@@ -30,6 +33,12 @@ import {
 } from '../lib/bulk.js';
 import { resolveBodyInput } from '../lib/body-input.js';
 import { issueNotFoundHint } from '../lib/id-suggestions.js';
+import {
+  atRiskEntries,
+  readImpactClosure,
+  renderAtRisk,
+  type AtRiskEntry,
+} from '../lib/review-impact.js';
 
 interface ReopenOptions {
   reason?: string;
@@ -43,6 +52,7 @@ class ReopenHandler extends BaseCommand {
     const isBulk = ids.length > 1;
     const outcomes = new Map<string, BulkItemResult>();
     let results: BulkItemResult[] = [];
+    let atRisk: AtRiskEntry[] = [];
     let wasDryRun = false;
 
     await this.execute(async () => {
@@ -112,6 +122,21 @@ class ReopenHandler extends BaseCommand {
             toMutate.push(item);
           }
 
+          // Closed work released its dependents; reopening blocks them again. Read the
+          // reachable closure before writing anything, so an unreadable record or a
+          // damaged mapping aborts with no bead changed.
+          const display = (id: string) =>
+            this.ctx.debug
+              ? formatDebugId(id, mapping, config.display.id_prefix)
+              : formatDisplayId(id, mapping, config.display.id_prefix);
+          const impactClosure = await readImpactClosure(
+            dataSyncDir,
+            toMutate.map(({ issue }) => issue.id),
+            new Map(toMutate.map(({ issue }) => [issue.id, issue])),
+            display,
+          );
+          const reopened: string[] = [];
+
           // Dry-run stops here — after resolution, reads, and state checks —
           // so it previews exactly the writes a real run would perform. A lone
           // not-closed ID has already errored above, so every remaining shape
@@ -170,8 +195,10 @@ class ReopenHandler extends BaseCommand {
               continue;
             }
             outcomes.set(input, { id: displayId, action: 'reopened', ok: true });
+            reopened.push(issue.id);
           }
 
+          atRisk = atRiskEntries(impactClosure, reopened);
           results = orderedResults(orderedInputs, outcomes);
         },
       );
@@ -185,17 +212,30 @@ class ReopenHandler extends BaseCommand {
     // missing ID (only reachable with --ignore-missing, a new flag with no
     // legacy contract) falls through to the bulk summary so the skip is
     // reported instead of exiting silently.
+    // `at_risk` appears only when work moved on the closed outcome, so the legacy
+    // contract is unchanged for every reopen that blocks nothing that started.
+    const atRiskJson = atRisk.length > 0 ? { at_risk: atRisk } : {};
     if (ids.length === 1 && results[0]!.action !== 'missing') {
       const r = results[0]!;
-      this.output.data({ id: r.id, reopened: true }, () => {
+      this.output.data({ id: r.id, reopened: true, ...atRiskJson }, () => {
         this.output.success(`Reopened ${r.id}`);
+        renderAtRisk(this.output, atRisk, 'closed outcome');
       });
       return;
     }
 
     // Skips cover any non-closed status (open, in_progress, blocked, deferred);
     // per-item skippedReason carries the specific status.
-    emitBulkSummary(this.output, results, { verb: 'Reopened', skippedNote: 'not closed' });
+    emitBulkSummary(this.output, results, {
+      verb: 'Reopened',
+      skippedNote: 'not closed',
+      extra: {
+        json: atRiskJson,
+        render: () => {
+          renderAtRisk(this.output, atRisk, 'closed outcome');
+        },
+      },
+    });
 
     // Partial application is reported above; name every failed write on stderr
     // (visible under --quiet too) and exit non-zero.

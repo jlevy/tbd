@@ -69,8 +69,8 @@ export function blockerReleases(blocker: Issue): boolean {
  *
  * A `blocks` relation is stored on the blocker and points to its blocked target.
  *
- * Ready means: open, unheld, unblocked, and nobody acting on it. Unblocked means every
- * blocker passes {@link blockerReleases}.
+ * Ready means: open, unheld, not pending review, unblocked, and nobody acting on it.
+ * Unblocked means every blocker passes {@link blockerReleases}.
  *
  * "Nobody acting" reads `delegate`, not `assignee`. The two stopped being the same
  * question when the actor axis landed: `assignee` is who is *accountable*, which in an
@@ -114,7 +114,9 @@ export function readyIssueIds(issues: Iterable<Issue>, now: number): ReadonlySet
   return new Set(
     allIssues
       .filter((issue) => {
-        if (issue.status !== 'open' || issue.delegate || issue.hold) {
+        // A bead pending review already has an outcome, and its dependents proceed on
+        // it; offering the bead itself as new work would invite redoing that outcome.
+        if (issue.status !== 'open' || issue.delegate || issue.hold || issue.review) {
           return false;
         }
         if (deferralPending(issue, now)) {

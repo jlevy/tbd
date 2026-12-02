@@ -128,6 +128,75 @@ describe('tbd review reject', () => {
   });
 });
 
+describe('closing a duplicate hands its dependents to the canonical bead', () => {
+  it('keeps the dependents blocked until the canonical bead releases them', () => {
+    const canonical = create('Canonical question');
+    const duplicate = create('Same question, asked again');
+    const dependent = create('Needs the answer', '--depends-on', duplicate);
+
+    const output = JSON.parse(
+      tbd(['close', duplicate, '--as', 'duplicate', '--duplicate-of', canonical, '--json']),
+    ) as { redirected?: string[]; redirected_to?: string };
+    expect(output.redirected).toEqual([dependent]);
+    expect(output.redirected_to).toBe(canonical);
+    expect(readyIds()).not.toContain(dependent);
+
+    tbd(['close', canonical]);
+    expect(readyIds()).toContain(dependent);
+  });
+
+  it('keeps its legacy JSON when the duplicate blocked nothing', () => {
+    const canonical = create('Canonical, nothing waiting');
+    const duplicate = create('Duplicate, nothing waiting');
+    expect(
+      JSON.parse(
+        tbd(['close', duplicate, '--as', 'duplicate', '--duplicate-of', canonical, '--json']),
+      ),
+    ).toEqual({ id: duplicate, closed: true, alreadyClosed: false });
+  });
+});
+
+describe('every other write that blocks dependents again names work at risk', () => {
+  /** A released blocker with one started dependent; returns both ids. */
+  function released(release: 'close' | 'review'): { blocker: string; dependent: string } {
+    const blocker = create(`Released by ${release}`);
+    const dependent = create(`Started on the ${release} outcome`, '--depends-on', blocker);
+    tbd(release === 'close' ? ['close', blocker] : ['review', 'request', blocker]);
+    tbd(['start', dependent]);
+    return { blocker, dependent };
+  }
+  const atRiskIds = (output: string) =>
+    ((JSON.parse(output) as { at_risk?: { id: string }[] }).at_risk ?? []).map((e) => e.id);
+
+  it('tbd reopen', () => {
+    const { blocker, dependent } = released('close');
+    expect(atRiskIds(tbd(['reopen', blocker, '--json']))).toEqual([dependent]);
+  });
+
+  it('tbd reopen keeps its legacy JSON when nothing had started', () => {
+    const lone = create('Nothing depends on this');
+    tbd(['close', lone]);
+    expect(JSON.parse(tbd(['reopen', lone, '--json']))).toEqual({ id: lone, reopened: true });
+  });
+
+  it('tbd update --status open on closed work', () => {
+    const { blocker, dependent } = released('close');
+    expect(atRiskIds(tbd(['update', blocker, '--status', 'open', '--json']))).toEqual([dependent]);
+  });
+
+  it('tbd update --review none, single and bulk', () => {
+    const one = released('review');
+    expect(atRiskIds(tbd(['update', one.blocker, '--review', 'none', '--json']))).toEqual([
+      one.dependent,
+    ]);
+    const a = released('review');
+    const b = released('review');
+    expect(
+      atRiskIds(tbd(['update', a.blocker, b.blocker, '--review', 'none', '--json'])).sort(),
+    ).toEqual([a.dependent, b.dependent].sort());
+  });
+});
+
 describe('review through update, list, and close', () => {
   it('sets and clears review with update --review', () => {
     const id = create('Field level');

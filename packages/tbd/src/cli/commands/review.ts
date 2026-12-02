@@ -27,7 +27,6 @@ import {
 import { formatDisplayId, formatDebugId } from '../../lib/ids.js';
 import { now } from '../../utils/time-utils.js';
 import { recordReviewTransition } from '../../lib/issue-review.js';
-import { stripControlCharacters } from '../../lib/format-utils.js';
 import { IssueSchema } from '../../lib/schemas.js';
 import { serializeIssue } from '../../file/parser.js';
 import { formatZodError } from '../../utils/zod-error-utils.js';
@@ -42,12 +41,15 @@ import {
   type BulkItemResult,
 } from '../lib/bulk.js';
 import { issueNotFoundHint } from '../lib/id-suggestions.js';
-import { dependentsAtRisk } from '../../lib/issue-dependency-graph.js';
 import type { Issue } from '../../lib/types.js';
+import {
+  atRiskEntries,
+  readImpactClosure,
+  renderAtRisk,
+  type AtRiskEntry,
+} from '../lib/review-impact.js';
 
 type ReviewVerb = 'request' | 'accept' | 'reject';
-
-const REVIEW_READ_BATCH_SIZE = 8;
 
 interface ReviewOptions {
   reason?: string;
@@ -120,12 +122,6 @@ const VERBS: Record<
     },
   },
 };
-
-interface AtRiskEntry {
-  id: string;
-  title: string;
-  status: string;
-}
 
 class ReviewHandler extends BaseCommand {
   constructor(
@@ -220,52 +216,16 @@ class ReviewHandler extends BaseCommand {
             return { ...item, issue: result.data, snapshot: snapshots.get(item.internalId)! };
           });
 
-          const impactSnapshot: Issue[] = [];
-          const impactEntries = new Map<string, AtRiskEntry>();
-          if (this.verb === 'reject') {
-            // A blocks edge lives on its blocker. Read only the reachable closure,
-            // requiring every referenced record before changing any selected bead.
-            const queue = toMutate.map(({ internalId }) => internalId);
-            const visited = new Set(queue);
-            for (let cursor = 0; cursor < queue.length; ) {
-              const batch = queue.slice(cursor, cursor + REVIEW_READ_BATCH_SIZE);
-              cursor += batch.length;
-              const read = await Promise.allSettled(
-                batch.map(
-                  async (id) =>
-                    snapshots.get(id) ??
-                    (await readIssueSnapshot(dataSyncDir, id, REVIEW_MAX_ISSUE_BYTES)),
-                ),
-              );
-              for (let index = 0; index < read.length; index += 1) {
-                const result = read[index]!;
-                if (result.status === 'rejected') {
-                  const reason =
-                    result.reason instanceof Error ? result.reason.message : String(result.reason);
-                  throw new ValidationError(
-                    `Cannot compute review impact from an incomplete issue snapshot: ${batch[index]}: ${stripControlCharacters(reason.replace(/\s+/gu, ' '))}`,
-                  );
-                }
-                const { issue } = result.value;
-                impactSnapshot.push({ ...issue });
-                // A selected dependent whose rejection fails can still be at risk
-                // from an upstream success. Prepare its row along with all others.
-                if (issue.status === 'in_progress' || issue.status === 'closed') {
-                  impactEntries.set(issue.id, {
-                    id: display(issue.id),
-                    title: issue.title,
-                    status: issue.status,
-                  });
-                }
-                for (const dependency of issue.dependencies) {
-                  if (dependency.type === 'blocks' && !visited.has(dependency.target)) {
-                    visited.add(dependency.target);
-                    queue.push(dependency.target);
-                  }
-                }
-              }
-            }
-          }
+          // Read the reachable closure before changing any selected bead.
+          const impactClosure =
+            this.verb === 'reject'
+              ? await readImpactClosure(
+                  dataSyncDir,
+                  toMutate.map(({ internalId }) => internalId),
+                  new Map([...snapshots].map(([id, snapshot]) => [id, snapshot.issue])),
+                  display,
+                )
+              : null;
 
           if (
             this.checkDryRun(`Would ${this.verb} review for ${toMutate.length} issue(s)`, {
@@ -294,10 +254,8 @@ class ReviewHandler extends BaseCommand {
             rejected.push(issue.id);
           }
 
-          if (this.verb === 'reject' && rejected.length > 0) {
-            atRisk = dependentsAtRisk(impactSnapshot, rejected).map(
-              (issue) => impactEntries.get(issue.id)!,
-            );
+          if (impactClosure !== null && rejected.length > 0) {
+            atRisk = atRiskEntries(impactClosure, rejected);
           }
 
           results = orderedResults(orderedInputs, outcomes);
@@ -324,17 +282,7 @@ class ReviewHandler extends BaseCommand {
           ? {
               json: { at_risk: atRisk },
               render: () => {
-                if (atRisk.length === 0 || this.output.isQuiet()) {
-                  return;
-                }
-                this.output.warn(
-                  `${atRisk.length} dependent(s) already moved on the rejected outcome; check them:`,
-                );
-                for (const entry of atRisk) {
-                  console.log(
-                    `  ${entry.id}  ${entry.status}  ${stripControlCharacters(entry.title.replace(/\s+/gu, ' '))}`,
-                  );
-                }
+                renderAtRisk(this.output, atRisk, 'rejected outcome');
               },
             }
           : undefined,

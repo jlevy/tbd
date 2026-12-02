@@ -2022,7 +2022,7 @@ Each relationship type has dedicated visualization:
 | `tbd list --pretty` | Parent-child hierarchy tree | `parent_id` field |
 | `tbd list --parent <id>` | Children of a specific issue | `parent_id` field |
 | `tbd blocked` | Issues blocked + their blockers | `dependencies[].type: blocks` |
-| `tbd ready` | Open, unheld, undelegated work whose deferral elapsed | Excludes work with a blocker that is neither closed nor pending review |
+| `tbd ready` | Open, unheld, undelegated work that is not pending review and whose deferral elapsed | Excludes work with a blocker that is neither closed nor pending review |
 | `tbd dep tree <id>` | Blocking dependency chain | `dependencies[].type: blocks` (future) |
 | `tbd list --format dot` | Full graph (Graphviz) | All relationships |
 
