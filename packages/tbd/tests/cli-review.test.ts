@@ -7,7 +7,7 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtemp, rm, writeFile, readFile, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Command } from 'commander';
 import * as storage from '../src/file/storage.js';
@@ -236,7 +236,7 @@ describe('a bead closed as a duplicate releases through its canonical bead', () 
     const duplicate = create('Hand-edited into a cycle');
     const canonical = create('Blocked by its duplicate', '--depends-on', duplicate);
     const path = await storedPath(duplicate);
-    const canonicalInternal = (await storedPath(canonical)).replace(/^.*\/(is-[^/]+)\.md$/u, '$1');
+    const canonicalInternal = basename(await storedPath(canonical), '.md');
     const text = await readFile(path, 'utf-8');
     await writeFile(
       path,

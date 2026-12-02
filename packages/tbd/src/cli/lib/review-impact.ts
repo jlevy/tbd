@@ -67,7 +67,9 @@ export const NO_IMPACT: ImpactReport = { atRisk: [], unreadable: [] };
  * Read only when some write blocks dependents again.
  */
 export async function scanDuplicates(dataSyncDir: string): Promise<Map<string, Issue[]>> {
-  return duplicatesByCanonical(await listIssues(dataSyncDir));
+  // Silent: the scan is internal, `--quiet` must stay quiet, and `tbd doctor` reports
+  // invalid files.
+  return duplicatesByCanonical(await listIssues(dataSyncDir, { warnOnInvalid: false }));
 }
 
 /**
