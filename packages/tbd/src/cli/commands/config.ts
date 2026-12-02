@@ -170,7 +170,7 @@ const getConfigCommand = new Command('get')
   .description('Get a configuration value')
   .argument('<key>', 'Configuration key')
   .option('--effective', 'Include the shared clone layout when reading tbd_format')
-  .action(async (key, options, command) => {
+  .action(async (key, options: { effective?: boolean }, command) => {
     const handler = new ConfigGetHandler(command);
     await handler.run(key, options.effective === true);
   });
