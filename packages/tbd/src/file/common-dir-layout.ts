@@ -15,7 +15,7 @@ import {
   type SharedTbdPaths,
 } from '../lib/paths.js';
 import {
-  CURRENT_FORMAT,
+  READABLE_FORMAT,
   formatUpgradeMessage,
   isCompatibleFormat,
   isFormatCompatibleWithSupported,
@@ -83,7 +83,7 @@ export function validateCommonDirLayout(layout: CommonDirLayout, config: Config)
       formatUpgradeMessage(
         'Common-dir layout',
         layout.tbd_format,
-        CURRENT_FORMAT,
+        READABLE_FORMAT,
         config.tbd_fallback_version,
       ),
     );

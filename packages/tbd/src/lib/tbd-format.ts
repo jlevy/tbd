@@ -28,8 +28,15 @@
  * 1. Add entry to FORMAT_HISTORY with detailed description
  * 2. Implement migrate_fXX_to_fYY() function
  * 3. Add case to migrateToLatest()
- * 4. Update CURRENT_FORMAT
+ * 4. Update READABLE_FORMAT, then CURRENT_FORMAT in a later release (see below)
  * 5. Add tests for the migration path
+ *
+ * A NEW FORMAT SHIPS IN TWO RELEASES:
+ * The published fallback pin (package.json config.tbdFallbackVersion) must read
+ * CURRENT_FORMAT, and the pin must itself be published and past the 14-day cool-off.
+ * So the release that introduces a format raises only READABLE_FORMAT; a later release
+ * moves CURRENT_FORMAT and re-pins the fallback to the first. Between the two, no
+ * repository migrates to the new format and none is created on it.
  *
  * FORWARD COMPATIBILITY POLICY:
  * As of f07 ConfigSchema preserves unknown top-level keys, so a config block added by
@@ -58,10 +65,19 @@ import { tbdUpgradeAdvice } from './install-advice.js';
 // =============================================================================
 
 /**
- * Current format version.
- * Bump this ONLY for breaking changes that require migration.
+ * Migration target and fresh-repository default: the format ordinary setup and first
+ * write bring a repository to, and the one a new repository starts on.
+ * Bump this ONLY for breaking changes that require migration, and only once a
+ * published release whose READABLE_FORMAT includes it can serve as the fallback pin.
  */
 export const CURRENT_FORMAT = 'f08';
+
+/**
+ * Readable ceiling: the newest repository format this binary can parse and preserve.
+ * At or above CURRENT_FORMAT. A repository on a format between the two is used as is,
+ * never migrated down; a format above it is refused as being from a newer tbd.
+ */
+export const READABLE_FORMAT = 'f09';
 
 /**
  * Initial format version for configs that don't have tbd_format field.
@@ -186,9 +202,32 @@ export const FORMAT_HISTORY = {
       'Revert: restore .tbd/config.yml (git checkout) and delete ' +
       '$GIT_COMMON_DIR/tbd/layout.yml; it regenerates from the config.',
   },
+  f09: {
+    introduced: '0.13.0',
+    description: 'Bead kind is an open string; the decision kind becomes available',
+    changes: [
+      'IssueSchema accepts any nonempty kind; KNOWN_KINDS keeps the known values and order',
+      'Unknown kinds render as written and take the default trait row',
+      'Integration config kinds and inbound as_kind accept any kind',
+      'tbd create --type decision, refused on repositories below f09',
+    ],
+    migration:
+      'Metadata-only: stamps tbd_format f09 and rewrites no issue file. The bump exists ' +
+      'to fence f08 clients out: they parse kind as a closed enum and silently skip a ' +
+      'bead whose kind they do not know, so its blocks edges vanish and the work it ' +
+      'gates looks ready. An f08 client refuses an f09 repository instead. Revert: ' +
+      'restore .tbd/config.yml (git checkout) and delete $GIT_COMMON_DIR/tbd/layout.yml; ' +
+      'it regenerates from the config. Reverting with decision beads present makes them ' +
+      'invisible to the f08 client.',
+  },
 } as const;
 
 export type FormatVersion = keyof typeof FORMAT_HISTORY;
+
+/** Position in FORMAT_HISTORY, which (not numeric order) decides compatibility. */
+function formatIndex(format: string): number {
+  return Object.keys(FORMAT_HISTORY).indexOf(format);
+}
 
 // =============================================================================
 // Migration Types
@@ -635,6 +674,25 @@ function migrate_f07_to_f08(config: RawConfig): MigrationResult {
   };
 }
 
+/**
+ * Migrate from f08 to f09: a stamp. Bead files are untouched; the stamp is what makes
+ * f08 clients refuse the repository rather than drop beads with kinds they do not know.
+ */
+function migrate_f08_to_f09(config: RawConfig): MigrationResult {
+  return {
+    config: { ...config, tbd_format: 'f09' },
+    fromFormat: 'f08',
+    toFormat: 'f09',
+    changed: true,
+    changes: ['Updated tbd_format: f09'],
+  };
+}
+
+/** Whether the migration chain may advance through `format` toward the target. */
+function targetReaches(format: FormatVersion): boolean {
+  return formatIndex(CURRENT_FORMAT) >= formatIndex(format);
+}
+
 // =============================================================================
 // Public API
 // =============================================================================
@@ -702,8 +760,7 @@ export function detectFormat(config: RawConfig): FormatVersion {
  * Check if a config needs migration.
  */
 export function needsMigration(config: RawConfig): boolean {
-  const currentFormat = detectFormat(config);
-  return currentFormat !== CURRENT_FORMAT;
+  return formatIndex(detectFormat(config)) < formatIndex(CURRENT_FORMAT);
 }
 
 /**
@@ -719,7 +776,9 @@ export function needsMigration(config: RawConfig): boolean {
 export function migrateToLatest(config: RawConfig): MigrationResult {
   const fromFormat = detectFormat(config);
 
-  if (fromFormat === CURRENT_FORMAT) {
+  // At or past the target (a readable format the target has not reached): never
+  // migrate a repository down.
+  if (formatIndex(fromFormat) >= formatIndex(CURRENT_FORMAT)) {
     return {
       config,
       fromFormat,
@@ -783,6 +842,13 @@ export function migrateToLatest(config: RawConfig): MigrationResult {
     allChanges.push(...result.changes);
   }
 
+  if (currentFormat === 'f08' && targetReaches('f09')) {
+    const result = migrate_f08_to_f09(current);
+    current = result.config;
+    currentFormat = 'f09' as FormatVersion;
+    allChanges.push(...result.changes);
+  }
+
   return {
     config: current,
     fromFormat,
@@ -797,7 +863,7 @@ export function migrateToLatest(config: RawConfig): MigrationResult {
  * Future format versions are considered incompatible (would need tbd upgrade).
  */
 export function isCompatibleFormat(format: string): boolean {
-  return isFormatCompatibleWithSupported(format, CURRENT_FORMAT);
+  return isFormatCompatibleWithSupported(format, READABLE_FORMAT);
 }
 
 /**
@@ -883,6 +949,11 @@ export function describeMigration(fromFormat: FormatVersion): string[] {
       'f07 → f08: Preserve unknown bead keys; add docs/refs; regroup the integrations config',
     );
     current = 'f08';
+  }
+
+  if (current === 'f08' && targetReaches('f09')) {
+    descriptions.push('f08 → f09: Open-valued bead kind; the decision kind (stamp only)');
+    current = 'f09';
   }
 
   return descriptions;

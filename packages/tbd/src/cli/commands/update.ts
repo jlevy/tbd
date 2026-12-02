@@ -19,7 +19,13 @@ import {
 } from '../../file/storage.js';
 import { parseMarkdownWithFrontmatter, serializeIssue } from '../../file/parser.js';
 import { formatDisplayId, formatDebugId } from '../../lib/ids.js';
-import { IssueStatus, IssueKind, IssueHold, IssueReview, IssueSchema } from '../../lib/schemas.js';
+import {
+  IssueStatus,
+  KnownIssueKind,
+  IssueHold,
+  IssueReview,
+  IssueSchema,
+} from '../../lib/schemas.js';
 import { parsePriority } from '../../lib/priority.js';
 import type {
   Issue,
@@ -840,7 +846,7 @@ class UpdateHandler extends BaseCommand {
           }
         }
         if (typeof frontmatter.kind === 'string') {
-          const result = IssueKind.safeParse(frontmatter.kind);
+          const result = KnownIssueKind.safeParse(frontmatter.kind);
           if (result.success) {
             updates.kind = result.data;
           }
@@ -920,7 +926,7 @@ class UpdateHandler extends BaseCommand {
     }
 
     if (options.type) {
-      const result = IssueKind.safeParse(options.type);
+      const result = KnownIssueKind.safeParse(options.type);
       if (!result.success) {
         throw new ValidationError(`Invalid type: ${options.type}`);
       }

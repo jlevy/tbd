@@ -144,10 +144,19 @@ export const IssueHold = z.enum(['blocked', 'paused']);
 export const IssueReview = z.enum(['pending']);
 
 /**
- * Issue kind/type values matching Beads, from the kind registry (lib/kinds.ts).
+ * Issue kind: any nonempty string, preserved as written (f09). Known kinds have display
+ * order and, later, traits; an unknown kind takes the defaults. Storage, merge, config,
+ * and filters use this, so a record or config written by a newer client still parses.
  * Note: CLI uses --type flag, which maps to this `kind` field.
  */
-export const IssueKind = z.enum(KNOWN_KINDS);
+export const IssueKind = z.string().min(1);
+
+/**
+ * A kind a person typed into a writing command (`create --type`, `update --type`, a
+ * `--from-file` front matter). Validated against the registry so a typo cannot mint a
+ * kind (lib/kinds.ts).
+ */
+export const KnownIssueKind = z.enum(KNOWN_KINDS);
 
 /**
  * Maximum issue title length before detail belongs in the description body.

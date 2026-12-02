@@ -26,9 +26,6 @@ export const STATUS_ORDER: readonly IssueStatusType[] = [
   'closed',
 ];
 
-/** All kinds in display order, from the kind registry. */
-export const KIND_ORDER: readonly IssueKindType[] = KNOWN_KINDS;
-
 /** Human labels for the five priority levels, indexed by priority. */
 export const PRIORITY_LABELS: readonly string[] = ['Critical', 'High', 'Medium', 'Low', 'Lowest'];
 
@@ -78,7 +75,8 @@ export function computeIssueStats(issues: Iterable<Issue>): IssueStats {
     const isActive = issue.status !== 'closed';
     const kindCounts = isActive ? byKindActive : byKindClosed;
     const priorityCounts = isActive ? byPriorityActive : byPriorityClosed;
-    kindCounts[issue.kind] += 1;
+    // A kind outside the registry gets its own counter rather than NaN.
+    kindCounts[issue.kind] = (kindCounts[issue.kind] ?? 0) + 1;
     if (issue.priority >= 0 && issue.priority <= 4) {
       priorityCounts[issue.priority] = (priorityCounts[issue.priority] ?? 0) + 1;
     }

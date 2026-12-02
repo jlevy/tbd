@@ -27,6 +27,7 @@ import {
 import { CONFIG_FILE, STATE_FILE, SYNC_BRANCH } from '../lib/paths.js';
 import {
   CURRENT_FORMAT,
+  READABLE_FORMAT,
   formatUpgradeMessage,
   needsMigration,
   migrateToLatest,
@@ -60,7 +61,7 @@ function checkFormatCompatibility(data: RawConfig): void {
     const pinned = data.tbd_fallback_version;
     throw new IncompatibleFormatError(
       format,
-      CURRENT_FORMAT,
+      READABLE_FORMAT,
       typeof pinned === 'string' ? pinned : undefined,
     );
   }

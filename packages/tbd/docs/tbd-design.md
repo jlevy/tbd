@@ -1213,7 +1213,7 @@ Agent registries, workflows, and templates remain future entity types.
 | Collection | Directory | Extension | ID Prefix | Status |
 | --- | --- | --- | --- | --- |
 | Issues | `.tbd/data-sync/issues/` | `.md` | `is-` | Active in f08 |
-| Native comments | `.tbd/data-sync/comments/<shard>/` | `.md` | `cm-` | Candidate f09; internal and dormant |
+| Native comments | `.tbd/data-sync/comments/<shard>/` | `.md` | `cm-` | Candidate f10; internal and dormant |
 
 #### Adding New Entity Types (Future)
 
@@ -2416,16 +2416,18 @@ The rollout is incremental, and a component landing does not make its phase usab
 | 4. Human conversation | Native and Linear comments converge on explicitly linked beads | Planned after Phase 2; independent of Phase 3 |
 | 5. Portable workers | Opt-in Claude and Codex workers catch up, claim work, act, and recover | Planned after Phase 3 |
 
-The candidate f09 activation sequence is:
+The candidate f10 activation sequence is (f09 is open-valued kind):
 
 1. Complete Git-operation guards, workspace/history recovery, diagnostics, attributes,
    and packed old-client preservation tests.
 2. Ship those protections in an f08-compatible release and establish that release as the
    minimum version for every participating writer.
 3. Run the format and failure experiment matrix, settle the remaining durable grammar,
-   and freeze the required f09 contract.
-4. Separate the readable format ceiling from the automatic migration target, fresh-repo
-   default, common-directory marker, and generated integration marker.
+   and freeze the required f10 contract.
+4. Separate the fresh-repo default from the automatic migration target for an opt-in
+   format, and decide the common-directory marker.
+   (The readable ceiling was split from the target for f09; the generated integration
+   marker is already separate.)
 5. Add an explicit activation command whose reviewed config change is committed and
    distributed before any native comment is created.
 6. Recheck the active format while holding the shared writer lock before publishing a
