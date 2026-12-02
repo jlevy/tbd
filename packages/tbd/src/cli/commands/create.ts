@@ -24,7 +24,11 @@ import { parsePriority } from '../../lib/priority.js';
 import { now } from '../../utils/time-utils.js';
 import { resolveSpecArg, getPathErrorMessage } from '../../lib/project-paths.js';
 import { parseDateOption, validateIssueTitle } from '../lib/issue-input-validation.js';
-import { withDataSyncContext, notifyWorktreeRepaired } from '../lib/data-context.js';
+import {
+  withDataSyncContext,
+  notifyWorktreeRepaired,
+  previewDataSyncContext,
+} from '../lib/data-context.js';
 import { resolveBodyInput } from '../lib/body-input.js';
 import { applyDependencyWrites, type DependencyWriteOutcome } from '../lib/bulk.js';
 import { issueNotFoundHint } from '../lib/id-suggestions.js';
@@ -87,6 +91,14 @@ class CreateHandler extends BaseCommand {
       }
     }
 
+    if (this.ctx.dryRun) {
+      const {
+        config: { tbd_format: format },
+      } = await previewDataSyncContext(tbdRoot);
+      if (!kindAllowedOnFormat(kind, format)) {
+        throw new ValidationError(kindFormatMessage(kind, format));
+      }
+    }
     if (
       this.checkDryRun('Would create issue', {
         title: validatedTitle,

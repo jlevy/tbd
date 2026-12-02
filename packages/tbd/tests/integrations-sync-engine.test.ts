@@ -872,43 +872,67 @@ describe('the sync engine', () => {
     },
   );
 
-  it('closes a decision pulled as Done without releasing its dependents on an unapproved answer', async () => {
-    const policy = PolicyDefinitionSchema.parse({
-      outbound: {
-        kinds: ['decision'],
-        statuses: ['open', 'in_progress'],
-        specs: 'none',
-        linked: true,
-      },
-      field_sync: { fields: { status: 'remote' } },
-    });
-    const dependent = bead('is-01hx5zzkbkbctav9wevgemmvrz', { kind: 'task' });
-    const decision = bead('is-01hx5zzkbkactav9wevgemmvrz', {
-      kind: 'decision',
-      answer: 'B: glob-only',
-      dependencies: [{ type: 'blocks', target: dependent.id }],
-    });
-    await mkdir(join(dir, 'issues'), { recursive: true });
-    await writeIssue(dir, decision);
-    store.set(decision.id, decision);
-    callbacks.readBead = (id) => readIssue(dir, id);
-    callbacks.writeBead = async (issue: Issue) => {
-      await writeIssue(dir, issue);
-      store.set(issue.id, issue);
-    };
-    expect((await run([decision], policy)).failures).toEqual([]);
-    const linked = await readIssue(dir, decision.id);
-    const remote = server.issues.get(readLink(linked, 'linear')!.id)!;
-    remote.state = server.states.find((state) => state.type === 'completed')!;
-    remote.updatedAt = new Date(Date.now() + 60_000).toISOString();
+  it.each([
+    { slot: 'completed', tentative: false, refused: false },
+    { slot: 'completed', tentative: true, refused: false },
+    { slot: 'canceled', tentative: false, refused: true },
+    { slot: 'duplicate', tentative: false, refused: true },
+  ])(
+    'pulls $slot with tentative=$tentative and refuses a new release=$refused',
+    async ({ slot, tentative, refused }) => {
+      const policy = PolicyDefinitionSchema.parse({
+        outbound: {
+          kinds: ['decision'],
+          statuses: ['open', 'in_progress'],
+          specs: 'none',
+          linked: true,
+        },
+        field_sync: { fields: { status: 'remote' } },
+      });
+      const dependent = bead('is-01hx5zzkbkbctav9wevgemmvrz', { kind: 'task' });
+      const decision = bead('is-01hx5zzkbkactav9wevgemmvrz', {
+        kind: 'decision',
+        answer: 'B: glob-only',
+        ...(tentative
+          ? ({
+              status: 'in_progress',
+              review: 'pending',
+              approval: { answer: 'B: glob-only', by: 'reviewer', at: '2026-12-01T00:00:00.000Z' },
+            } as const)
+          : {}),
+        dependencies: [{ type: 'blocks', target: dependent.id }],
+      });
+      await mkdir(join(dir, 'issues'), { recursive: true });
+      await writeIssue(dir, decision);
+      store.set(decision.id, decision);
+      callbacks.readBead = (id) => readIssue(dir, id);
+      callbacks.writeBead = async (issue: Issue) => {
+        await writeIssue(dir, issue);
+        store.set(issue.id, issue);
+      };
+      expect((await run([decision], policy)).failures).toEqual([]);
+      const linked = await readIssue(dir, decision.id);
+      const remote = server.issues.get(readLink(linked, 'linear')!.id)!;
+      remote.state = server.states.find((state) => state.type === slot)!;
+      remote.updatedAt = new Date(Date.now() + 60_000).toISOString();
 
-    expect((await run([linked], policy)).failures).toEqual([]);
-    const stored = await readIssue(dir, decision.id);
-    expect(stored.status).toBe('closed');
-    // The tracker writes no approval: a column move cannot approve an answer.
-    expect(stored.approval ?? null).toBeNull();
-    expect(readyIssueIds([stored, dependent], Date.now()).has(dependent.id)).toBe(false);
-  });
+      const { failures } = await run([linked], policy);
+      expect(failures).toHaveLength(refused ? 1 : 0);
+      const stored = await readIssue(dir, decision.id);
+      expect(stored.status).toBe(refused ? linked.status : 'closed');
+      expect(stored.approval ?? null).toEqual(decision.approval ?? null);
+      expect(readyIssueIds([stored, dependent], Date.now()).has(dependent.id)).toBe(tentative);
+      if (tentative) {
+        remote.state = server.states.find((state) => state.type === 'started')!;
+        remote.updatedAt = new Date(Date.now() + 120_000).toISOString();
+        expect((await run([stored], policy)).failures).toEqual([]);
+        const reopened = await readIssue(dir, decision.id);
+        expect(reopened.status).toBe('in_progress');
+        expect(reopened.approval ?? null).toBeNull();
+        expect(readyIssueIds([reopened, dependent], Date.now()).has(dependent.id)).toBe(false);
+      }
+    },
+  );
 
   it('advances a previously rejected bead through tracker close and reopen without metadata edits moving its clock', async () => {
     const policy = PolicyDefinitionSchema.parse({

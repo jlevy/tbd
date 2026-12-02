@@ -26,7 +26,11 @@ import {
 } from '../../file/storage.js';
 import { formatDisplayId, formatDebugId } from '../../lib/ids.js';
 import { now } from '../../utils/time-utils.js';
-import { approveDecisionRelease, recordReviewTransition } from '../../lib/issue-review.js';
+import {
+  approveDecisionRelease,
+  decisionUsesApproval,
+  recordReviewTransition,
+} from '../../lib/issue-review.js';
 import { identityFor } from '../lib/acting-identity.js';
 import {
   parseAnswerOption,
@@ -34,6 +38,7 @@ import {
   requireOneIdForAnswer,
   validateDecideTransition,
 } from '../lib/decision-answer.js';
+import { answerApproved } from '../../lib/issue-selection.js';
 import { IssueSchema } from '../../lib/schemas.js';
 import { serializeIssue } from '../../file/parser.js';
 import { formatZodError } from '../../utils/zod-error-utils.js';
@@ -212,6 +217,17 @@ export class ReviewHandler extends BaseCommand {
                 display(item.internalId),
               );
             }
+            if (
+              this.verb === 'request' &&
+              item.issue.review === 'pending' &&
+              decisionUsesApproval(item.issue) &&
+              !answerApproved(item.issue)
+            ) {
+              const id = displayIds.get(item.internalId)!;
+              throw new ValidationError(
+                `${id}: confirm the current answer with tbd update ${id} --review pending --answer "…"`,
+              );
+            }
             const skippedReason = spec.skip(item.issue);
             // A skip would drop a new answer without a word: refuse instead.
             if (
@@ -248,7 +264,14 @@ export class ReviewHandler extends BaseCommand {
             recordReviewTransition(item.issue, issue, issue.updated_at);
             // Request and accept release a decision's dependents: they need its answer,
             // and they record who approved which answer. Refused before any write.
-            const refusal = approveDecisionRelease(item.issue, issue, actor, issue.updated_at);
+            const refusal = approveDecisionRelease(
+              item.issue,
+              issue,
+              actor,
+              issue.updated_at,
+              answer,
+              displayIds.get(item.internalId),
+            );
             if (refusal !== null) {
               throw new ValidationError(`${displayIds.get(item.internalId)!}: ${refusal}`);
             }

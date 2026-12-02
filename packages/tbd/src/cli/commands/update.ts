@@ -39,11 +39,12 @@ import { now } from '../../utils/time-utils.js';
 import {
   answerChangeRefusal,
   approveDecisionRelease,
+  decisionUsesApproval,
   reblocksDependents,
   recordReviewTransition,
   reviewOutcome,
 } from '../../lib/issue-review.js';
-import { parseAnswerOption, validateDecideTransition } from '../lib/decision-answer.js';
+import { parseAnswerOption, refusalFor, validateDecideTransition } from '../lib/decision-answer.js';
 import { kindAllowedOnFormat, kindFormatMessage } from '../../lib/tbd-format.js';
 import { identityFor } from '../lib/acting-identity.js';
 import {
@@ -102,10 +103,38 @@ interface UpdateOptions {
 /** Reject deterministic review contradictions before a preview or any batch write. */
 function validateReviewUpdate(
   issue: Issue,
-  updates: { status?: IssueStatusType; review?: IssueReviewType | null },
+  updates: {
+    status?: IssueStatusType;
+    review?: IssueReviewType | null;
+    kind?: string;
+    answer?: string | null;
+  },
+  displayId: string,
+  explicitAnswer?: string,
 ): void {
   if ((updates.status ?? issue.status) === 'closed' && updates.review === 'pending') {
     throw new ValidationError('review is only valid on work that is not closed');
+  }
+  if (updates.answer != null && !traitsFor(updates.kind ?? issue.kind).answerable) {
+    throw new ValidationError(`${displayId}: only a decision takes an answer`);
+  }
+  if (decisionUsesApproval(issue) && !answerApproved(issue)) {
+    const nextStatus = updates.status ?? issue.status;
+    const nextReview = updates.review === undefined ? issue.review : updates.review;
+    if (
+      updates.kind !== undefined &&
+      !traitsFor(updates.kind).answerable &&
+      (nextStatus === 'closed' || nextReview === 'pending')
+    ) {
+      throw new ValidationError(
+        `${displayId}: reject or reopen the unapproved decision before retyping it`,
+      );
+    }
+    if (updates.review === 'pending' && explicitAnswer === undefined) {
+      throw new ValidationError(
+        `${displayId}: confirm the current answer with tbd update ${displayId} --review pending --answer "…"`,
+      );
+    }
   }
 }
 
@@ -208,7 +237,7 @@ export class UpdateHandler extends BaseCommand {
             issue = snapshot.issue;
           }
           const previous = { ...issue };
-          validateReviewUpdate(issue, updates);
+          validateReviewUpdate(issue, updates, displayId, options.answer);
           if (snapshot !== undefined) {
             displayId = this.ctx.debug
               ? formatDebugId(internalId, mapping, config.display.id_prefix)
@@ -236,20 +265,29 @@ export class UpdateHandler extends BaseCommand {
                   ? updates.review
                   : issue.review,
             kind: updates.kind ?? issue.kind,
-            answer: updates.answer ?? issue.answer,
+            answer: updates.answer === undefined ? issue.answer : updates.answer,
             ...(leavesClosed ? { resolution: null, duplicate_of: null } : {}),
           };
           const answerRefusal = answerChangeRefusal(issue, predicted);
           if (answerRefusal !== null) {
-            throw new ValidationError(
-              answerRefusal.charAt(0).toUpperCase() + answerRefusal.slice(1) + '.',
-            );
+            throw refusalFor(displayId, answerRefusal);
           }
           const actor = (await identityFor(tbdRoot)).name;
           recordReviewTransition(issue, predicted, now());
-          const refusal = approveDecisionRelease(issue, predicted, actor, now());
+          const explicitAnswer =
+            updates.review === 'pending' || updates.status === 'closed'
+              ? options.answer
+              : undefined;
+          const refusal = approveDecisionRelease(
+            issue,
+            predicted,
+            actor,
+            now(),
+            explicitAnswer,
+            displayId,
+          );
           if (refusal !== null) {
-            throw new ValidationError(refusal);
+            throw new ValidationError(`${displayId}: ${refusal}`);
           }
 
           // A write that returns released work to blocking owes an impact report. It is
@@ -413,7 +451,7 @@ export class UpdateHandler extends BaseCommand {
           recordReviewTransition(previous, issue, issue.updated_at);
           // Same inputs as the prediction above, so this cannot refuse now; it writes
           // the approval with the write's own timestamp.
-          approveDecisionRelease(previous, issue, actor, issue.updated_at);
+          approveDecisionRelease(previous, issue, actor, issue.updated_at, explicitAnswer);
 
           await writeIssue(dataSyncDir, issue, snapshot);
           if (impactClosure !== null) {
@@ -598,7 +636,11 @@ export class UpdateHandler extends BaseCommand {
                   : formatDisplayId(internalId, mapping, config.display.id_prefix),
               );
             }
-            validateReviewUpdate(issue, updates);
+            validateReviewUpdate(
+              issue,
+              updates,
+              formatDisplayId(issue.id, mapping, config.display.id_prefix),
+            );
           }
 
           if (updates.kind !== undefined && !kindAllowedOnFormat(updates.kind, config.tbd_format)) {
@@ -683,9 +725,18 @@ export class UpdateHandler extends BaseCommand {
             issue.version += 1;
             issue.updated_at = now();
             recordReviewTransition(source, issue, issue.updated_at);
-            const refusal = approveDecisionRelease(source, issue, actor, issue.updated_at);
+            const refusal = approveDecisionRelease(
+              source,
+              issue,
+              actor,
+              issue.updated_at,
+              undefined,
+              displayIds.get(source.id),
+            );
             if (refusal !== null) {
-              throw new ValidationError(refusal);
+              throw new ValidationError(
+                `${formatDisplayId(source.id, mapping, config.display.id_prefix)}: ${refusal}`,
+              );
             }
 
             if (updates.review !== undefined) {
@@ -845,7 +896,7 @@ export class UpdateHandler extends BaseCommand {
     addLabels?: string[];
     removeLabels?: string[];
     labels?: string[];
-    answer?: string;
+    answer?: string | null;
   } | null> {
     const updates: {
       title?: string;
@@ -866,7 +917,7 @@ export class UpdateHandler extends BaseCommand {
       addLabels?: string[];
       removeLabels?: string[];
       labels?: string[];
-      answer?: string;
+      answer?: string | null;
     } = {};
 
     // Handle --from-file: read all mutable fields from YAML+Markdown file
@@ -911,6 +962,13 @@ export class UpdateHandler extends BaseCommand {
         }
         if (frontmatter.delegate !== undefined) {
           updates.delegate = typeof frontmatter.delegate === 'string' ? frontmatter.delegate : null;
+        }
+        const answer = options.answer ?? frontmatter.answer;
+        if (answer !== undefined) {
+          if (answer !== null && typeof answer !== 'string') {
+            throw new ValidationError('The decision answer in the file must be text or null');
+          }
+          updates.answer = answer === null ? null : parseAnswerOption(answer);
         }
         if (frontmatter.review !== undefined) {
           const result = IssueReview.nullable().safeParse(frontmatter.review);

@@ -34,7 +34,7 @@ import {
   isInGitRepo,
   MIN_GIT_VERSION,
 } from '../../file/git.js';
-import { withSharedDataSyncLock, writeCommonDirLayout } from '../../file/common-dir-layout.js';
+import { ensureCommonDirLayout, withSharedDataSyncLock } from '../../file/common-dir-layout.js';
 
 interface InitOptions {
   prefix?: string;
@@ -114,8 +114,14 @@ class InitHandler extends BaseCommand {
 
     await this.execute(async () => {
       // 1. Create .tbd/ directory with config.yml
-      // Note: options.prefix is validated to be non-null above
-      const config = await initConfig(cwd, VERSION, options.prefix!, PINNED_NPM_VERSION);
+      const paths = await resolveSharedTbdPaths(cwd);
+      const config = await initConfig(
+        cwd,
+        VERSION,
+        prefix,
+        PINNED_NPM_VERSION,
+        paths.sharedLayoutPath,
+      );
       this.output.debug(`Created ${TBD_DIR}/config.yml with prefix '${options.prefix}'`);
 
       // 2. Create .tbd/.gitignore (idempotent)
@@ -184,9 +190,8 @@ class InitHandler extends BaseCommand {
       // lock so concurrent agents from sibling worktrees cannot race init.
       const { worktreeResult, sharedPaths } = await withSharedDataSyncLock(cwd, async () => {
         const result = await initWorktree(cwd, remote, syncBranch);
-        const paths = await resolveSharedTbdPaths(cwd);
         if (result.success) {
-          await writeCommonDirLayout(paths, config);
+          await ensureCommonDirLayout(paths, config);
         }
         return { worktreeResult: result, sharedPaths: paths };
       });

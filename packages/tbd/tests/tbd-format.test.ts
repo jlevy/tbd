@@ -16,6 +16,9 @@ import {
   formatUpgradeMessage,
   isFormatCompatibleWithSupported,
   supportedFormatForVersion,
+  compareVersions,
+  earliestVersionReading,
+  versionReadsFormat,
   type RawConfig,
 } from '../src/lib/tbd-format.js';
 import { AGENT_INTEGRATION_FORMAT } from '../src/lib/integration-paths.js';
@@ -713,6 +716,18 @@ describe('tbd-format', () => {
       const pinned = supportedFormatForVersion('0.6.3');
       expect(pinned).toBe('f07');
       expect(isFormatCompatibleWithSupported('f08', pinned!)).toBe(false);
+    });
+
+    it('names, for each format, the earliest release that reads it', () => {
+      // earliestVersionReading relies on the stamps never decreasing along the history;
+      // setup records its result as the fallback pin when no other pin reads the format.
+      const stamps = Object.values(FORMAT_HISTORY).map((entry) => entry.introduced);
+      expect([...stamps].sort(compareVersions)).toEqual(stamps);
+      for (const format of Object.keys(FORMAT_HISTORY)) {
+        expect(versionReadsFormat(earliestVersionReading(format)!, format)).toBe(true);
+      }
+      expect(versionReadsFormat('0.11.0', 'f09')).toBe(false);
+      expect(earliestVersionReading('f99')).toBeUndefined();
     });
   });
 });

@@ -18,7 +18,7 @@ import { renderMarkdown, paginateOutput } from '../lib/output.js';
 import { findTbdRoot, readConfig, hasSeenWelcome, markWelcomeSeen } from '../../file/config.js';
 import { stripFrontmatter } from '../../utils/markdown-utils.js';
 import { VERSION } from '../lib/version.js';
-import { listIssues } from '../../file/storage.js';
+import { InvalidDecisionDataError, listIssues } from '../../file/storage.js';
 import { DEFAULT_SHORTCUT_PATHS, DEFAULT_GUIDELINES_PATHS } from '../../lib/paths.js';
 import { getClaudePaths } from '../../lib/integration-paths.js';
 import type { Issue } from '../../lib/types.js';
@@ -598,7 +598,8 @@ class PrimeHandler extends BaseCommand {
       }
 
       return { open, inProgress, blocked: blockedIds.size, pendingReview, undecided };
-    } catch {
+    } catch (error) {
+      if (error instanceof InvalidDecisionDataError) throw error;
       return null;
     }
   }

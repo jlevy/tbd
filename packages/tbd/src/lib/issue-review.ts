@@ -5,7 +5,21 @@ import { answerApproved, blockerReleases } from './issue-selection.js';
 import type { Issue } from './types.js';
 
 export type ReviewOutcome = 'pending' | 'closed' | 'reblocked';
-type ReviewState = Pick<Issue, 'status' | 'review' | 'review_changed_at'>;
+/** Only these two lifecycle positions can carry a decision's own release evidence. */
+export function decisionUsesApproval(issue: Issue): boolean {
+  return (
+    traitsFor(issue.kind).answerable &&
+    (issue.review === 'pending' ||
+      (issue.status === 'closed' && (issue.resolution ?? 'completed') === 'completed'))
+  );
+}
+
+/** A merge may choose different sides for the answer and the lifecycle. */
+export function clearInvalidApproval(issue: Issue): void {
+  if (issue.approval != null && (!decisionUsesApproval(issue) || !answerApproved(issue))) {
+    issue.approval = null;
+  }
+}
 
 /** Distinguish provisional release, final release, and work that blocks dependents. */
 export function reviewOutcome(issue: Pick<Issue, 'status' | 'review'>): ReviewOutcome {
@@ -34,11 +48,7 @@ export function reblocksDependents(
  * Record an effective outcome transition once a bead has participated in review.
  * Ordinary metadata edits retain the clock; never-reviewed lifecycle writes stay bare.
  */
-export function recordReviewTransition(
-  previous: ReviewState,
-  issue: Issue,
-  timestamp: string,
-): void {
+export function recordReviewTransition(previous: Issue, issue: Issue, timestamp: string): void {
   const tracked =
     previous.review === 'pending' ||
     issue.review === 'pending' ||
@@ -49,7 +59,8 @@ export function recordReviewTransition(
   // An approval exists only while its release does. Every lifecycle writer, tracker
   // pulls included, passes through here, so a reopened decision cannot carry an old
   // approval into a later close that nobody approved.
-  if (issue.approval != null && reviewOutcome(issue) === 'reblocked') {
+  clearInvalidApproval(issue);
+  if (issue.approval != null && (!decisionUsesApproval(previous) || !answerApproved(previous))) {
     issue.approval = null;
   }
 }
@@ -66,29 +77,33 @@ export function recordReviewTransition(
  * trait are untouched.
  */
 export function approveDecisionRelease(
-  previous: Pick<Issue, 'status' | 'review'>,
+  previous: Issue,
   issue: Issue,
   actor: string,
   timestamp: string,
+  explicitAnswer?: string,
+  displayId = previous.id,
 ): string | null {
-  if (!traitsFor(issue.kind).answerable) {
+  if (!decisionUsesApproval(issue)) {
     return null;
   }
   const outcome = reviewOutcome(issue);
-  if (outcome === 'reblocked' || outcome === reviewOutcome(previous)) {
-    return null;
-  }
-  if (
-    outcome === 'closed' &&
-    (issue.resolution === 'canceled' || issue.resolution === 'duplicate')
-  ) {
+  const confirming = decisionUsesApproval(previous) && !answerApproved(previous);
+  if (outcome === reviewOutcome(previous) && (!confirming || explicitAnswer === undefined)) {
     return null;
   }
   const answer = issue.answer?.trim();
   if (!answer) {
     return outcome === 'pending'
-      ? 'a decision needs an answer before review: set one with --answer'
-      : 'a decision needs an answer before it closes as completed: set one with --answer, or close it --as canceled';
+      ? `a decision needs an answer before review: use tbd update ${displayId} --answer "…"`
+      : `a decision needs an answer before it closes as completed: use tbd update ${displayId} --answer "…", or close it --as canceled`;
+  }
+  if (confirming && explicitAnswer?.trim() !== answer) {
+    const transition = issue.status === 'closed' ? '--status closed' : '--review pending';
+    return `the current answer has no matching approval. Confirm it with tbd update ${displayId} ${transition} --answer "…", or reject/reopen it first`;
+  }
+  if (confirming && issue.review === 'pending') {
+    issue.review_changed_at = timestamp;
   }
   issue.approval = { answer, by: actor, at: timestamp };
   return null;
@@ -158,9 +173,8 @@ export const DECISION_STATE_MEANING: Record<DecisionState, string> = {
  */
 export function answerChangeRefusal(previous: Issue, next: Issue): string | null {
   const changes = (next.answer ?? '').trim() !== (previous.answer ?? '').trim();
-  const staysReleased =
-    reviewOutcome(previous) !== 'reblocked' && reviewOutcome(next) !== 'reblocked';
-  if (changes && staysReleased && traitsFor(previous.kind).answerable && answerApproved(previous)) {
+  const staysReleased = decisionUsesApproval(previous) && decisionUsesApproval(next);
+  if (changes && staysReleased && answerApproved(previous)) {
     return (
       'its dependents are proceeding on the approved answer. To change it, reject or reopen ' +
       'it first (tbd review reject / tbd reopen), which blocks them again and lists the ' +

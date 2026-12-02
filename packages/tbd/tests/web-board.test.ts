@@ -254,6 +254,26 @@ describe('BoardState', () => {
     expect(board.getBead('web-kid1')).toMatchObject({ kind: 'ok', body: { answer: null } });
   });
 
+  it('shell-quotes free-text values in the copyable command', async () => {
+    const { board, setIssues } = harness();
+    const [root, child, leaf] = fixtureIssues();
+    setIssues([root!, child!, { ...leaf!, kind: 'needs review', labels: ["it's"] }]);
+    await board.reload();
+
+    const listed = board.buildBoardResponse(
+      new URLSearchParams({ all: '1', type: 'needs review', label: "it's" }),
+      stateFor(board),
+    );
+    expect(listed.rows.map((row) => row.id)).toEqual(['web-leaf']);
+    expect(listed.command).toBe(`tbd list --all --type 'needs review' --label 'it'\\''s'`);
+    expect(listed.commandExact).toBe(true);
+    const ready = board.buildBoardResponse(
+      new URLSearchParams({ ready: '1', type: 'needs review' }),
+      stateFor(board),
+    );
+    expect(ready.command).toBe(`tbd ready --type 'needs review'`);
+  });
+
   it('keeps closed parents out of the default Active pretty tree', async () => {
     const { board } = harness();
     await board.reload();
