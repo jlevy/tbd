@@ -186,6 +186,49 @@ describe('a bead closed as a duplicate releases through its canonical bead', () 
     expect(show(second).status).toBe('open');
   });
 
+  it('refuses a duplicate close that would cycle through both blockers and duplicate targets', () => {
+    const source = create('Would close as a duplicate');
+    const blocked = create('Blocked by the source', '--depends-on', source);
+    const alias = create('Duplicate of the blocked bead');
+    tbd(['close', alias, '--as', 'duplicate', '--duplicate-of', blocked]);
+
+    expect(tbdFails(['close', source, '--as', 'duplicate', '--duplicate-of', alias])).toContain(
+      'would wait on that bead forever',
+    );
+    expect(show(source).status).toBe('open');
+
+    const canonical = create('Canonical of an existing duplicate');
+    const duplicate = create('Existing duplicate that blocks another bead');
+    const dependent = create('Blocked through the existing duplicate', '--depends-on', duplicate);
+    tbd(['close', duplicate, '--as', 'duplicate', '--duplicate-of', canonical]);
+
+    expect(
+      tbdFails(['close', canonical, '--as', 'duplicate', '--duplicate-of', dependent]),
+    ).toContain('would wait on that bead forever');
+    expect(show(canonical).status).toBe('open');
+  });
+
+  it('rejects a missing duplicate target and diagnoses a target lost after closing', async () => {
+    const unknown = 'is-01aaaaaaaaaaaaaaaaaaaaaaaa';
+    const duplicate = create('Bead with a missing target');
+    expect(tbdFails(['close', duplicate, '--as', 'duplicate', '--duplicate-of', unknown])).toContain(
+      'is missing or unreadable',
+    );
+    expect(show(duplicate).status).toBe('open');
+
+    const target = create('Target lost after closing');
+    tbd(['close', duplicate, '--as', 'duplicate', '--duplicate-of', target]);
+    const path = await storedPath(target);
+    const original = await readFile(path, 'utf-8');
+    await rm(path);
+    try {
+      const doctor = spawnSync(process.execPath, [BIN, 'doctor'], { cwd: repo, encoding: 'utf-8' });
+      expect(`${doctor.stdout}${doctor.stderr}`).toContain('unavailable duplicate target');
+    } finally {
+      await writeFile(path, original);
+    }
+  });
+
   it('reports work at risk when closing pending work as a duplicate of an open bead', () => {
     const canonical = create('Still open elsewhere');
     const pending = create('Outcome awaiting review');
