@@ -1438,7 +1438,16 @@ class DoctorHandler extends BaseCommand {
     }
 
     const { sharedLayoutPath } = await resolveSharedTbdPaths(this.cwd);
-    const format = await readEffectiveFormat(sharedLayoutPath, config);
+    let format: string;
+    try {
+      format = await readEffectiveFormat(sharedLayoutPath, config);
+    } catch (error) {
+      if (error instanceof CommonDirLayoutError) {
+        // The layout check below diagnoses or repairs this. The pin cannot be judged yet.
+        return { name, status: 'ok', message: 'skipped (invalid common-dir layout)' };
+      }
+      throw error;
+    }
     if (!versionReadsFormat(pinned, format)) {
       return {
         name,

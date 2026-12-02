@@ -599,7 +599,9 @@ class PrimeHandler extends BaseCommand {
 
       return { open, inProgress, blocked: blockedIds.size, pendingReview, undecided };
     } catch (error) {
-      if (error instanceof InvalidDecisionDataError) throw error;
+      if (error instanceof InvalidDecisionDataError) {
+        throw error;
+      }
       return null;
     }
   }
