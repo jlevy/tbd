@@ -1334,9 +1334,10 @@ b3m9: 01hx5zzkbkeetav9wevgemmvrz
 - **Merged collision handling**: At load time the lexicographically smallest ULID keeps
   a contested short ID; each displaced ULID receives a deterministic replacement, which
   is saved on the next write
-- **Import collisions**: If a short ID already belongs to another identity or mapping
-  row, import allocates a fresh internal ID and short ID for the incoming issue.
-  Reimports match the stored original Beads ID (§5.1.3).
+- **Import collisions**: An unrelated local issue keeps its identity and contents.
+  The incoming Beads record receives a fresh internal and short ID if its preferred
+  short ID is taken. Retrying an interrupted import preserves translated parent and
+  dependency targets (§5.1.3).
 
 #### ID Resolution (CLI)
 
@@ -5307,7 +5308,7 @@ authentication, concurrency, and security review.
 Current tbd has two import entry points with different responsibilities:
 
 - `tbd setup --from-beads` initializes a repository, imports the current Beads JSONL
-  file, disables the Beads directory, and installs selected agent surfaces.
+  file, installs selected agent surfaces, and then archives the Beads directory.
 - `tbd import <file>` imports an explicit JSONL file into an already initialized
   repository. The same command also imports tbd workspaces and the outbox.
 
@@ -5335,8 +5336,8 @@ at the Git root. The migration:
 2. Validates the working-tree `.beads/issues.jsonl` and its kinds against the
    destination format, then initializes `.tbd/` and the hidden sync worktree if needed.
 3. Imports the validated source records.
-4. Moves `.beads/` to `.beads-disabled/` after the import succeeds.
-5. Synchronizes managed docs and installs every selected agent surface.
+4. Synchronizes managed docs and installs every selected agent surface.
+5. Moves `.beads/` to `.beads-disabled/` after import and setup succeed.
 
 Use `--surfaces=claude` for only Claude Code hooks, `--surfaces=agents-md` for only
 `AGENTS.md`, or combine comma-separated names.
@@ -5344,7 +5345,7 @@ Use `--surfaces=claude` for only Claude Code hooks, `--surfaces=agents-md` for o
 `claude-agents` and `codex-agents` select the tier agent definitions (§6.4.7). Omitting
 `--surfaces`, or selecting `all`, installs all six (§6.4.6).
 
-A missing export, invalid row, incompatible kind, or failed import write leaves
+A missing export, invalid row, incompatible kind, or failed import or setup write leaves
 `.beads/` active. An empty export is valid.
 A write failure can leave successfully imported records in tbd.
 Fix the failure and rerun `tbd setup --from-beads` to resume using the original Beads
@@ -5394,13 +5395,18 @@ advancing the issue version.
 `--merge` forces that replacement regardless of timestamp.
 Native fields such as `definition` and `spec_path`, unrelated provider metadata, and
 unknown fields survive a reimport.
-A change of source kind or status clears evidence tied to the old lifecycle, including
-approval. Import never approves a decision.
+Changing the kind clears the old approval.
+A status change keeps an existing approval only while the same decision and answer
+continue to release dependents.
+For example, an imported close can retain an already approved tentative answer.
+An imported close on an unapproved answer leaves dependents blocked.
 
-If the desired short ID already has a mapping and the original source ID does not match
-an existing imported record, the incoming issue gets a new internal and short ID. This
-also covers an orphan mapping.
-The existing identity and its issue stay intact.
+If another local issue or an unrelated mapping owns the desired short ID, the incoming
+issue gets a fresh internal and short ID. The existing record stays intact.
+If an import stops partway through a snapshot, retrying must preserve the identities
+already used as translated parent and dependency targets.
+A change in a target’s preferred short ID cannot strand the links from rows already
+written.
 
 Normal sync-merge collisions follow the separate deterministic repair in §2.6: the
 smallest ULID keeps the contested short ID and displaced ULIDs receive derived
@@ -5766,8 +5772,8 @@ bd sync
 # 2. Preview the migration and selected agent surfaces.
 tbd --dry-run setup --from-beads --surfaces=all
 
-# 3. Initialize, import .beads/issues.jsonl, move .beads to
-#    .beads-disabled, and install the selected surfaces.
+# 3. Initialize, import .beads/issues.jsonl, install the selected surfaces,
+#    then move .beads to .beads-disabled.
 tbd setup --from-beads --surfaces=all
 
 # 4. Verify before relying on the disabled source, then publish tbd data.

@@ -1422,8 +1422,9 @@ Subcommands:
 Import a Beads JSONL snapshot into an initialized repository.
 On reimport, the original Beads ID identifies the same issue.
 A newer source row updates imported fields while preserving native fields such as a bead
-definition. A changed kind or status clears the old lifecycle approval.
-Importing never approves an answer.
+definition. Reopening a decision or changing its kind clears its approval.
+An imported close can retain a matching approval for an answer already in use.
+Importing never approves a new answer.
 
 ```bash
 tbd import issues.jsonl                     # Import from JSONL file
@@ -1457,9 +1458,9 @@ tbd list --all                              # Inspect imported beads
 ```
 
 The command reads the prefix from Beads unless `--prefix` overrides it, imports
-`.beads/issues.jsonl`, and after a successful import renames the complete `.beads/`
-directory to `.beads-disabled/`. The retained directory is the rollback source and is
-also accepted by `tbd import --validate --beads-dir .beads-disabled`.
+`.beads/issues.jsonl`, installs the selected agent surfaces, and then renames `.beads/`
+to `.beads-disabled/`. The retained directory is the rollback source and is also
+accepted by `tbd import --validate --beads-dir .beads-disabled`.
 
 Migration does not remove `.beads-hooks/`, Cursor rules, Claude settings, or Beads text
 from `AGENTS.md`; review those separately after validating the import.
@@ -1975,8 +1976,9 @@ tbd list --all
 ```
 
 The command reads the Beads prefix unless `--prefix` overrides it, imports the required
-`.beads/issues.jsonl`, then renames the whole `.beads/` directory to `.beads-disabled/`
-for rollback. If the import stops, `.beads/` stays active.
+`.beads/issues.jsonl`, installs the selected surfaces, and renames `.beads/` to
+`.beads-disabled/` for rollback.
+If the import stops, `.beads/` stays active.
 Correct the cause and rerun `tbd setup --from-beads`. It does not remove
 `.beads-hooks/`, Cursor rules, Claude settings, or Beads text in `AGENTS.md`; review
 those separately. The old positional `tbd setup beads` command does not exist.
