@@ -1504,66 +1504,162 @@ const BASELINE_DROPS_FROM_BRIDGE_BASE = ['slot'];
  * Exercise a real repository created by a published f08 client. The pinned source
  * and sync commits are read from GitHub and never receive writes from this proof.
  */
-async function validateTryscriptUpgrade(candidate, version, root) {
-  const repo = join(root, 'tryscript-downstream');
-  const home = join(root, 'tryscript-home');
-  const remote = 'https://github.com/jlevy/tryscript.git';
-  const source = '469a2b4bec8e3f0dbe17177f3eeeb762588cf606';
-  const sync = 'cdd5aaff7f8d891d9ff10a58772d794ee965dc40';
+async function validateDownstreamUpgrade(candidate, version, root, baseline) {
+  const { name, source, sync, oldVersion, tag } = baseline;
+  const repo = join(root, name);
+  const home = join(root, `${name}-home`);
+  const remote = `https://github.com/jlevy/${name}.git`;
   await initializeRepository(repo);
   await mkdir(home);
-  await git(repo, 'fetch', '--depth=1', '--no-tags', remote, source);
+
+  if (tag) {
+    // Flowmark derives its package version from reachable Git tags.
+    await git(
+      repo,
+      'fetch',
+      '--no-tags',
+      remote,
+      source,
+      `refs/tags/${tag.name}:refs/tags/${tag.name}`,
+    );
+    invariant(
+      (await git(repo, 'rev-parse', `${tag.name}^{commit}`)) === tag.sha,
+      `Unexpected ${name} tag`,
+    );
+  } else {
+    await git(repo, 'fetch', '--depth=1', '--no-tags', remote, source);
+  }
   await git(repo, 'checkout', '--detach', source);
   await git(repo, 'fetch', '--depth=1', '--no-tags', remote, `${sync}:refs/heads/tbd-sync`);
   invariant(
     (await git(repo, 'rev-parse', 'HEAD')) === source,
-    'Unexpected Tryscript source revision',
+    `Unexpected ${name} source revision`,
   );
   invariant(
     (await git(repo, 'rev-parse', 'refs/heads/tbd-sync')) === sync,
-    'Unexpected Tryscript sync revision',
+    `Unexpected ${name} sync revision`,
   );
 
   const configFile = join(repo, '.tbd', 'config.yml');
   const before = parseYaml(await readFile(configFile, 'utf8'));
   invariant(
-    before.tbd_version === '0.10.0' && before.tbd_format === 'f08',
-    'Unexpected Tryscript baseline',
+    before.tbd_version === oldVersion && before.tbd_format === 'f08',
+    `Unexpected ${name} baseline`,
   );
   const first = await invokeCli(candidate, repo, home, ['setup', '--auto']);
-  invariant(first.code === 0, `Tryscript setup failed\n${first.stdout}\n${first.stderr}`);
+  invariant(first.code === 0, `${name} setup failed\n${first.stdout}\n${first.stderr}`);
   const after = parseYaml(await readFile(configFile, 'utf8'));
-  invariant(after.tbd_version === version, 'Tryscript did not stamp the packed candidate version');
-  invariant(
-    after.tbd_format === CANDIDATE_FORMAT,
-    'Tryscript used an unexpected repository format',
-  );
-  invariant(after.display.id_prefix === before.display.id_prefix, 'Tryscript lost its bead prefix');
+  invariant(after.tbd_version === version, `${name} did not stamp the packed candidate version`);
+  invariant(after.tbd_format === CANDIDATE_FORMAT, `${name} used an unexpected repository format`);
+  invariant(after.display.id_prefix === before.display.id_prefix, `${name} lost its bead prefix`);
 
   const list = await invokeCli(candidate, repo, home, ['list', '--all', '--json']);
-  invariant(list.code === 0, `Tryscript could not read its bead store\n${list.stderr}`);
-  invariant(JSON.parse(list.stdout).length > 0, 'Tryscript bead store is unexpectedly empty');
+  invariant(list.code === 0, `${name} could not read its bead store\n${list.stderr}`);
+  invariant(JSON.parse(list.stdout).length > 0, `${name} bead store is unexpectedly empty`);
 
   await git(repo, 'add', '-A');
   const diff = await git(repo, 'diff', '--cached', '--no-ext-diff', '--binary');
-  invariant(diff.length > 0, 'Tryscript setup did not refresh any tracked artifacts');
+  invariant(diff.length > 0, `${name} setup did not refresh any tracked artifacts`);
   const repeat = await invokeCli(candidate, repo, home, ['setup', '--auto']);
-  invariant(repeat.code === 0, `Tryscript repeat setup failed\n${repeat.stdout}\n${repeat.stderr}`);
+  invariant(repeat.code === 0, `${name} repeat setup failed\n${repeat.stdout}\n${repeat.stderr}`);
   await git(repo, 'add', '-A');
   invariant(
     (await git(repo, 'diff', '--cached', '--no-ext-diff', '--binary')) === diff,
-    'Tryscript repeat setup changed the upgraded tree',
+    `${name} repeat setup changed the upgraded tree`,
   );
 
-  console.log(`Tryscript ${source} upgraded from 0.10.0 to packed ${version} (sync ${sync})`);
+  console.log(
+    `${name} ${source} upgraded from ${oldVersion} to packed ${version} (sync ${sync}); repeated setup matched`,
+  );
   console.log(diff);
-  await runPackageManager('pnpm', ['install', '--frozen-lockfile', '--ignore-scripts'], {
-    cwd: repo,
+  return repo;
+}
+
+async function validateFlowmarkQuality(repo, root) {
+  const flowmarkBinDir = join(repo, '.venv', 'bin');
+  const env = {
+    ...process.env,
+    UV_CONFIG_FILE: join(repo, 'uv.toml'),
+    UV_EXCLUDE_NEWER: '14 days',
+    UV_PYTHON: '3.12',
+    FLOWMARK_BIN_DIR: flowmarkBinDir,
+  };
+  const opts = { cwd: repo, env };
+  const requirements = join(root, 'flowmark-requirements.txt');
+  const locked = await run(
+    'uv',
+    [
+      'export',
+      '--frozen',
+      '--no-emit-project',
+      '--all-extras',
+      '--all-groups',
+      '--format',
+      'requirements-txt',
+    ],
+    opts,
+  );
+  await writeFile(requirements, locked.stdout);
+  console.log(
+    (
+      await run(
+        'uvx',
+        ['--from', 'pip-audit==2.10.0', 'pip-audit', '--disable-pip', '-r', requirements],
+        opts,
+      )
+    ).stdout,
+  );
+  await run('uv', ['sync', '--locked', '--all-extras', '--all-groups'], opts);
+  env.UV_LOCKED = 'true';
+  console.log(
+    (await run('make', ['lint-check', 'test-conformance', 'test-golden-coverage'], opts)).stdout,
+  );
+  console.log((await run('uv', ['run', 'pytest'], opts)).stdout);
+
+  // Install the exact tools from Flowmark CI in a scratch prefix and audit before running.
+  const npmTools = join(root, 'flowmark-npm-tools');
+  await mkdir(npmTools);
+  await writeFile(join(npmTools, 'package.json'), '{"private":true}\n');
+  const npmOpts = { cwd: npmTools, env: withoutAmbientNpmConfig() };
+  const npmCutoff = new Date(Date.now() - 14 * 86_400_000).toISOString();
+  await runPackageManager(
+    'npm',
+    [
+      'install',
+      '--ignore-scripts',
+      '--save-exact',
+      `--before=${npmCutoff}`,
+      'tryscript@0.1.7',
+      'skills-ref@0.1.5',
+    ],
+    npmOpts,
+  );
+  console.log(
+    (await runPackageManager('npm', ['audit', '--audit-level=moderate'], npmOpts)).stdout,
+  );
+  const tools = join(npmTools, 'node_modules', '.bin');
+  console.log(
+    (await run(join(tools, 'tryscript'), ['run', 'tests/tryscript/*.tryscript.md'], opts)).stdout,
+  );
+  console.log((await run(join(tools, 'skills-ref'), ['validate', 'skills/flowmark'], opts)).stdout);
+  console.log('Flowmark quality gate passed on the upgraded repository');
+}
+
+async function validateDownstreamReleases(candidate, version, root) {
+  await validateDownstreamUpgrade(candidate, version, root, {
+    name: 'tryscript',
+    source: '469a2b4bec8e3f0dbe17177f3eeeb762588cf606',
+    sync: 'cdd5aaff7f8d891d9ff10a58772d794ee965dc40',
+    oldVersion: '0.10.0',
   });
-  await runPackageManager('pnpm', ['audit', '--audit-level=moderate'], { cwd: repo });
-  const quality = await runPackageManager('pnpm', ['verify'], { cwd: repo });
-  console.log(quality.stdout);
-  console.log(`Tryscript upgrade, idempotency, and full quality gate passed for ${version}`);
+  const flowmark = await validateDownstreamUpgrade(candidate, version, root, {
+    name: 'flowmark',
+    source: '6f2cd16a1eeb23bc0c04fe2d1faedda7cdfb98c7',
+    sync: '3adb537955d2ef20bbf9a625d61eafcdff57eb70',
+    oldVersion: '0.8.1',
+    tag: { name: 'v0.8.0', sha: '7dfd0421d483a42dee29edef999f866b04294720' },
+  });
+  await validateFlowmarkQuality(flowmark, root);
 }
 
 /**
@@ -2060,8 +2156,8 @@ try {
     candidateVersion,
   });
 
-  if (process.env.TBD_UPGRADE_TRYSCRIPT === 'true') {
-    await validateTryscriptUpgrade(candidate, candidateVersion, temporaryDir);
+  if (process.env.TBD_UPGRADE_DOWNSTREAM === 'true') {
+    await validateDownstreamReleases(candidate, candidateVersion, temporaryDir);
   }
 
   const sourceStatusAfter = await repositoryStatus(sourceRepoDir);

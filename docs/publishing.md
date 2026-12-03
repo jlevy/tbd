@@ -317,8 +317,11 @@ the downstream repository’s complete quality gate, and repeat the upgrade to p
 idempotency. The downstream test uses the packed candidate directly; publishing a patch
 is never a prerequisite for testing the next patch.
 Same-repository release PRs whose branch name contains `/release-v` run this proof
-against pinned Tryscript source and bead data in the packaging job.
-Set `TBD_UPGRADE_TRYSCRIPT=true` to include this proof in a local run.
+against pinned Tryscript and Flowmark source and bead data in the packaging job.
+Both run repeated upgrades.
+The job runs the complete Linux quality gate in the upgraded Flowmark checkout.
+Set `TBD_UPGRADE_DOWNSTREAM=true` to include this proof in a local Linux run with uv
+0.12.0 and Python 3.12 available.
 
 Record the candidate commit, baseline versions, downstream starting commit, commands,
 and results in the release PR. Any candidate change after this evidence was collected
