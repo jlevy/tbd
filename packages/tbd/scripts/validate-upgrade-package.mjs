@@ -1501,6 +1501,72 @@ const BASELINE_DROPS_FROM_LINK_RECORD = ['refinement_state_id', 'refinement_slot
 const BASELINE_DROPS_FROM_BRIDGE_BASE = ['slot'];
 
 /**
+ * Exercise a real repository created by a published f08 client. The pinned source
+ * and sync commits are read from GitHub and never receive writes from this proof.
+ */
+async function validateTryscriptUpgrade(candidate, version, root) {
+  const repo = join(root, 'tryscript-downstream');
+  const home = join(root, 'tryscript-home');
+  const remote = 'https://github.com/jlevy/tryscript.git';
+  const source = '469a2b4bec8e3f0dbe17177f3eeeb762588cf606';
+  const sync = 'cdd5aaff7f8d891d9ff10a58772d794ee965dc40';
+  await initializeRepository(repo);
+  await mkdir(home);
+  await git(repo, 'fetch', '--depth=1', '--no-tags', remote, source);
+  await git(repo, 'checkout', '--detach', source);
+  await git(repo, 'fetch', '--depth=1', '--no-tags', remote, `${sync}:refs/heads/tbd-sync`);
+  invariant(
+    (await git(repo, 'rev-parse', 'HEAD')) === source,
+    'Unexpected Tryscript source revision',
+  );
+  invariant(
+    (await git(repo, 'rev-parse', 'refs/heads/tbd-sync')) === sync,
+    'Unexpected Tryscript sync revision',
+  );
+
+  const configFile = join(repo, '.tbd', 'config.yml');
+  const before = parseYaml(await readFile(configFile, 'utf8'));
+  invariant(
+    before.tbd_version === '0.10.0' && before.tbd_format === 'f08',
+    'Unexpected Tryscript baseline',
+  );
+  const first = await invokeCli(candidate, repo, home, ['setup', '--auto']);
+  invariant(first.code === 0, `Tryscript setup failed\n${first.stdout}\n${first.stderr}`);
+  const after = parseYaml(await readFile(configFile, 'utf8'));
+  invariant(after.tbd_version === version, 'Tryscript did not stamp the packed candidate version');
+  invariant(
+    after.tbd_format === CANDIDATE_FORMAT,
+    'Tryscript used an unexpected repository format',
+  );
+  invariant(after.display.id_prefix === before.display.id_prefix, 'Tryscript lost its bead prefix');
+
+  const list = await invokeCli(candidate, repo, home, ['list', '--all', '--json']);
+  invariant(list.code === 0, `Tryscript could not read its bead store\n${list.stderr}`);
+  invariant(JSON.parse(list.stdout).length > 0, 'Tryscript bead store is unexpectedly empty');
+
+  await git(repo, 'add', '-A');
+  const diff = await git(repo, 'diff', '--cached', '--no-ext-diff', '--binary');
+  invariant(diff.length > 0, 'Tryscript setup did not refresh any tracked artifacts');
+  const repeat = await invokeCli(candidate, repo, home, ['setup', '--auto']);
+  invariant(repeat.code === 0, `Tryscript repeat setup failed\n${repeat.stdout}\n${repeat.stderr}`);
+  await git(repo, 'add', '-A');
+  invariant(
+    (await git(repo, 'diff', '--cached', '--no-ext-diff', '--binary')) === diff,
+    'Tryscript repeat setup changed the upgraded tree',
+  );
+
+  console.log(`Tryscript ${source} upgraded from 0.10.0 to packed ${version} (sync ${sync})`);
+  console.log(diff);
+  await runPackageManager('pnpm', ['install', '--frozen-lockfile', '--ignore-scripts'], {
+    cwd: repo,
+  });
+  await runPackageManager('pnpm', ['audit', '--audit-level=moderate'], { cwd: repo });
+  const quality = await runPackageManager('pnpm', ['verify'], { cwd: repo });
+  console.log(quality.stdout);
+  console.log(`Tryscript upgrade, idempotency, and full quality gate passed for ${version}`);
+}
+
+/**
  * f08 contract T2: the published client's own parser and schemas read what we write.
  *
  * Every other scenario drives a published CLI as a process, which proves the commands
@@ -1529,6 +1595,7 @@ const BASELINE_DROPS_FROM_BRIDGE_BASE = ['slot'];
 async function validateOldParserRoundTrip({
   baseline,
   baselineVersion,
+  latestBaseline,
   candidate,
   candidateVersion,
   root,
@@ -1542,12 +1609,23 @@ async function validateOldParserRoundTrip({
   const setup = await invokeCli(candidate, repository, home, ['setup', '--auto', '--prefix=qat']);
   invariant(setup.code === 0, `${label}: candidate setup failed\n${setup.stdout}\n${setup.stderr}`);
 
+  const inlineLf = 'Report\n\n## Notes\n\n---\n\n';
+  const inlineCrlf = '\uFEFF# Review\r\n\r\n## Notes\r\n\r\n';
+  const linkedPath = 'report.md';
+  const linkedBranch = 'qa/report';
+  await writeFile(join(repository, linkedPath), '# Committed report\n');
+  await git(repository, 'add', '--', linkedPath);
+  await git(repository, 'commit', '--message', 'Commit a linked report');
+  await git(repository, 'branch', linkedBranch);
+
   // A description containing the very heading the format uses as a delimiter.
   const trickyCreate = await invokeCli(candidate, repository, home, [
     'create',
     'A description that contains the notes delimiter',
     '--description',
     'Prose before.\n\n## Notes\n\nProse after.',
+    '--definition',
+    inlineLf,
     '--json',
   ]);
   invariant(
@@ -1568,6 +1646,10 @@ async function validateOldParserRoundTrip({
     'A plain bead with no notes at all',
     '--description',
     'Just a description.',
+    '--definition-path',
+    linkedPath,
+    '--definition-branch',
+    linkedBranch,
     '--json',
   ]);
   invariant(plain.code === 0, `${label}: candidate create failed\n${plain.stderr}`);
@@ -1579,6 +1661,8 @@ async function validateOldParserRoundTrip({
     'A bead the candidate put on hold',
     '--description',
     'Body.',
+    '--definition',
+    inlineCrlf,
     '--json',
   ]);
   invariant(held.code === 0, `${label}: candidate create failed\n${held.stderr}`);
@@ -1592,6 +1676,15 @@ async function validateOldParserRoundTrip({
 
   const candidateExports = await import(pathToFileURL(candidate.indexPath).href);
   const baselineExports = await import(pathToFileURL(baseline.indexPath).href);
+  const latestExports = await import(pathToFileURL(latestBaseline.indexPath).href);
+  const expected = new Map([
+    [JSON.parse(trickyCreate.stdout).internalId, { source: 'inline', text: inlineLf }],
+    [
+      JSON.parse(plain.stdout).internalId,
+      { source: 'file', path: linkedPath, branch: linkedBranch },
+    ],
+    [JSON.parse(held.stdout).internalId, { source: 'inline', text: inlineCrlf }],
+  ]);
 
   const issuesDirectory = join(await dataSyncDirectory(repository), 'issues');
   const issueFiles = (await readdir(issuesDirectory)).filter((entry) => entry.endsWith('.md'));
@@ -1600,6 +1693,18 @@ async function validateOldParserRoundTrip({
   for (const file of issueFiles) {
     const text = await readFile(join(issuesDirectory, file), 'utf8');
     const fromCandidate = candidateExports.parseIssue(text);
+    const wantedDefinition = expected.get(fromCandidate.id);
+    invariant(
+      wantedDefinition !== undefined &&
+        isDeepStrictEqual(fromCandidate.definition, wantedDefinition),
+      `${label}: candidate lost or changed the definition on ${file}`,
+    );
+    const fromLatest = latestExports.parseIssue(text);
+    const latestRewrite = candidateExports.parseIssue(latestExports.serializeIssue(fromLatest));
+    invariant(
+      isDeepStrictEqual(latestRewrite.definition, wantedDefinition),
+      `${label}: published ${latestBaseline.manifest.version} changed the definition on ${file}`,
+    );
     const fromBaseline = baselineExports.parseIssue(text);
     invariant(
       isDeepStrictEqual(fromCandidate, fromBaseline),
@@ -1943,6 +2048,7 @@ try {
   await validateOldParserRoundTrip({
     baseline: sameFormatPackage,
     baselineVersion: sameFormatBaseline,
+    latestBaseline: configRoundTripPackage,
     candidate,
     candidateVersion,
     root: temporaryDir,
@@ -1953,6 +2059,10 @@ try {
     candidate,
     candidateVersion,
   });
+
+  if (process.env.TBD_UPGRADE_TRYSCRIPT === 'true') {
+    await validateTryscriptUpgrade(candidate, candidateVersion, temporaryDir);
+  }
 
   const sourceStatusAfter = await repositoryStatus(sourceRepoDir);
   invariant(

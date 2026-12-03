@@ -316,6 +316,9 @@ branch at the representative old version, preserve the resulting diff for review
 the downstream repository’s complete quality gate, and repeat the upgrade to prove
 idempotency. The downstream test uses the packed candidate directly; publishing a patch
 is never a prerequisite for testing the next patch.
+Same-repository release PRs whose branch name contains `/release-v` run this proof
+against pinned Tryscript source and bead data in the packaging job.
+Set `TBD_UPGRADE_TRYSCRIPT=true` to include this proof in a local run.
 
 Record the candidate commit, baseline versions, downstream starting commit, commands,
 and results in the release PR. Any candidate change after this evidence was collected

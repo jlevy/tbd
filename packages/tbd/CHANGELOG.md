@@ -1,5 +1,43 @@
 # get-tbd
 
+## 0.13.0
+
+This release reads repository formats through `f09`. New repositories and automatic
+migrations still use `f08`, with the existing `0.11.0` launcher fallback.
+The dedicated `decision`, `review`, and `handoff` kinds can be written on `f09`
+repositories.
+A later release will enable automatic migration after the f09 reader passes
+the package-age window.
+
+### Beads and documents
+
+- **Review and handoff documents.** Keep a standalone report, include complete Markdown
+  in a bead with `--definition-file` or redirected stdin, or link a committed repository
+  file with `--definition-path` and an optional branch.
+  Definitions work on ordinary f08 beads.
+  The bundled review and handoff shortcuts explain each form.
+- **File input.** Create and update accept `--description-file` and redirected
+  `--description -`. Create retains `-f` and `--file` as aliases.
+  YAML export edits use `update --from-file`. The advertised, unimplemented create
+  option has been retired.
+- **Decisions.** Record an answer as proposed, tentative, or final.
+  Release of work that needs a decision follows approval of the current answer.
+  Review and handoff records retain the ordinary bead lifecycle.
+
+### Fixes and validation
+
+- Concurrent duplicate closure and reopening preserve a valid bead and keep competing
+  outcomes recoverable.
+  Sync refuses to stage an interrupted merge.
+- Beads reimport preserves native document fields and refuses when existing identities
+  cannot be read. Setup leaves the original Beads store enabled when import fails.
+- Change reports and watches keep Git batches within the output limit when beads include
+  large documents. Local snapshot reads and linked-document reads use local Git objects.
+- CLI startup loads the Markdown renderer on demand.
+  The packed CLI includes the renderer and its runtime dependencies.
+- Hosted validation covers matching f08 writers, older-format upgrades, and the
+  supported Linux, macOS, and Windows builds.
+
 ## 0.12.1
 
 This patch updates the bundled CI, release, and pull-request review guidance.
