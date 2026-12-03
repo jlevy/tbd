@@ -5,17 +5,18 @@ title: Implement review and handoff beads with inline or linked definitions
 kind: feature
 status: in_progress
 priority: 2
-version: 4
+version: 5
 spec_path: docs/project/specs/active/plan-2026-12-02-review-and-handoff-beads.md
 delegate: claude-code@spud10.local
 labels: []
 dependencies: []
 child_order_hints:
   - is-01m8x0cxfgkpzbmx11xb4r4e5e
+  - is-01m8x2vq6h5cw8drnt819hmx4e
 hold: null
 hold_until: null
 created_at: 2026-12-02T23:01:02.177Z
-updated_at: 2026-12-03T03:50:31.663Z
+updated_at: 2026-12-03T04:33:33.904Z
 started_at: 2026-12-03T00:39:29.127Z
 ---
 
