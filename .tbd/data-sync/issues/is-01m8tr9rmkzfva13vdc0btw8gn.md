@@ -5,19 +5,17 @@ title: "Release B: move the migration target to f09 and re-pin the fallback"
 kind: task
 status: closed
 priority: 2
-version: 5
+version: 6
 spec_path: docs/project/specs/active/plan-2026-11-30-decision-beads-and-review-state.md
 delegate: codex@spud10
 labels: []
-dependencies:
-  - type: blocks
-    target: is-01m8tr9ycdzwz6gc12qpbb410z
+dependencies: []
 parent_id: is-01m8q32gv88t4vm3c2gskxbnrv
 hold: null
 hold_until: null
 review: null
 created_at: 2026-12-02T06:50:30.931Z
-updated_at: 2026-12-03T19:20:16.700Z
+updated_at: 2026-12-03T19:24:21.874Z
 started_at: 2026-12-03T19:20:05.459Z
 closed_at: 2026-12-03T19:20:16.699Z
 close_reason: Superseded by the user-approved single-release repository opt-in tracked in tbd-kcds.
