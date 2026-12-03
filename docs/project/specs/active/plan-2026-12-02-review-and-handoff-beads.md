@@ -139,7 +139,7 @@ evaluated after using both workflows.
 
 ## References
 
-- [Decision Beads and Review State](https://github.com/jlevy/tbd/blob/04f2be8e02cce025f17ce423a38ee106eb9f76d5/docs/project/specs/active/plan-2026-11-30-decision-beads-and-review-state.md)
+- [Decision Beads and Review State](plan-2026-11-30-decision-beads-and-review-state.md)
 - [Repository Format Versioning](../../../tbd-format-versioning.md)
 - [PR Review Workflows](../../../../packages/tbd/docs/shortcuts/standard/pr-review-workflows.md)
 - [Agent Handoff](../../../../packages/tbd/docs/shortcuts/standard/agent-handoff.md)
