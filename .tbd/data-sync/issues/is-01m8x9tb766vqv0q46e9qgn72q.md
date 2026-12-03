@@ -5,14 +5,18 @@ title: Upgrade the development-only Tryscript golden runner past the Zod advisor
 kind: bug
 status: in_progress
 priority: 2
-version: 2
+version: 3
 delegate: codex@spud10
 labels: []
 dependencies: []
 hold: null
 hold_until: null
 created_at: 2026-12-03T06:35:08.901Z
-updated_at: 2026-12-03T18:14:42.323Z
+updated_at: 2026-12-03T18:56:05.036Z
 started_at: 2026-12-03T18:14:42.321Z
 ---
 The tbd lockfile still selects dev-only tryscript 0.1.6 with Zod 3.25.76. GHSA-mrhx-c7xc-m3w5 affects Zod before 4.6.6. The production get-tbd dependency is Zod 4.6.7 and passes the production audit. Validate a dedicated upgrade to age-eligible tryscript 0.4.0 or newer across Node platforms and c8/goldens. The release proof independently uses an audited scratch-only runner.
+
+## Notes
+
+PR #370 in release stack #368. Tryscript 0.4.0 and esbuild 0.28.2 cleared the scoped audit and independent Astra review. Exact-head Linux, macOS, and Windows CI passed, including the isolated Windows watch rerun. https://github.com/jlevy/tbd/actions/runs/47174007040
