@@ -73,6 +73,14 @@ it('uses definitions on ordinary beads while f08 protects new kinds', () => {
   }
 });
 
+it('rejects the former create export option before writing an issue', () => {
+  const title = 'Unexpected create from YAML export';
+  expect(refuse(['create', title, '--from-file', 'bead.md'])).toContain(
+    "unknown option '--from-file'",
+  );
+  expect(tbd(['list', '--all'])).not.toContain(title);
+});
+
 it('copies descriptions and complete documents from local files or redirected stdin', async () => {
   const draft = 'draft with spaces.md';
   const text = 'price=$9 `command` "quotes"\n\n## Notes\n\n';
