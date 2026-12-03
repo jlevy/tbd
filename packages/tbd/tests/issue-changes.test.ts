@@ -567,9 +567,14 @@ describe('createChangesReportFromRefs', { timeout: subprocessTestTimeout() }, ()
     );
     expect(batchReads).toHaveBeenCalledTimes(2);
     expect(batchReads.mock.calls.every(([, objectIds]) => objectIds.length === 2)).toBe(true);
-    const [, beforeObjectIds, beforeOptions] = batchReads.mock.calls[0]!;
-    expect(beforeOptions?.objectSizes?.get(beforeObjectIds[0]!)).toBe(
-      Buffer.byteLength(serializeIssue(before)),
+    const observedIssueSizes = batchReads.mock.calls.map(([, [id], options]) =>
+      options?.objectSizes?.get(id!),
+    );
+    expect(observedIssueSizes).toEqual(
+      expect.arrayContaining([
+        Buffer.byteLength(serializeIssue(before)),
+        Buffer.byteLength(serializeIssue(after)),
+      ]),
     );
 
     const identicalReads = vi.fn(readGitObjects);
