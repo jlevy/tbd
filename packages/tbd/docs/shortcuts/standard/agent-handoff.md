@@ -43,8 +43,9 @@ also follow the handoff steps in `tbd shortcut coordinate-collaborators`.
 Use the format and location the user asked for.
 Save an ordinary Markdown file for a standalone handoff.
 To include a complete handoff in a bead, run
-`tbd create "<title>" --type handoff --definition - < handoff.md`. To link an existing
-committed file, use `--definition-path <path>` instead.
+`tbd create "<title>" --type handoff --definition-file handoff.md`. Use `--definition -`
+for redirected input.
+To link an existing committed file, use `--definition-path <path>` instead.
 Add `--definition-branch <branch>` if the document lives on that branch.
 The recipient can retrieve either bead-backed form with `tbd show <id> --definition`.
 

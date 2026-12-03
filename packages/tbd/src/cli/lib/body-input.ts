@@ -8,6 +8,7 @@
  * see docs/project/specs/active/plan-2026-06-13-agent-cli-ergonomics.md.
  */
 
+import { createReadStream } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 
 import { decodeUtf8Fatal } from '../../file/bounded-file.js';
@@ -27,7 +28,7 @@ export interface BodyInputSpec {
   fileName?: string;
   /** Path from the `*-file` flag; the `-` sentinel means stdin. */
   file?: string;
-  /** Preserve and validate UTF-8 against this byte limit for stdin. */
+  /** Preserve and validate UTF-8 against this byte limit for file and stdin input. */
   maxBytes?: number;
 }
 
@@ -45,18 +46,34 @@ async function readStdin(flagName: string, maxBytes?: number): Promise<string> {
   if (process.stdin.isTTY) {
     process.stderr.write(`Reading ${flagName} from stdin — press Ctrl+D to finish.\n`);
   }
+  return readBodyStream(process.stdin, flagName, maxBytes);
+}
+
+async function readBodyStream(
+  stream: AsyncIterable<unknown>,
+  label: string,
+  maxBytes?: number,
+): Promise<string> {
   const chunks: Buffer[] = [];
   let size = 0;
-  for await (const chunk of process.stdin) {
+  for await (const chunk of stream) {
     const bytes = chunk as Buffer;
     size += bytes.length;
     if (maxBytes !== undefined && size > maxBytes) {
-      throw new CLIError(`${flagName} exceeds ${maxBytes} bytes`);
+      throw new CLIError(`${label} exceeds ${maxBytes} bytes`);
     }
     chunks.push(bytes);
   }
   const data = Buffer.concat(chunks);
-  return maxBytes === undefined ? data.toString('utf-8') : decodeUtf8Fatal(data, flagName);
+  return maxBytes === undefined ? data.toString('utf-8') : decodeUtf8Fatal(data, label);
+}
+
+export function validateBodyInput(spec: BodyInputSpec): void {
+  if (spec.value !== undefined && spec.file !== undefined) {
+    throw new CLIError(
+      `Use either ${spec.name} or ${spec.fileName ?? `${spec.name}-file`}, not both.`,
+    );
+  }
 }
 
 /**
@@ -75,14 +92,7 @@ export async function resolveBodyInput(
   spec: BodyInputSpec,
   state: BodyInputState,
 ): Promise<string | undefined> {
-  const hasValue = spec.value !== undefined;
-  const hasFile = spec.file !== undefined;
-
-  if (hasValue && hasFile) {
-    throw new CLIError(
-      `Use either ${spec.name} or ${spec.fileName ?? `${spec.name}-file`}, not both.`,
-    );
-  }
+  validateBodyInput(spec);
 
   if (spec.value === '-' || spec.file === '-') {
     if (state.stdinUsedBy && state.stdinUsedBy !== spec.name) {
@@ -94,9 +104,13 @@ export async function resolveBodyInput(
     return readStdin(spec.name, spec.maxBytes);
   }
 
-  if (hasFile) {
+  if (spec.file !== undefined) {
     try {
-      return await readFile(spec.file!, 'utf-8');
+      const path = spec.file;
+      if (spec.maxBytes === undefined) {
+        return await readFile(path, 'utf-8');
+      }
+      return await readBodyStream(createReadStream(path), 'Body', spec.maxBytes);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       throw new CLIError(`Failed to read ${spec.fileName ?? spec.name}: ${spec.file}: ${message}`);

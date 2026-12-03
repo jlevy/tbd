@@ -255,8 +255,9 @@ tbd create "Q1 Goals" --type=epic                                  # Epic for gr
 # Link to a spec document
 tbd create "Add schema fields" --spec docs/project/specs/active/plan-2026-01-26-feature.md
 
-# With description
-tbd create "Add rate limiting" --description="Prevent API abuse with 100 req/min limit"
+# Copy a Markdown description from a file or stdin
+tbd create "Add rate limiting" --description-file rate-limits.md
+tbd create "Add rate limiting" --description - < rate-limits.md
 
 # With labels
 tbd create "Fix mobile layout" --label=frontend --label=urgent
@@ -266,9 +267,6 @@ tbd create "Security audit" --assignee=alice --due=2025-02-01
 
 # With separate accountable and acting identities
 tbd create "Review OAuth" --assignee=alice --delegate=review-agent
-
-# From YAML file
-tbd create --from-file=issue.yml
 ```
 
 Options:
@@ -276,9 +274,11 @@ Options:
   The review and handoff types require f09.
 - `--priority <0-4>` - Priority: 0=critical, 1=high, 2=medium, 3=low, 4=backlog
   (default: 2)
-- `--description <text>` - Issue description
-- `--file <path>` - Read description from file
-- `--definition <text|->` or `--definition-path <path>` - Include text or link a
+- `--description <text>` - Issue description.
+  Use `-` for stdin.
+- `--description-file <path>` - Copy a file into the description.
+  Use `-` for stdin. `-f` and `--file` are aliases.
+- `--definition`, `--definition-file`, or `--definition-path` - Include or link a
   [bead document](#bead-documents).
   A link accepts `--definition-branch <branch>`.
 - `--assignee <name>` - Set who is accountable
@@ -295,8 +295,9 @@ Options:
   candidate.
 - `--depends-on <id>` - Blocker this issue depends on (can repeat), so a bead is created
   fully wired instead of needing follow-up `dep add` calls
-- `--label <label>` - Add label (can repeat)
-- `--from-file <path>` - Create from YAML+Markdown file
+- `--label <label>` - Add label (can repeat) The help lists `create --from-file`, but
+  YAML creation is unimplemented.
+  Use `--description-file` or `--definition-file` for a Markdown draft.
 
 ### list
 
@@ -412,7 +413,8 @@ tbd update proj-a7k2 --status=in_progress    # Direct status edit; not a guarded
 tbd update proj-a7k2 --status=blocked        # Mark as blocked
 tbd update proj-a7k2 --priority=P0            # Escalate priority
 tbd update proj-a7k2 --assignee=bob          # Reassign
-tbd update proj-a7k2 --description="New description"
+tbd update proj-a7k2 --description-file description.md
+tbd update proj-a7k2 --description - < description.md
 tbd update proj-a7k2 --notes="Found root cause in auth.ts"
 tbd update proj-a7k2 --notes-file=notes.md   # Notes from file
 tbd update proj-a7k2 --due=2025-03-01        # Set due date
@@ -438,9 +440,14 @@ Options:
 - `--hold <state>` - Set `blocked`, `paused`, or `none`
 - `--review <state>` - Set `pending` or `none`. Sets only the field;
   `tbd review request` also moves the work to `in_progress`
-- `--description <text>` - Set description
-- `--notes <text>` - Set working notes
-- `--notes-file <path>` - Set notes from file
+- `--description <text>` - Set description.
+  Use `-` for stdin.
+- `--description-file <path>` - Copy a file into the description.
+  Use `-` for stdin.
+- `--notes <text>` - Set working notes.
+  Use `-` for stdin.
+- `--notes-file <path>` - Set notes from file.
+  Use `-` for stdin.
 - `--due <date>` - Set due date
 - `--defer <date>` - Set deferred until date
 - `--add-label <label>` - Add label
@@ -451,7 +458,7 @@ Options:
 - `--spec <path>` - Set or clear spec path (empty string clears; validated and
   normalized). When updating a parent issue’s spec, the new value propagates to children
   whose `spec_path` was null or matched the old value.
-- `--definition <text|->` or `--definition-path <path>` - Replace the
+- `--definition`, `--definition-file`, or `--definition-path` - Replace the
   [bead document](#bead-documents).
   A link accepts `--definition-branch <branch>`.
 - `--clear-definition` - Remove the bead document
@@ -459,10 +466,9 @@ Options:
 
 **Multiple IDs:** `tbd update A B C --priority 1 --add-label done` applies the same
 field updates to every issue under one lock.
-Per-ID-only flags (`--title`, `--description`, `--notes`/`--notes-file`, `--from-file`,
-`--parent`, `--spec`, `--child-order`, and the document options) are rejected with two
-or more IDs, and `--status` is rejected in bulk — use `tbd close`/`tbd reopen` for
-lifecycle changes. `--description` and `--notes` also accept `-` to read stdin.
+Per-ID-only flags include `--title`, the description and notes options, `--from-file`,
+`--parent`, `--spec`, `--child-order`, and the document options.
+Use `tbd close` or `tbd reopen` for bulk lifecycle changes.
 
 **Notes replace, they do not append.** `--notes` sets the entire notes body, so read the
 current value first if you mean to add to it.
@@ -648,11 +654,13 @@ The output is designed so agents never need `2>&1 | tail -1`:
   the error in `skippedReason`; the command still emits the full summary, names every
   failed ID with its error on stderr (visible under `--quiet` too), and exits non-zero.
 
-**Free-text bodies without quoting hazards.** Reasons, descriptions, and notes accept
-the text inline, from a file (`--reason-file`, `-f`/`--file`, `--notes-file`), or from
-stdin with the `-` convention (`--reason=-`, `-d -`, `--notes=-`), so shell-sensitive
-text (`$`, backticks, quotes) round-trips verbatim instead of being mangled by the
-shell.
+**Free-text input.** For `close` and `reopen`, use `--reason-file <path>` or
+`--reason - < reason.md` to keep shell-sensitive text out of command arguments.
+Create and update support the same pattern with `--description` and
+`--description-file`. Update also supports `--notes` and `--notes-file`. Use one text
+source per field and one stdin reader per command.
+Files are read from the calling directory, and description and notes use the usual bead
+Markdown parsing.
 
 **Sync is stage-then-publish.** Every write lands in the local `tbd-sync` worktree
 immediately; nothing reaches the remote until you run `tbd sync`. There is no
@@ -1951,10 +1959,12 @@ When you want a bead ID for the record, choose how it carries the document.
 | --- | --- |
 | Standalone | Save a Markdown file wherever it belongs and share its path. |
 | Linked review | `tbd create "Review checkout changes" --type review --definition-path reviews/checkout.md` |
-| Included handoff | `tbd create "Checkout handoff" --type handoff --definition - < handoff.md` |
+| Included handoff | `tbd create "Checkout handoff" --type handoff --definition-file handoff.md` |
 
 Use either bead-backed form for a review, a handoff, or any other bead kind.
-Give the bead a short description when readers need a summary.
+`--definition-file` copies a local draft into the bead.
+Use `--definition - < handoff.md` for redirected input or `--definition <text>` for
+inline text. Give the bead a short description when readers need a summary.
 Use `--spec` to link the work to a plan.
 Close a completed record and use `tbd list --type review --all` or
 `tbd list --type handoff --all` to find it later.

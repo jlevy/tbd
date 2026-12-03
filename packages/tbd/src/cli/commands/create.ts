@@ -29,7 +29,12 @@ import {
   notifyWorktreeRepaired,
   previewDataSyncContext,
 } from '../lib/data-context.js';
-import { resolveBodyInput, validateBodyStdin, type BodyInputState } from '../lib/body-input.js';
+import {
+  resolveBodyInput,
+  validateBodyInput,
+  validateBodyStdin,
+  type BodyInputState,
+} from '../lib/body-input.js';
 import { authorDefinition, type DefinitionOptions } from '../lib/issue-definition.js';
 import { applyDependencyWrites, type DependencyWriteOutcome } from '../lib/bulk.js';
 import { issueNotFoundHint } from '../lib/id-suggestions.js';
@@ -39,6 +44,7 @@ interface CreateOptions extends DefinitionOptions {
   type?: string;
   priority?: string;
   description?: string;
+  descriptionFile?: string;
   file?: string;
   assignee?: string;
   delegate?: string;
@@ -70,23 +76,25 @@ class CreateHandler extends BaseCommand {
     const kind = this.parseKind(options.type ?? 'task');
     const priority = this.validatePriority(options.priority ?? '2');
 
+    if (options.descriptionFile !== undefined && options.file !== undefined) {
+      throw new ValidationError('Use either --description-file or --file');
+    }
+    const descriptionInput = {
+      name: '--description',
+      value: options.description,
+      fileName: options.descriptionFile === undefined ? '--file' : '--description-file',
+      file: options.descriptionFile ?? options.file,
+    };
+    validateBodyInput(descriptionInput);
     validateBodyStdin(
-      options.description === '-' || options.file === '-' ? '--description' : undefined,
-      options.definition === '-' ? '--definition' : undefined,
+      descriptionInput.value === '-' || descriptionInput.file === '-' ? '--description' : undefined,
+      options.definition === '-' || options.definitionFile === '-' ? '--definition' : undefined,
     );
     const bodyInput: BodyInputState = {};
     const definition = await authorDefinition(tbdRoot, options, bodyInput);
 
     // Resolve description from inline text, a file, or stdin ('-').
-    const description = await resolveBodyInput(
-      {
-        name: '--description',
-        value: options.description,
-        fileName: '--file',
-        file: options.file,
-      },
-      bodyInput,
-    );
+    const description = await resolveBodyInput(descriptionInput, bodyInput);
 
     // Validate and normalize spec path if provided
     let specPath: string | undefined;
@@ -318,7 +326,8 @@ export const createCommand = new Command('create')
   .option('-t, --type <type>', `Issue type: ${KNOWN_KINDS_TEXT}`, 'task')
   .option('-p, --priority <0-4>', 'Priority (0=critical, 4=lowest)', '2')
   .option('-d, --description <text>', 'Description ("-" reads stdin)')
-  .option('-f, --file <path>', 'Read description from file ("-" reads stdin)')
+  .option('--description-file <path>', 'Read description from file ("-" reads stdin)')
+  .option('-f, --file <path>', 'Alias for --description-file')
   .option('--assignee <name>', 'Assignee: who is accountable')
   .option('--delegate <name>', 'Delegate: who is acting, when that differs from the assignee')
   .option('--due <date>', 'Due date (ISO8601)')
@@ -326,6 +335,7 @@ export const createCommand = new Command('create')
   .option('--parent <id>', 'Parent issue ID')
   .option('--spec <path>', 'Link to spec document (relative path)')
   .option('--definition <text>', 'Include Markdown in the issue ("-" reads stdin)')
+  .option('--definition-file <path>', 'Include a Markdown file in the issue ("-" reads stdin)')
   .option('--definition-path <path>', 'Link a committed repository document')
   .option('--definition-branch <branch>', 'Read the linked document from a named branch')
   .option('-l, --label <label>', 'Add label (repeatable)', (val, prev: string[] | undefined) => [

@@ -76,7 +76,12 @@ import {
   throwOnWriteFailures,
   type BulkItemResult,
 } from '../lib/bulk.js';
-import { resolveBodyInput, validateBodyStdin, type BodyInputState } from '../lib/body-input.js';
+import {
+  resolveBodyInput,
+  validateBodyInput,
+  validateBodyStdin,
+  type BodyInputState,
+} from '../lib/body-input.js';
 import {
   authorDefinition,
   authorDefinitionFromFile,
@@ -96,6 +101,7 @@ interface UpdateOptions extends DefinitionOptions {
   hold?: string;
   review?: string;
   description?: string;
+  descriptionFile?: string;
   notes?: string;
   notesFile?: string;
   due?: string;
@@ -177,15 +183,40 @@ export class UpdateHandler extends BaseCommand {
       // Resolve free-text bodies (description/notes) before the data context:
       // the context changes cwd, so relative file paths and stdin must be read
       // up front from the caller's working directory.
+      if (options.fromFile && options.descriptionFile !== undefined) {
+        throw new ValidationError('Use either --description-file or --from-file');
+      }
+      const descriptionInput = {
+        name: '--description',
+        value: options.description,
+        fileName: '--description-file',
+        file: options.descriptionFile,
+      };
+      const notesInput = {
+        name: '--notes',
+        value: options.notes,
+        fileName: '--notes-file',
+        file: options.notesFile,
+      };
+      const bodyInputs = options.fromFile ? [] : [descriptionInput, notesInput];
+      for (const input of bodyInputs) {
+        validateBodyInput(input);
+      }
       validateBodyStdin(
-        !options.fromFile && options.description === '-' ? '--description' : undefined,
-        !options.fromFile && options.notes === '-' ? '--notes' : undefined,
-        !options.fromFile && options.notesFile === '-' ? '--notes-file' : undefined,
-        options.definition === '-' ? '--definition' : undefined,
+        ...bodyInputs.map((input) =>
+          input.value === '-' || input.file === '-' ? input.name : undefined,
+        ),
+        options.definition === '-' || options.definitionFile === '-' ? '--definition' : undefined,
       );
       const bodyInput: BodyInputState = {};
       const authoredDefinition = await authorDefinition(tbdRoot, options, bodyInput);
-      const resolvedOptions = await this.resolveBodyOptions(options, bodyInput);
+      const resolvedOptions = options.fromFile
+        ? options
+        : {
+            ...options,
+            description: await resolveBodyInput(descriptionInput, bodyInput),
+            notes: await resolveBodyInput(notesInput, bodyInput),
+          };
       await withDataSyncContext(
         tbdRoot,
         { lock: true },
@@ -591,6 +622,9 @@ export class UpdateHandler extends BaseCommand {
     if (options.description !== undefined) {
       perIdOnly.push('--description');
     }
+    if (options.descriptionFile !== undefined) {
+      perIdOnly.push('--description-file');
+    }
     if (options.notes !== undefined) {
       perIdOnly.push('--notes');
     }
@@ -873,41 +907,6 @@ export class UpdateHandler extends BaseCommand {
     // Partial application is reported above; name every failed write on stderr
     // (visible under --quiet too) and exit non-zero.
     throwOnWriteFailures(results, 'update');
-  }
-
-  /**
-   * Resolve free-text body flags (--description, --notes, --notes-file) to plain
-   * strings before entering the data context, so relative file paths resolve
-   * against the caller's cwd and stdin ('-') is consumed exactly once.
-   * `--from-file` carries its own body and is left untouched.
-   */
-  private async resolveBodyOptions(
-    options: UpdateOptions,
-    bodyState: BodyInputState,
-  ): Promise<UpdateOptions> {
-    if (options.fromFile) {
-      return options;
-    }
-    const resolved: UpdateOptions = { ...options };
-    if (options.description !== undefined) {
-      resolved.description = await resolveBodyInput(
-        { name: '--description', value: options.description },
-        bodyState,
-      );
-    }
-    if (options.notes !== undefined || options.notesFile) {
-      resolved.notes = await resolveBodyInput(
-        {
-          name: '--notes',
-          value: options.notes,
-          fileName: '--notes-file',
-          file: options.notesFile,
-        },
-        bodyState,
-      );
-      resolved.notesFile = undefined;
-    }
-    return resolved;
   }
 
   private async parseUpdates(
@@ -1225,6 +1224,7 @@ export const updateCommand = new Command('update')
   .option('--review <state>', 'Set review: pending or none')
   .option('--answer <text>', "Set a decision's answer")
   .option('--description <text>', 'Set description ("-" reads stdin)')
+  .option('--description-file <path>', 'Set description from file ("-" reads stdin)')
   .option('--notes <text>', 'Set working notes ("-" reads stdin)')
   .option('--notes-file <path>', 'Set notes from file ("-" reads stdin)')
   .option('--due <date>', 'Set due date')
@@ -1240,6 +1240,7 @@ export const updateCommand = new Command('update')
   .option('--parent <id>', 'Set parent')
   .option('--spec <path>', 'Set or clear spec path (empty string clears)')
   .option('--definition <text>', 'Include Markdown in the issue ("-" reads stdin)')
+  .option('--definition-file <path>', 'Include a Markdown file in the issue ("-" reads stdin)')
   .option('--definition-path <path>', 'Link a committed repository document')
   .option('--definition-branch <branch>', 'Read the linked document from a named branch')
   .option('--clear-definition', 'Remove the issue’s included or linked document')

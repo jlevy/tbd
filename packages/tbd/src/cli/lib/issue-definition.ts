@@ -11,6 +11,7 @@ import { ValidationError } from './errors.js';
 
 export interface DefinitionOptions {
   definition?: string;
+  definitionFile?: string;
   definitionPath?: string;
   definitionBranch?: string;
   clearDefinition?: boolean;
@@ -19,6 +20,7 @@ export interface DefinitionOptions {
 export function hasDefinitionOptions(options: DefinitionOptions): boolean {
   return (
     options.definition !== undefined ||
+    options.definitionFile !== undefined ||
     options.definitionPath !== undefined ||
     options.definitionBranch !== undefined ||
     options.clearDefinition === true
@@ -30,13 +32,14 @@ export async function authorDefinition(
   options: DefinitionOptions,
   inputState: BodyInputState,
 ): Promise<IssueDefinition | null | undefined> {
-  const { definition, definitionPath, definitionBranch, clearDefinition } = options;
-  if (
-    [definition !== undefined, definitionPath !== undefined, clearDefinition === true].filter(
-      Boolean,
-    ).length > 1
-  ) {
-    throw new ValidationError('Use one of --definition, --definition-path, or --clear-definition');
+  const { definition, definitionFile, definitionPath, definitionBranch, clearDefinition } = options;
+  const sources = [definition, definitionFile, definitionPath].filter(
+    (value) => value !== undefined,
+  );
+  if (sources.length + Number(clearDefinition === true) > 1) {
+    throw new ValidationError(
+      'Use one of --definition, --definition-file, --definition-path, or --clear-definition',
+    );
   }
   if (definitionBranch !== undefined && definitionPath === undefined) {
     throw new ValidationError('--definition-branch requires --definition-path');
@@ -44,11 +47,17 @@ export async function authorDefinition(
   if (clearDefinition) {
     return null;
   }
-  if (definition !== undefined) {
-    const text = (await resolveBodyInput(
-      { name: '--definition', value: definition, maxBytes: MAX_DEFINITION_BYTES },
-      inputState,
-    ))!;
+  const text = await resolveBodyInput(
+    {
+      name: '--definition',
+      value: definition,
+      fileName: '--definition-file',
+      file: definitionFile,
+      maxBytes: MAX_DEFINITION_BYTES,
+    },
+    inputState,
+  );
+  if (text !== undefined) {
     validateInlineSize(text);
     return { text, source: 'inline' };
   }

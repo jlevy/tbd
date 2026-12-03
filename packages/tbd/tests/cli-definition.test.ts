@@ -73,6 +73,43 @@ it('uses definitions on ordinary beads while f08 protects new kinds', () => {
   }
 });
 
+it('copies descriptions and complete documents from local files or redirected stdin', async () => {
+  const draft = 'draft with spaces.md';
+  const text = 'price=$9 `command` "quotes"\n\n## Notes\n\n';
+  await writeFile(join(repo, draft), text);
+  const id = create('Draft input', ['--description-file', draft, '--definition-file', draft]);
+  const bead = () => JSON.parse(tbd(['show', id, '--json'])) as { description: string };
+  expect(bead().description).toContain('price=$9 `command` "quotes"');
+  expect(showDefinition(id)).toBe(text);
+
+  await writeFile(join(repo, draft), 'Updated $PRICE');
+  tbd(['update', id, '--description-file', draft, '--definition-file', '-'], text);
+  expect(bead().description).toBe('Updated $PRICE');
+  expect(showDefinition(id)).toBe(text);
+  tbd(['update', id, '--description-file', '-', '--definition-file', draft], 'Piped $PRICE');
+  expect(bead().description).toBe('Piped $PRICE');
+  expect(showDefinition(id)).toBe('Updated $PRICE');
+
+  expect(refuse(['create', 'Conflict', '--file', draft, '--description-file', draft])).toContain(
+    'Use either --description-file or --file',
+  );
+  expect(
+    refuse(['update', id, '--definition', '-', '--description', 'x', '--description-file', draft]),
+  ).toContain('Use either --description or --description-file');
+  expect(refuse(['update', id, '--description-file', '-', '--definition-file', '-'])).toContain(
+    'Cannot read both --description and --definition from stdin',
+  );
+  expect(
+    refuse(['update', id, '--definition-file', draft, '--definition-path', 'REVIEW']),
+  ).toContain('Use one of');
+
+  await writeFile(join(repo, draft), Buffer.from([0xff]));
+  expect(refuse(['update', id, '--definition-file', draft])).toContain('not valid UTF-8');
+  await writeFile(join(repo, draft), 'x'.repeat(1024 * 1024 + 1));
+  expect(refuse(['update', id, '--definition-file', draft])).toContain('exceeds 1048576 bytes');
+  expect(showDefinition(id)).toBe('Updated $PRICE');
+});
+
 describe('f09 artifact kinds', () => {
   beforeAll(async () => {
     for (const path of [

@@ -63,6 +63,7 @@ agents.
       - [2.7.1 Common Types](#271-common-types)
       - [2.7.2 BaseEntity](#272-baseentity)
       - [2.7.3 IssueSchema](#273-issueschema)
+        - [Bead documents](#bead-documents)
       - [2.7.4 ConfigSchema](#274-configschema)
       - [2.7.5 MetaSchema](#275-metaschema)
       - [2.7.6 LocalStateSchema](#276-localstateschema)
@@ -108,6 +109,7 @@ agents.
     - [4.2 Command Structure](#42-command-structure)
     - [4.3 Initialization](#43-initialization)
     - [4.4 Issue Commands](#44-issue-commands)
+      - [Text input](#text-input)
       - [Create](#create)
       - [List](#list)
       - [Show](#show)
@@ -1559,6 +1561,12 @@ const IssueRef = z.object({
   at: Timestamp.nullable().optional(),
 });
 
+const IssueApproval = z.object({
+  answer: z.string(),
+  by: z.string(),
+  at: Timestamp,
+}).loose();
+
 const IssueDeclaredShape = BaseEntity.extend({
   type: z.literal('is'),
 
@@ -1591,6 +1599,11 @@ const IssueDeclaredShape = BaseEntity.extend({
   hold: IssueHold.nullable().optional(),
   hold_until: Timestamp.nullable().optional(),
   review: IssueReview.nullable().optional(), // 'pending'
+  review_changed_at: Timestamp.nullable().optional(),
+
+  // Decision release evidence
+  answer: z.string().max(2000).nullable().optional(),
+  approval: IssueApproval.nullable().optional(),
 
   // Provenance and lifecycle
   created_by: z.string().nullable().optional(),
@@ -1624,21 +1637,24 @@ than dropping them.
 - `status`: Matches Beads statuses (open, in_progress, blocked, deferred, closed)
 
 - `kind`: Any nonempty string, preserved as written.
-  The known kinds match Beads types (bug, feature, task, epic, chore) and are listed in
-  `KNOWN_KINDS` (`lib/kinds.ts`), which sets their display order; `KnownIssueKind`,
-  stats, CLI help, and the web board’s type choosers derive from it.
+  `KNOWN_KINDS` in `lib/kinds.ts` lists the five Beads kinds (bug, feature, task, epic,
+  chore) and the tbd kinds (decision, review, handoff) in display order.
+  `KnownIssueKind`, stats, CLI help, and the web board’s type choosers derive from it.
   Note: CLI uses `--type` flag for Beads compatibility, which maps to the `kind` field
   internally. The rules for reading and writing differ:
   - Reads and merges accept any nonempty kind on every repository format.
-  - Typed CLI input (`create --type`, `update --type`, `--from-file` front matter) is
-    validated against `KNOWN_KINDS` with `KnownIssueKind`, so a typo cannot mint a kind.
+  - Typed CLI input (`create --type`, `update --type`, `update --from-file` frontmatter)
+    is validated against `KNOWN_KINDS` with `KnownIssueKind`, so a typo cannot mint a
+    kind.
   - Writing a kind outside the f08 set requires a repository on f09 or later
     (`kindAllowedOnFormat` in `lib/tbd-format.ts`), because an f08 client parses `kind`
     as a closed enum and skips a bead it cannot parse.
     `F08_KINDS` there is a frozen copy of that enum, separate from `KNOWN_KINDS`.
 
-  Kind classifies work and does not switch behavior: status, holds, review, `blocks`
-  edges, parents, and `spec_path` work the same for every kind.
+  Review and handoff beads follow the ordinary lifecycle.
+  They can close when the document is complete, with follow-up work tracked separately.
+  The `review` field tracks approval of work across bead kinds.
+  The `decision` kind adds an answer requirement to dependency release (§2.8.3).
 
 - `priority`: 0 (highest/critical) to 4 (lowest), matching Beads
 
@@ -1659,18 +1675,22 @@ than dropping them.
 
 - `review`: `pending` means the work has an outcome (a tentative decision, a change
   awaiting review) that nobody with authority has accepted.
-  The bead stays open, so `closed` keeps meaning final, but it releases the work it
-  blocks (see Ready, §4.4). Valid only on work that is not closed; it may coexist with a
-  hold, which describes the bead’s own activity rather than whether dependents may
-  proceed. `tbd close` and `tbd review accept` clear it; `tbd review reject` clears it
-  and reopens the bead.
-  Review-aware readers clear a stale `pending` flag in memory on closed records written
-  by older f08 clients.
+  The bead stays open and may also carry a hold.
+  Dependency release follows §2.8.3. The field is valid on nonterminal work.
+  `tbd close` and `tbd review accept` clear it; `tbd review reject` clears it and
+  reopens the bead. Review-aware readers clear a stale `pending` flag in memory on closed
+  records written by older f08 clients.
   New writes must satisfy the terminal-state invariant.
   `review_changed_at` records changes between provisional release, final closure, and a
   blocked outcome for a bead that enters review.
   Later closes and reopens on that bead advance the clock.
   Unrelated edits leave it untouched.
+
+- `answer` and `approval`: The answer records the decision in up to 2,000 characters.
+  Release evidence stores the approved answer, acting name (`by`), and timestamp (`at`).
+  A decision awaiting review or closed as completed releases dependents only when a
+  nonblank current answer matches the recorded answer after trimming.
+  Changing supporting documentation leaves this evidence independent.
 
 - `spec_path`: Optional path to related specification/documentation file (relative to
   repo root). Supports gradual path matching for flexible lookups - queries can match by
@@ -1738,6 +1758,30 @@ In tbd, we handle deletion differently:
 - Hard deletion moves the file to `attic/deleted/`
 
 - No `tombstone` status needed
+
+##### Bead documents
+
+Standalone reviews and handoffs are ordinary files.
+Any bead can carry its main document in the optional `definition` field.
+The supported forms use a `source` enum.
+
+| Source | Stored fields | Meaning |
+| --- | --- | --- |
+| `inline` | `text` | Complete document included in the bead. |
+| `file` | `path`, optional `branch` | Repository-relative path to a committed file, with an optional live branch name. |
+
+The storage schema preserves unfamiliar sources and additional keys so compatible
+clients can still edit and sync the bead.
+Explicit document reads validate the supported source.
+Inline text is written before the source tag so older YAML writers preserve final blank
+lines. Merge selects a complete value (§3.5). The field can be written on f08. The
+dedicated `review` and `handoff` kinds require f09 or later.
+
+A definition holds the main document.
+The description summarizes the work, notes record progress, `spec_path` identifies the
+plan, and `docs` and `refs` carry supporting links.
+A definition is independent of parent spec inheritance.
+See [Text input](#text-input) for copy and link behavior.
 
 #### 2.7.4 ConfigSchema
 
@@ -2012,8 +2056,10 @@ dependencies:
 | `related` | No | Soft link: “See also” references (future) |
 | `discovered-from` | No | Provenance: “Found while working on X” (future) |
 
-A `blocks` edge releases its target when the blocker is closed or pending review.
-A blocker closed as a duplicate releases only when its `duplicate_of` bead does
+Ordinary blockers release their targets when closed or pending review.
+Pending and completed decisions also need approval of the current answer.
+Canceled decisions release their targets.
+A blocker closed as a duplicate releases when its `duplicate_of` bead does
 ([Decision 8](#decision-8-a-duplicate-releases-through-its-canonical-bead)).
 
 **Commands:**
@@ -2895,6 +2941,9 @@ const issueMergeRules: MergeRules<Issue> = {
   hold: { strategy: 'lww' },
   hold_until: { strategy: 'lww' },
   review: { strategy: 'lww' },
+  review_changed_at: { strategy: 'lww' },
+  answer: { strategy: 'lww' },
+  approval: { strategy: 'lww' },
   created_by: { strategy: 'immutable' },
   started_at: { strategy: 'min_timestamp' },
   closed_at: { strategy: 'lww' },
@@ -2913,8 +2962,13 @@ substantively different from the highest-version input, `version` becomes
 `max(local, remote) + 1` and `updated_at` becomes the merge time.
 Otherwise the highest-version input is returned unchanged to avoid a gratuitous edit.
 
+The `definition` resolves as a whole so a path cannot pick up a concurrent branch edit
+from the other side.
+
 **Lifecycle-field interaction.** When a merge involves review, keep `status`, `review`,
-`review_changed_at`, and the closure fields from the same transition.
+`review_changed_at`, closure fields, and `approval` from the same transition.
+The answer merges independently.
+A mismatch clears the approval and keeps dependents blocked.
 A concurrent close wins over a new request from a common non-pending base.
 Competing dispositions use `review_changed_at`, so an unrelated edit cannot give an old
 acceptance priority.
@@ -3202,17 +3256,66 @@ Next steps:
 
 ### 4.4 Issue Commands
 
+#### Text input
+
+Use `--description` and `--description-file` on create and single-bead update.
+Both take `-` for stdin.
+Create also accepts `-f` and `--file` as aliases for the file option.
+Update offers the same input forms through `--notes` and `--notes-file`. Relative input
+files resolve from the caller’s directory.
+Use one source per field and one stdin reader per command.
+Descriptions and notes retain their Markdown section parsing and 50,000-character
+limits.
+
+```bash
+tbd create "Save repro" --description - < repro.md
+tbd update proj-a1b2 --description-file repro.md
+tbd update proj-a1b2 --notes - < progress.md
+```
+
+For a complete document, `--definition` takes text or stdin and `--definition-file`
+copies a local file, including an untracked draft.
+The included document preserves valid UTF-8 text, including its line endings and
+trailing whitespace.
+Both included and linked documents have a 1 MiB limit.
+
+```bash
+tbd create "Checkout handoff" --type handoff --definition-file draft.md
+tbd create "Review checkout" --type review --definition-path team/review.md --definition-branch team/topic
+tbd show proj-a1b2 --definition > recovered.md
+```
+
+A link uses the calling checkout’s committed HEAD by default.
+An explicit branch selects the exact local branch, then its local remote-tracking ref
+under `origin` or the sole configured remote.
+The lookup uses regular UTF-8 blobs in the local Git object store.
+At authoring time a literal repository-relative path wins, and a unique filename or
+suffix also works. The saved path is exact and follows the branch tip on later reads.
+Missing or ambiguous matches produce diagnostics.
+Reading a link leaves the checkout untouched and uses the Git objects already available
+locally.
+
+`show --definition` writes raw document text for one bead.
+Ordinary show and JSON expose the stored definition without opening linked files.
+Single-bead update can replace the definition or clear it with `--clear-definition`. For
+YAML edits via `update --from-file`, omit `definition` to keep it, set it to null to
+clear it, or supply a valid replacement.
+
 #### Create
 
 ```bash
-tbd create [<title>] [options]
+tbd create <title> [options]
 
 Options:
-  --from-file <path>        Create from YAML+Markdown file (all fields)
-  --type <type>             Issue type: bug, feature, task, epic, chore (default: task)
+  --type <type>             Known issue kind (default: task)
   --priority <0-4>          Priority (0=critical, 4=lowest, default: 2)
   --description <text>      Description ("-" reads stdin)
-  --file <path>             Read description from file ("-" reads stdin)
+  --description-file <path> Read description from file ("-" reads stdin)
+  -f, --file <path>         Alias for --description-file
+  --definition <text>       Include document text ("-" reads stdin)
+  --definition-file <path>  Include document from a local file ("-" reads stdin)
+  --definition-path <path>  Link a committed repository document
+  --definition-branch <b>   Select the link's branch
   --assignee <name>         Assignee: who is accountable
   --delegate <name>         Delegate: who is acting
   --due <date>              Due date (ISO8601)
@@ -3237,23 +3340,11 @@ tbd create "Fix authentication bug" --type=bug --priority=P1
 tbd create "Add OAuth" --type=feature --label=backend --label=security
 tbd create "Review OAuth" --assignee=alice --delegate=review-agent
 tbd create "Write tests" --parent proj-a1b2
-tbd create "API docs" --file design.md
-
-# Create from full YAML+Markdown file
-tbd create --from-file new-issue.md
+tbd create "API docs" --description-file design.md
 ```
 
-**`--from-file` behavior:**
-
-- Reads the YAML frontmatter and Markdown body from file
-
-- Validates against IssueSchema
-
-- Ignores `id` field in file (generates new ID)
-
-- Ignores `version`, `created_at`, `updated_at` (set automatically)
-
-- Title is required in the file’s frontmatter (or use `<title>` argument to override)
+The help lists `create --from-file`, but YAML creation is unimplemented.
+Use the text input options above to create a bead from local Markdown.
 
 **Output:**
 
@@ -3269,7 +3360,7 @@ tbd list [options]
 Options:
   --status <status>         Filter: open, in_progress, blocked, deferred, closed
   --all                     Include closed issues (default: excludes closed)
-  --type <type>             Filter: bug, feature, task, epic, chore
+  --type <type>             Filter by issue kind
   --priority <0-4>          Filter by priority
   --assignee <name>         Filter by assignee
   --label <label>           Filter by label (repeatable)
@@ -3343,7 +3434,7 @@ proj-f14c  P2  ○ open  feature  Add OAuth support
 | ID | cyan | Display ID (e.g., `proj-a1b2`) |
 | Priority | P0=red, P1=yellow, P2+=default | Always with P prefix |
 | Status | per status | Icon and word (e.g., `✓ closed`, `◐ in_progress`) |
-| Type | dim | Issue kind (bug, feature, task, epic, chore) |
+| Type | dim | Issue kind |
 | Title | default | Issue title |
 
 **Tree structure rules:**
@@ -3380,6 +3471,7 @@ tbd show <ids...> [options]
 
 Options:
   --json                    Output as JSON instead of YAML+Markdown
+  --definition              Write raw document text (one ID, without --json)
   --show-order              Display child_order_hints (if any)
   --no-parent               Suppress automatic parent context display
   --max-lines <n>           Truncate output to N lines (per issue in bulk)
@@ -3545,6 +3637,12 @@ Options:
   --hold <state>            Set hold: blocked, paused, or none
   --review <state>          Set review: pending or none
   --description <text>      Set description ("-" reads stdin; single ID)
+  --description-file <path> Set description from file ("-" reads stdin; single ID)
+  --definition <text>       Include document text ("-" reads stdin; single ID)
+  --definition-file <path>  Include document from a local file ("-" reads stdin; single ID)
+  --definition-path <path>  Link a committed repository document (single ID)
+  --definition-branch <b>   Select the link's branch (single ID)
+  --clear-definition       Clear the included or linked document (single ID)
   --notes <text>            Set working notes ("-" reads stdin; single ID)
   --notes-file <path>       Set notes from file ("-" reads stdin; single ID)
   --due <date>              Set due date
@@ -3659,13 +3757,13 @@ resume remains necessary.
 #### Review
 
 ```bash
-tbd review request <ids...> [--ignore-missing]
+tbd review request <ids...> [--answer <text>] [--ignore-missing]
 tbd review accept <ids...> [--reason <text>] [--ignore-missing]
 tbd review reject <ids...> --reason <text> [--ignore-missing]
 ```
 
 - `request` sets `review: pending` and `status: in_progress`, recording `started_at`
-  once. It skips closed work and work already pending.
+  once. It skips closed work and supports an explicit answer for a single decision.
 - `accept` clears `review` and closes the bead as completed, with `--reason` as
   `close_reason`. Signing off ends the work, so it also clears any hold.
 - `reject` clears `review`, sets `status: open`, and appends `Review rejected: <reason>`
@@ -3677,11 +3775,13 @@ tbd review reject <ids...> --reason <text> [--ignore-missing]
 
 `accept` and `reject` skip beads that are not pending review.
 The [CLI manual](tbd-docs.md#review) explains which decisions to record and when to
-request review. The
-[decision-bead plan](../../../docs/project/specs/active/plan-2026-11-30-decision-beads-and-review-state.md)
-describes the planned decision kind.
-The separate review axis lets the scheduler release a provisional outcome and retain the
-outstanding approval.
+request review. For a decision, `tbd decide <id> --answer <text> --propose` records an
+answer while dependents wait.
+`--tentative` records the answer and requests sign-off while releasing dependents.
+The default final mode records the answer and completes the bead.
+Explicit release transitions store the answer and its approval together (§2.7.3). See
+the
+[decision-bead plan](../../../docs/project/specs/active/plan-2026-11-30-decision-beads-and-review-state.md).
 
 #### Ready
 
@@ -3707,14 +3807,10 @@ Options:
 
 - `deferred_until` is absent or has elapsed
 
-- The bead is not itself pending review: its outcome exists, and its dependents are
-  already proceeding on it
+- Review is clear on the bead itself
 
-- Every bead with a `blocks` dependency targeting it has released it: it is closed or
-  has `review: pending`, and a blocker closed as a duplicate releases only when its
-  `duplicate_of` bead does (`blockerReleases` in `lib/issue-selection.ts`, which
-  `tbd blocked`, the prime summary, the web board, and tracker slots also use;
-  [Decision 8](#decision-8-a-duplicate-releases-through-its-canonical-bead))
+- Every blocker has released it under §2.8.3. The same `blockerReleases` predicate
+  applies in `tbd blocked`, prime, the web board, and tracker slots.
 
 > **Performance note:** No query index is implemented.
 > `tbd ready` currently loads and scans all issues, builds the blocking-target set in
@@ -4693,10 +4789,8 @@ Matching rules:
   leaving the set both wake.
 
 - **`--ready`.** A bead is reported only when it matches after and did not match before.
-  Ready means open, without a delegate or hold, past any `deferred_until`, and free of
-  unreleased blockers (`blockerReleases`: closed or pending review, a closed duplicate
-  only through its canonical bead), the same predicate `tbd ready` uses (§4.4).
-  `assignee` records accountability and does not affect readiness.
+  The watch uses the shared ready predicate (§4.4), including the blocker release rules
+  in §2.8.3. `assignee` records accountability and does not affect readiness.
   Both endpoint snapshots use one evaluation instant, which prevents a deferral from
   expiring between the two predicate calls.
   That instant is selected anew for each command invocation, so fixed commits alone do
@@ -4804,13 +4898,9 @@ Board queries run against one in-memory snapshot and call the shared `selectIssu
 `describeQuery` functions.
 Responses include the equivalent CLI invocation and carry light rows only; descriptions
 and notes are fetched per bead when expanded.
-Ready retains one definition on every surface: open, without a delegate or hold, past
-any `deferred_until`, and without a blocker that has not released it
-(`blockerReleases`). `assignee` does not affect it.
-The checkbox selects that exact `tbd ready` set.
-Rows expose the derived state as quiet unboxed text after their real labels; it is
-useful scan information, but is neither a lifecycle status nor a user label and must not
-be styled as either.
+The checkbox selects the same ready set as `tbd ready` (§4.4). Rows expose the derived
+state as quiet unboxed text after their real labels; it is useful scan information, but
+is neither a lifecycle status nor a user label and must not be styled as either.
 The response carries conditional Status, Type, and Priority facets plus at most 32 label
 facets per response.
 An empty label search returns the highest-ranked choices; a search queries the complete
@@ -6208,6 +6298,14 @@ findings (`address-pr-review`), or runs the full path to merge-ready or merge
 (`review-and-merge-prs`) in fix, merge-ready, or merge mode.
 Formal stacks use `stacked-prs`; ordinary PRs use `create-or-update-pr-simple`.
 
+**Review documents.** A report can stay standalone or use a review bead with an included
+or linked definition.
+Explicit private and bead-only requests use the report-only path.
+A review that must count toward the merge gate uses an existing trusted publication
+channel with the review pinned to a commit.
+Handoffs use the same document forms and share a synced bead ID when the author asks to
+share one.
+
 **Review state.** Each published review is pinned to a commit, carries a lettered ID
 (`A`, `B`, …), and numbers findings (`A1`, `A2`). Every finding gets exactly one of four
 dispositions — `fixed`, `rebutted`, `declined`, or `deferred` — with evidence, in a
@@ -6933,7 +7031,9 @@ This is sufficient for the `ready` command algorithm.
 | `labels` | `labels` | ✅ | Identical |
 | `dependencies` | `dependencies` | ✅ | Only `blocks` currently |
 | `parent_id` | `parent_id` | ✅ | Identical |
-| *(n/a)* | `spec_path` | ✅ | New: links to spec docs |
+| *(n/a)* | `spec_path` | ✅ | Links to a plan |
+| *(n/a)* | `definition` | ✅ | Holds or links a complete document |
+| *(n/a)* | `answer`, `approval` | ✅ | Decision answer and release evidence |
 | `created_at` | `created_at` | ✅ | Identical |
 | `updated_at` | `updated_at` | ✅ | Identical |
 | `created_by` | `created_by` | ✅ | Identical |
@@ -6968,6 +7068,7 @@ This is sufficient for the `ready` command algorithm.
 | `task` | `task` | ✅ |
 | `epic` | `epic` | ✅ |
 | `chore` | `chore` | ✅ |
+| *(n/a)* | `decision`, `review`, `handoff` | ✅ f09 |
 | `message` | *(no issue kind)* | ⏳ Direct messaging deferred; bead comments use candidate `cm-` records |
 | `agent` | *(future)* | ⏳ Separate entity |
 
@@ -7535,6 +7636,11 @@ reconciliation. Write-ahead intents are committed before provider writes and rep
 idempotently after a crash.
 That guarantee applies to replay of the same committed journal and client UUID; it is
 not a cross-replica logical-comment deduplication claim.
+Tracker description projection uses the bead’s description.
+The definition and any linked bytes stay in the Git-backed workflow.
+Tracker selection still uses the bead’s normal metadata, including its plan link.
+List and board polling leave linked files unopened.
+
 Description projection has one authoritative writer delimiter pair in
 `core/managed-block.ts`: `⟦tbd⟧` and `⟦/tbd⟧`. These visible plain-text delimiters have
 no Markdown or HTML semantics.

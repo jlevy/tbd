@@ -40,8 +40,9 @@ For **GitHub PR** reviews with follow-up actions (commenting, CI checks), use
 When the user asks to keep the report, use their chosen destination.
 A standalone Markdown file works for any review.
 To include its contents in a review bead, use
-`tbd create "<title>" --type review --definition - < review.md`. To link an existing
-committed file, use `--definition-path <path>` instead.
+`tbd create "<title>" --type review --definition-file review.md`. Use `--definition -`
+for redirected input.
+To link an existing committed file, use `--definition-path <path>` instead.
 Use the supplied format if the user gives one.
 Preserve an existing document verbatim when the request is to store it.
 Read it later with `tbd show <id> --definition`.

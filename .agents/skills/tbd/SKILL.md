@@ -362,12 +362,17 @@ to persist a local ID and friendly name.
 When several collaborators may claim beads in parallel, follow
 `tbd shortcut coordinate-collaborators`.
 
-### Save Review and Handoff Documents
+### Write Bead Text and Documents
+
+For multiline or shell-sensitive descriptions, save the Markdown to a file and use
+`--description-file <path>` with create or update.
+Use `--description - < draft.md` when redirecting input.
+For working notes, use `tbd update <id> --notes-file <path>`.
 
 For a standalone report, use the requested document location.
-When the user asks for a bead, use `--type review` or `--type handoff` on f09. Pass
-`--definition -` to include Markdown from stdin, or `--definition-path <path>` to link
-an existing committed document.
+When the user asks for a bead, use `--type review` or `--type handoff` on f09. Use
+`--definition-file <path>` or `--definition -` to include the full document, and
+`--definition-path <path>` to link a committed file.
 Use `tbd show <id> --definition` to read either form.
 Follow `tbd shortcut agent-handoff` or `tbd shortcut review-code` for the workflow.
 

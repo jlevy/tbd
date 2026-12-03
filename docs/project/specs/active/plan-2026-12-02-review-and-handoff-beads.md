@@ -77,11 +77,13 @@ Linked documents can live anywhere in the tracked tree.
 
 Extend `create` and single-bead `update` with mutually exclusive `--definition <input>`
 and `--definition-path <path>` options.
+Use `--definition-file <path>` to include a local draft.
 A `-` input takes Markdown from stdin.
 `--definition-branch <branch>` qualifies a path.
 `update --clear-definition` removes either form.
 Validate combinations, including competing stdin consumers, before reading or writing.
-Keep the existing description options.
+Description text uses the same file and stdin convention on create and update.
+Create retains the `-f` and `--file` aliases for descriptions.
 `show <id> --definition` writes the resolved Markdown to stdout and uses stderr for a
 missing definition, unsupported source, or resolution failure.
 Ordinary show and JSON expose the stored metadata without loading linked files.

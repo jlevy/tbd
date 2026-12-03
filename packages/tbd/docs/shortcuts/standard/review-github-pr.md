@@ -23,8 +23,9 @@ Specific guidance from the user overrides every default in this shortcut.
 ## Saving a Bead Copy
 
 When the user asks for a review bead, include the same Markdown via `--definition -` or
-link an existing committed file via `--definition-path <path>`. Keep the review’s pinned
-header, findings, and disposition markers.
+link an existing committed file via `--definition-path <path>`. Use
+`--definition-file <path>` to copy a local draft.
+Keep the review’s pinned header, findings, and disposition markers.
 Use `tbd show <id> --definition` to retrieve it.
 Document storage and GitHub publication are separate choices.
 Use the requested trusted channel when the review is to count toward merging.
