@@ -50,7 +50,8 @@ Create a to-do list with the following items then perform all of them:
        `correctness` for a dedicated review; `follow-up` for another round after a
        review was addressed
      - the **channel**: a formal GitHub review by default, or the PR comment, GitHub
-       issue, in-repo review doc, or “report only” the user asked for
+       issue, in-repo review doc, or “report only” the user asked for.
+       Treat an explicitly private or bead-only review as “report only” for GitHub.
      - the **reviewer configuration** to record: the requested tier, model, and
        reasoning level from the brief (see `tbd guidelines agent-model-tiers`), or this
        session’s actual model and reasoning level when no one delegated the review
@@ -237,7 +238,9 @@ Create a to-do list with the following items then perform all of them:
 10. **Publish the review:**
 
     Post to the channel from step 2, with the same header and marker on every channel.
-    If the user asked for “report only”, present the review and skip this step.
+    For “report only”, return the review and skip external publication.
+    If the user requested only a bead, save it as described above.
+    When they requested a bead and a trusted publication, perform both.
     Publishing is a PR action that needs the `github-editing` grant (see Grants in the
     Review Workflows in `tbd shortcut pr-review-workflows`). Read that grant from a
     current trusted ref: run the policy fetch block from Prepare (step 1) of

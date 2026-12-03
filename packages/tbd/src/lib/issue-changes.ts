@@ -105,6 +105,7 @@ const ISSUE_CHANGE_FIELD_ORDER = {
   description: true,
   notes: true,
   spec_path: true,
+  definition: true,
   // Added in f08 and never registered here, because the exhaustiveness guard this
   // table claims to have was silently dead. `tbd changes` has therefore never reported
   // a doc or ref being attached to a bead.

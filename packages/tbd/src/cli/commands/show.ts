@@ -25,7 +25,12 @@ import {
 } from '../lib/dependency-format.js';
 import { resolveAllIds } from '../lib/bulk.js';
 import { issueNotFoundHint } from '../lib/id-suggestions.js';
-import { readIssue, listIssues } from '../../file/storage.js';
+import {
+  readIssue,
+  readIssueSnapshot,
+  listIssues,
+  REVIEW_MAX_ISSUE_BYTES,
+} from '../../file/storage.js';
 import { serializeIssue } from '../../file/parser.js';
 import { formatPriority, getPriorityColor } from '../../lib/priority.js';
 import { getStatusColor } from '../../lib/status.js';
@@ -196,7 +201,10 @@ class ShowHandler extends BaseCommand {
 
     let issue;
     try {
-      issue = await readIssue(ctx.dataSyncDir, internalId);
+      issue =
+        root === undefined
+          ? await readIssue(ctx.dataSyncDir, internalId)
+          : (await readIssueSnapshot(ctx.dataSyncDir, internalId, REVIEW_MAX_ISSUE_BYTES)).issue;
     } catch (error) {
       // Only a genuinely absent file counts as missing; corrupt or unreadable
       // files are repository problems and surface their real error.

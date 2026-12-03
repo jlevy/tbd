@@ -33,22 +33,20 @@ async function gitRead(repo: string, args: string[], maxBuffer = MAX_TREE_BYTES)
   return stdout;
 }
 
-function repositoryPath(input: string): string {
-  const path = input.replaceAll('\\', '/');
-  const parts = path.split('/');
+function repositoryPath(path: string): string {
   if (
-    path.startsWith('/') ||
-    /^[a-z]:/iu.test(path) ||
-    parts.includes('..') ||
-    path.includes('\0')
+    /^(?:\/|[a-z]:)/iu.test(path) ||
+    path.includes('\0') ||
+    path.split('/').some((part) => part === '' || part === '.' || part === '..')
   ) {
     throw new Error('Definition paths must be relative to the repository root');
   }
-  const normalized = parts.filter((part) => part !== '' && part !== '.').join('/');
-  if (!normalized) {
-    throw new Error('A definition file path is required');
-  }
-  return normalized;
+  return path;
+}
+
+function authoringPath(input: string): string {
+  const path = process.platform === 'win32' ? input.replaceAll('\\', '/') : input;
+  return repositoryPath(path.replace(/^(?:\.\/)+/u, ''));
 }
 
 async function exactRef(repo: string, ref: string): Promise<string | undefined> {
@@ -104,14 +102,20 @@ async function listTree(repo: string, commit: string, path?: string): Promise<Tr
       : ['ls-tree', '-z', '--full-tree', commit, '--', path];
   const output = await gitRead(repo, args);
   const entries: TreeEntry[] = [];
-  for (const record of output.toString('utf8').split('\0')) {
-    const separator = record.indexOf('\t');
+  let start = 0;
+  for (let end = output.indexOf(0); end !== -1; end = output.indexOf(0, start)) {
+    const record = output.subarray(start, end);
+    start = end + 1;
+    const separator = record.indexOf(9);
     if (separator < 0) {
       continue;
     }
-    const [mode, , oid] = record.slice(0, separator).split(' ');
-    if (mode !== undefined && oid !== undefined) {
-      entries.push({ mode, oid, path: record.slice(separator + 1) });
+    const [mode, , oid] = record.subarray(0, separator).toString('ascii').split(' ');
+    const bytes = record.subarray(separator + 1);
+    const name = bytes.toString('utf8');
+    // Skip names that cannot become an exact UTF-8 Git argument.
+    if (mode !== undefined && oid !== undefined && Buffer.from(name, 'utf8').equals(bytes)) {
+      entries.push({ mode, oid, path: name });
     }
   }
   return entries;
@@ -142,7 +146,7 @@ export async function resolveDefinitionPath(
   input: string,
   branch?: string,
 ): Promise<string> {
-  const path = repositoryPath(input);
+  const path = authoringPath(input);
   const commit = await revision(repo, branch);
   const exact = (await listTree(repo, commit, path)).find((entry) => entry.path === path);
   if (exact !== undefined) {

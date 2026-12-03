@@ -49,9 +49,7 @@ export async function authorDefinition(
       { name: '--definition', value: definition, maxBytes: MAX_DEFINITION_BYTES },
       inputState,
     ))!;
-    if (Buffer.byteLength(text) > MAX_DEFINITION_BYTES) {
-      throw new ValidationError(`Definition exceeds ${MAX_DEFINITION_BYTES} bytes`);
-    }
+    validateInlineSize(text);
     return { text, source: 'inline' };
   }
   if (definitionPath !== undefined) {
@@ -65,16 +63,52 @@ export async function authorDefinition(
   return undefined;
 }
 
-export async function readDefinition(repo: string, value: unknown): Promise<string> {
-  if (value == null) {
-    throw new ValidationError('This bead has no definition');
-  }
+function parseDefinition(value: unknown): IssueDefinition {
   const parsed = IssueDefinitionSchema.safeParse(value);
   if (!parsed.success) {
     throw new ValidationError('This bead has an unsupported or invalid definition');
   }
-  const definition = parsed.data;
-  return definition.source === 'inline'
-    ? definition.text
-    : readDefinitionFile(repo, definition.path, definition.branch);
+  return parsed.data;
+}
+
+function validateInlineSize(text: string): void {
+  if (Buffer.byteLength(text) > MAX_DEFINITION_BYTES) {
+    throw new ValidationError(`Definition exceeds ${MAX_DEFINITION_BYTES} bytes`);
+  }
+}
+
+/** Validate an edited YAML value while preserving additional keys on recognized modes. */
+export async function authorDefinitionFromFile(
+  repo: string,
+  value: unknown,
+): Promise<IssueDefinition | null> {
+  if (value === null) {
+    return null;
+  }
+  const definition = parseDefinition(value);
+  if (definition.source === 'inline') {
+    if ('path' in definition || 'branch' in definition) {
+      throw new ValidationError('An inline definition takes text only, with no path or branch');
+    }
+    const { text, ...rest } = definition;
+    validateInlineSize(text);
+    return { text, ...rest };
+  }
+  if ('text' in definition) {
+    throw new ValidationError('A linked definition takes a path and optional branch');
+  }
+  await readDefinitionFile(repo, definition.path, definition.branch);
+  return definition;
+}
+
+export async function readDefinition(repo: string, value: unknown): Promise<string> {
+  if (value == null) {
+    throw new ValidationError('This bead has no definition');
+  }
+  const definition = parseDefinition(value);
+  if (definition.source === 'inline') {
+    validateInlineSize(definition.text);
+    return definition.text;
+  }
+  return readDefinitionFile(repo, definition.path, definition.branch);
 }

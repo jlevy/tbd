@@ -272,11 +272,15 @@ tbd create --from-file=issue.yml
 ```
 
 Options:
-- `--type <type>` - Issue type: bug, feature, task, epic, chore (default: task)
+- `--type <type>` - Issue type (default: task).
+  The review and handoff types require f09.
 - `--priority <0-4>` - Priority: 0=critical, 1=high, 2=medium, 3=low, 4=backlog
   (default: 2)
 - `--description <text>` - Issue description
 - `--file <path>` - Read description from file
+- `--definition <text|->` or `--definition-path <path>` - Include text or link a
+  [bead document](#bead-documents).
+  A link accepts `--definition-branch <branch>`.
 - `--assignee <name>` - Set who is accountable
 - `--delegate <name>` - Set who is acting; this administrative write bypasses the
   guarded claim behavior of `tbd start`
@@ -353,6 +357,7 @@ Display detailed information about one or more issues.
 ```bash
 tbd show proj-a7k2                            # YAML output
 tbd show proj-a7k2 --json                     # JSON output
+tbd show proj-a7k2 --definition               # Raw bead document
 tbd show proj-a7k2 --no-parent                # Suppress parent context
 tbd show proj-a7k2 proj-b3m9 proj-c1x8        # Several in one call (never a loop)
 tbd show proj-a7k2 proj-b3m9 --max-lines 40   # Cap output per issue
@@ -446,14 +451,18 @@ Options:
 - `--spec <path>` - Set or clear spec path (empty string clears; validated and
   normalized). When updating a parent issue’s spec, the new value propagates to children
   whose `spec_path` was null or matched the old value.
+- `--definition <text|->` or `--definition-path <path>` - Replace the
+  [bead document](#bead-documents).
+  A link accepts `--definition-branch <branch>`.
+- `--clear-definition` - Remove the bead document
 - `--ignore-missing` - Skip unknown IDs instead of failing the batch
 
 **Multiple IDs:** `tbd update A B C --priority 1 --add-label done` applies the same
 field updates to every issue under one lock.
 Per-ID-only flags (`--title`, `--description`, `--notes`/`--notes-file`, `--from-file`,
-`--parent`, `--spec`, `--child-order`) are rejected with two or more IDs, and `--status`
-is rejected in bulk — use `tbd close`/`tbd reopen` for lifecycle changes.
-`--description` and `--notes` also accept `-` to read stdin.
+`--parent`, `--spec`, `--child-order`, and the document options) are rejected with two
+or more IDs, and `--status` is rejected in bulk — use `tbd close`/`tbd reopen` for
+lifecycle changes. `--description` and `--notes` also accept `-` to read stdin.
 
 **Notes replace, they do not append.** `--notes` sets the entire notes body, so read the
 current value first if you mean to add to it.
@@ -1951,14 +1960,17 @@ Close a completed record and use `tbd list --type review --all` or
 `tbd list --type handoff --all` to find it later.
 
 ```bash
-tbd show <id> --definition > recovered.md
-tbd update <id> --definition-path team/handoff.md --definition-branch team/topic
-tbd update <id> --definition - < replacement.md
-tbd update <id> --clear-definition
+tbd show proj-a7k2 --definition > recovered.md
+tbd update proj-a7k2 --definition-path team/handoff.md --definition-branch team/topic
+tbd update proj-a7k2 --definition - < replacement.md
+tbd update proj-a7k2 --clear-definition
 ```
 
 `show --definition` writes the complete document for one bead, with raw text on stdout.
 Ordinary show and JSON can display the stored definition without opening a linked file.
+To edit an exported bead, change its definition in the YAML frontmatter and use
+`tbd update <id> --from-file <file>`. Set the field to null to clear it or omit the
+field to keep the current document.
 
 A link can point to a regular UTF-8 file anywhere in the tracked tree.
 An exact repository-relative path wins.

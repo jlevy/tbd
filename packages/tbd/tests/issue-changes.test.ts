@@ -174,6 +174,17 @@ describe('createIssueChangesReport', () => {
     });
   });
 
+  it('reports a definition-only edit', () => {
+    const before = { source: 'inline', text: 'Draft' };
+    const after = { source: 'file', path: 'review.md' };
+    const result = report(
+      snapshot([issue(ISSUE_A, 'Review', { definition: before })]),
+      snapshot([issue(ISSUE_A, 'Review', { definition: after })]),
+    );
+    expect(result.changes).toHaveLength(1);
+    expect(result.changes[0]?.fields).toEqual([{ field: 'definition', before, after }]);
+  });
+
   it('returns no changes for metadata-only edits', () => {
     const before = issue(ISSUE_A, 'No semantic change');
     const after = { ...before, version: 12, updated_at: '2026-01-01T00:00:00Z' };

@@ -6,6 +6,7 @@
 
 import { Command } from 'commander';
 import { readFile } from 'node:fs/promises';
+import { isDeepStrictEqual } from 'node:util';
 
 import { BaseCommand } from '../lib/base-command.js';
 import { requireInit, NotFoundError, ValidationError, CLIError } from '../lib/errors.js';
@@ -77,6 +78,7 @@ import {
 import { resolveBodyInput, validateBodyStdin, type BodyInputState } from '../lib/body-input.js';
 import {
   authorDefinition,
+  authorDefinitionFromFile,
   hasDefinitionOptions,
   type DefinitionOptions,
 } from '../lib/issue-definition.js';
@@ -181,7 +183,7 @@ export class UpdateHandler extends BaseCommand {
         options.definition === '-' ? '--definition' : undefined,
       );
       const bodyInput: BodyInputState = {};
-      const definition = await authorDefinition(tbdRoot, options, bodyInput);
+      const authoredDefinition = await authorDefinition(tbdRoot, options, bodyInput);
       const resolvedOptions = await this.resolveBodyOptions(options, bodyInput);
       await withDataSyncContext(
         tbdRoot,
@@ -223,8 +225,9 @@ export class UpdateHandler extends BaseCommand {
           try {
             if (
               parsedUpdates?.review !== undefined ||
+              parsedUpdates?.definition !== undefined ||
               options.decisionMode !== undefined ||
-              definition !== undefined
+              authoredDefinition !== undefined
             ) {
               snapshot = await readIssueSnapshot(dataSyncDir, internalId, REVIEW_MAX_ISSUE_BYTES);
             }
@@ -241,10 +244,19 @@ export class UpdateHandler extends BaseCommand {
           }
 
           // Parse and validate options
-          const updates =
+          const parsed =
             parsedUpdates ?? (await this.parseUpdates(resolvedOptions, mapping, tbdRoot));
-          if (updates === null) {
+          if (parsed === null) {
             return;
+          }
+          const { definition: fileDefinition, ...updates } = parsed;
+          let definition = authoredDefinition;
+          if (
+            definition === undefined &&
+            fileDefinition !== undefined &&
+            !isDeepStrictEqual(fileDefinition, issue.definition)
+          ) {
+            definition = await authorDefinitionFromFile(tbdRoot, fileDefinition);
           }
 
           const changesReviewedOutcome =
@@ -921,6 +933,7 @@ export class UpdateHandler extends BaseCommand {
     removeLabels?: string[];
     labels?: string[];
     answer?: string | null;
+    definition?: unknown;
   } | null> {
     const updates: {
       title?: string;
@@ -942,6 +955,7 @@ export class UpdateHandler extends BaseCommand {
       removeLabels?: string[];
       labels?: string[];
       answer?: string | null;
+      definition?: unknown;
     } = {};
 
     // Handle --from-file: read all mutable fields from YAML+Markdown file
@@ -994,6 +1008,7 @@ export class UpdateHandler extends BaseCommand {
           }
           updates.answer = answer === null ? null : parseAnswerOption(answer);
         }
+        updates.definition = frontmatter.definition;
         if (frontmatter.review !== undefined) {
           const result = IssueReview.nullable().safeParse(frontmatter.review);
           if (!result.success) {

@@ -168,4 +168,82 @@ describe('f09 artifact kinds', () => {
     expect(showDefinition(id)).toBe('preserve');
     expect(refuse(['show', id, id, '--definition'])).toContain('one issue ID');
   });
+
+  it('edits and clears a YAML export, while rejecting malformed changed definitions atomically', async () => {
+    const id = create('Exported artifact', ['--type', 'review', '--definition', 'Before']);
+    const exported = tbd(['show', id, '--no-parent']);
+    const file = join(repo, 'bead-edit.md');
+    await writeFile(file, exported.replace('text: Before', 'text: After'));
+    tbd(['update', id, '--from-file', file]);
+    expect(showDefinition(id)).toBe('After');
+
+    await writeFile(
+      file,
+      '---\nstatus: closed\ndefinition: { source: inline, path: wrong }\n---\n',
+    );
+    expect(refuse(['update', id, '--from-file', file])).toContain('invalid definition');
+    expect(showDefinition(id)).toBe('After');
+    expect(tbd(['show', id, '--json'])).toContain('"status": "open"');
+
+    await writeFile(file, '---\ndefinition: null\n---\n');
+    tbd(['update', id, '--from-file', file]);
+    expect(refuse(['show', id, '--definition'])).toContain('no definition');
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'keeps a literal backslash in a Git filename',
+    async () => {
+      await put('team/paths/review.md', 'different file');
+      const oid = execFileSync('git', ['hash-object', '-w', '--stdin'], {
+        cwd: repo,
+        encoding: 'utf8',
+        input: 'literal filename',
+      }).trim();
+      const literal = 'team/paths\\review.md';
+      git('update-index', '--add', '--cacheinfo', `100644,${oid},${literal}`);
+      const invalidPath = Buffer.concat([
+        Buffer.from(`100644 ${oid}\tother/`),
+        Buffer.from([0xff]),
+        Buffer.from('/REVIEW\0'),
+      ]);
+      execFileSync('git', ['update-index', '-z', '--index-info'], {
+        cwd: repo,
+        input: invalidPath,
+      });
+      git('commit', '-qm', 'Add unusual Git paths');
+      const id = create('Literal path', ['--definition-path', 'paths\\review.md']);
+      expect(showDefinition(id)).toBe('literal filename');
+      const discovered = create('Valid UTF-8 path', ['--definition-path', 'REVIEW']);
+      expect(showDefinition(discovered)).toMatch(/committed report/u);
+    },
+  );
+
+  it('bounds raw native definitions and binds the selected embedded ID', async () => {
+    const id = create('Native definition', ['--definition', 'small']);
+    const selected = JSON.parse(tbd(['show', id, '--json'])) as { id: string };
+    const path = join(
+      repo,
+      '.git',
+      'tbd',
+      'data-sync-worktree',
+      '.tbd',
+      'data-sync',
+      'issues',
+      `${selected.id}.md`,
+    );
+    const original = await readFile(path, 'utf8');
+    try {
+      await writeFile(
+        path,
+        original.replace('text: small', `text: ${'x'.repeat(1024 * 1024 + 1)}`),
+      );
+      expect(refuse(['show', id, '--definition'])).toContain('Definition exceeds');
+      await writeFile(path, original.replace(selected.id, 'is-01aaaaaaaaaaaaaaaaaaaaaaaa'));
+      expect(refuse(['show', id, '--definition'])).toContain(
+        'file name does not match embedded ID',
+      );
+    } finally {
+      await writeFile(path, original);
+    }
+  });
 });

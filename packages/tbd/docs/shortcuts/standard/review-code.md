@@ -42,7 +42,8 @@ A standalone Markdown file works for any review.
 To include its contents in a review bead, use
 `tbd create "<title>" --type review --definition - < review.md`. To link an existing
 committed file, use `--definition-path <path>` instead.
-No directory or template is required.
+Use the supplied format if the user gives one.
+Preserve an existing document verbatim when the request is to store it.
 Read it later with `tbd show <id> --definition`.
 
 For a GitHub merge gate, use the trusted publication channel in
@@ -156,7 +157,7 @@ Create a to-do list with the following items then perform all of them:
 
 9. **Compile the review:**
 
-   Write a structured review following the review artifact format in
+   By default, write a structured review following the review artifact format in
    `tbd shortcut pr-review-workflows`, so a later agent can address it: for PR scope the
    review header and marker, then the verdict, findings with IDs lettered per review
    (`A1`, `A2` in review A; `B1` in review B) and a severity (Blocker/High/Medium/Low),
