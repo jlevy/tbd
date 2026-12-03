@@ -1031,7 +1031,7 @@ function createConflictEntry(
   };
 }
 
-/** Lifecycle fields that must describe the same review decision. */
+/** Status and closure fields must always describe one lifecycle transition. */
 const REVIEW_LIFECYCLE_FIELDS = [
   'status',
   'review',
@@ -1058,6 +1058,40 @@ function canonicalReviewWinner(local: Issue, remote: Issue): 'local' | 'remote' 
     : 'remote';
 }
 
+/** Different terminal dispositions can release different dependency chains. */
+function reviewDisposition(issue: Issue): string {
+  if (issue.status !== 'closed') {
+    return reviewOutcome(issue);
+  }
+  return issue.resolution === 'duplicate'
+    ? `duplicate:${issue.duplicate_of}`
+    : (issue.resolution ?? 'completed');
+}
+
+/** Never-reviewed lifecycle writes use the ordinary three-way/LWW policy as a unit. */
+function ordinaryLifecycleWinner(
+  base: Issue,
+  local: Issue,
+  remote: Issue,
+  approximateBase: boolean,
+): 'local' | 'remote' {
+  if (!approximateBase) {
+    const baseLifecycle = reviewLifecycle(base);
+    if (deepEqual(reviewLifecycle(local), baseLifecycle)) {
+      return 'remote';
+    }
+    if (deepEqual(reviewLifecycle(remote), baseLifecycle)) {
+      return 'local';
+    }
+  }
+  const difference = Date.parse(local.updated_at) - Date.parse(remote.updated_at);
+  return difference === 0
+    ? canonicalReviewWinner(local, remote)
+    : difference > 0
+      ? 'local'
+      : 'remote';
+}
+
 function reviewClock(issue: Issue, base: Issue, approximateBase: boolean): number | null {
   const clock = issue.review_changed_at == null ? null : Date.parse(issue.review_changed_at);
   const baseClock = base.review_changed_at == null ? null : Date.parse(base.review_changed_at);
@@ -1065,7 +1099,7 @@ function reviewClock(issue: Issue, base: Issue, approximateBase: boolean): numbe
   // prove that the same writer subsequently changed that review outcome.
   if (
     !approximateBase &&
-    reviewOutcome(issue) !== reviewOutcome(base) &&
+    reviewDisposition(issue) !== reviewDisposition(base) &&
     (clock === null || (baseClock !== null && clock <= baseClock))
   ) {
     return null;
@@ -1111,8 +1145,8 @@ function reviewLifecycleWinner(
 
   const localClock = reviewClock(local, base, approximateBase);
   const remoteClock = reviewClock(remote, base, approximateBase);
-  const localOutcome = reviewOutcome(local);
-  const remoteOutcome = reviewOutcome(remote);
+  const localOutcome = reviewDisposition(local);
+  const remoteOutcome = reviewDisposition(remote);
   if (localClock !== null && remoteClock !== null && localClock !== remoteClock) {
     return localClock > remoteClock ? 'local' : 'remote';
   }
@@ -1298,9 +1332,10 @@ export function mergeIssues(
     }
   };
 
-  // Review is a lifecycle transition, including field-only pending on an open base.
-  // Independent status/closure merges would mistake a rejection back to that base status
-  // for no edit, or combine a close with a concurrent pending request.
+  // Status, closure metadata, and the duplicate target describe one lifecycle.
+  // Independent field merges can combine a reopening with a rival duplicate close.
+  // Review transitions use their own clock; ordinary transitions retain three-way LWW.
+  // This also keeps a field-only pending request coherent with a concurrent close.
   const reviewSides = [base, local, remote];
   const hasPendingReview = reviewSides.some((issue) => issue.review === 'pending');
   const hasReviewClock = reviewSides.some((issue) => issue.review_changed_at != null);
@@ -1314,10 +1349,10 @@ export function mergeIssues(
     reviewSides.some((issue) => issue.approval != null) ||
     (reviewClocks !== null &&
       (new Set(reviewClocks).size > 1 ||
-        (approximateBase && reviewOutcome(local) !== reviewOutcome(remote))));
+        (approximateBase && reviewDisposition(local) !== reviewDisposition(remote))));
   const decision = reconcilesReview
     ? reviewLifecycleWinner(base, local, remote, approximateBase)
-    : 'local';
+    : ordinaryLifecycleWinner(base, local, remote, approximateBase);
   const lifecycleWinnerSource = decision ?? canonicalReviewWinner(local, remote);
   const winnerInput = lifecycleWinnerSource === 'remote' ? remote : local;
   const lifecycleWinner: Issue =
@@ -1334,18 +1369,18 @@ export function mergeIssues(
           ...(winnerInput.approval != null ? { approval: null } : {}),
         }
       : winnerInput;
-  const reviewCloses = reconcilesReview && lifecycleWinner.status === 'closed';
-  const localLifecycle = reconcilesReview ? reviewLifecycle(local) : null;
-  const remoteLifecycle = reconcilesReview ? reviewLifecycle(remote) : null;
-  const baseLifecycle = reconcilesReview ? reviewLifecycle(base) : null;
-  const competingReview =
-    reconcilesReview &&
+  const lifecycleCloses = lifecycleWinner.status === 'closed';
+  const localLifecycle = reviewLifecycle(local);
+  const remoteLifecycle = reviewLifecycle(remote);
+  const baseLifecycle = reviewLifecycle(base);
+  const competingLifecycle =
     !deepEqual(localLifecycle, remoteLifecycle) &&
     (approximateBase ||
       decision === null ||
       (!deepEqual(localLifecycle, baseLifecycle) && !deepEqual(remoteLifecycle, baseLifecycle)));
   const preservesRejectionNotes =
-    competingReview &&
+    reconcilesReview &&
+    competingLifecycle &&
     decision !== null &&
     reviewOutcome(winnerInput) === 'reblocked' &&
     reviewOutcome(local) !== reviewOutcome(remote) &&
@@ -1353,35 +1388,33 @@ export function mergeIssues(
   if (preservesRejectionNotes) {
     merged.notes = lifecycleWinner.notes;
   }
-  if (reconcilesReview) {
-    for (const field of REVIEW_LIFECYCLE_FIELDS) {
-      (merged as Record<string, unknown>)[field] = lifecycleWinner[field];
-    }
-    if (competingReview) {
-      const losers =
-        decision === null ? [local, remote] : [lifecycleWinnerSource === 'local' ? remote : local];
-      for (const loser of losers) {
-        conflicts.push(
-          createConflictEntry(
-            local.id,
-            'review_lifecycle',
-            {
-              ...reviewLifecycle(loser),
-              notes: loser.notes ?? null,
-              ...(decision === null ? { review_conflict: AMBIGUOUS_REVIEW_REBLOCK } : {}),
-            },
-            { ...reviewLifecycle(lifecycleWinner), notes: lifecycleWinner.notes ?? null },
-            local.version,
-            remote.version,
-            'lww',
-            // A synthesized winner has no single input source. Keep the archived
-            // loser's actual placement truthful; the payload names the ambiguity.
-            decision === null ? (loser === local ? 'remote' : 'local') : lifecycleWinnerSource,
-            local.updated_at,
-            remote.updated_at,
-          ),
-        );
-      }
+  for (const field of REVIEW_LIFECYCLE_FIELDS) {
+    (merged as Record<string, unknown>)[field] = lifecycleWinner[field];
+  }
+  if (competingLifecycle) {
+    const losers =
+      decision === null ? [local, remote] : [lifecycleWinnerSource === 'local' ? remote : local];
+    for (const loser of losers) {
+      conflicts.push(
+        createConflictEntry(
+          local.id,
+          reconcilesReview ? 'review_lifecycle' : 'lifecycle',
+          {
+            ...reviewLifecycle(loser),
+            notes: loser.notes ?? null,
+            ...(decision === null ? { review_conflict: AMBIGUOUS_REVIEW_REBLOCK } : {}),
+          },
+          { ...reviewLifecycle(lifecycleWinner), notes: lifecycleWinner.notes ?? null },
+          local.version,
+          remote.version,
+          'lww',
+          // A synthesized winner has no single input source. Keep the archived
+          // loser's actual placement truthful; the payload names the ambiguity.
+          decision === null ? (loser === local ? 'remote' : 'local') : lifecycleWinnerSource,
+          local.updated_at,
+          remote.updated_at,
+        ),
+      );
     }
   }
 
@@ -1397,8 +1430,8 @@ export function mergeIssues(
 
   for (const [field, strategy] of strategyPairs) {
     if (
-      (reconcilesReview && REVIEW_LIFECYCLE_FIELDS.some((key) => key === field)) ||
-      (reviewCloses && (field === 'hold' || field === 'hold_until')) ||
+      REVIEW_LIFECYCLE_FIELDS.some((key) => key === field) ||
+      (lifecycleCloses && (field === 'hold' || field === 'hold_until')) ||
       (preservesRejectionNotes && field === 'notes')
     ) {
       continue;
@@ -1537,7 +1570,7 @@ export function mergeIssues(
     }
   }
 
-  if (reviewCloses) {
+  if (lifecycleCloses) {
     // A concurrent hold cannot survive terminal work. Skip its independent LWW rule
     // above so the attic records only the final decision, once per discarded field.
     const loser = lifecycleWinnerSource === 'local' ? remote : local;
@@ -2525,6 +2558,7 @@ export async function ensureDataSyncMergeAttributes(
 async function ensureDataSyncScaffold(baseDir: string): Promise<number> {
   const { sharedWorktreePath: worktreePath, sharedDataSyncDir: dataSyncPath } =
     await getSharedPaths(baseDir);
+  await assertNoUnfinishedMerge(worktreePath);
   const hasHead = await git('-C', worktreePath, 'rev-parse', '--verify', 'HEAD').then(
     () => true,
     () => false,
@@ -3649,6 +3683,28 @@ export async function repairWorktree(
  */
 export async function ensureWorktreeAttached(worktreePath: string): Promise<boolean> {
   return ensureWorktreeAttachedToBranch(worktreePath, SYNC_BRANCH);
+}
+
+/** Refuse to stage or publish a partially resolved automatic merge on a later run. */
+export async function assertNoUnfinishedMerge(worktreePath: string): Promise<void> {
+  let mergeInProgress = false;
+  try {
+    await git('-C', worktreePath, 'rev-parse', '--quiet', '--verify', 'MERGE_HEAD');
+    mergeInProgress = true;
+  } catch (error) {
+    // Exit 1 is the documented absent-ref result; other failures must remain visible.
+    if (exitCodeOf(error) !== 1) {
+      throw error;
+    }
+  }
+  const unmerged = await git('-C', worktreePath, 'ls-files', '--unmerged');
+  if (mergeInProgress || unmerged !== '') {
+    throw new Error(
+      `Refusing to sync: unfinished merge in the sync worktree at ${worktreePath}. ` +
+        'Preserve any manual conflict-resolution edits, then resolve and commit the merge, ' +
+        `or run \`git -C "${worktreePath}" merge --abort\` before retrying tbd sync.`,
+    );
+  }
 }
 
 /**

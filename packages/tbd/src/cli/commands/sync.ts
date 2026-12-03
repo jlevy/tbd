@@ -25,6 +25,7 @@ import {
   resolveBridgeConflicts,
   pushWithRetry,
   ensureWorktreeAttachedToBranch,
+  assertNoUnfinishedMerge,
   checkRemoteBranchHealth,
   ensureDataSyncMergeAttributes,
   type ConflictEntry,
@@ -289,6 +290,7 @@ class SyncHandler extends BaseCommand {
               this.worktreePath = sharedPaths.sharedWorktreePath;
               this.syncBranch = config.sync.branch;
               this.config = config;
+              await assertNoUnfinishedMerge(this.worktreePath);
 
               const syncBranch = config.sync.branch;
               const remote = config.sync.remote;
@@ -381,6 +383,7 @@ class SyncHandler extends BaseCommand {
         const inert = !posture.runs || integrationsInert(preConfig);
         if (!inert) {
           await withDataSyncContext(tbdRoot, { lock: true }, async (context) => {
+            await assertNoUnfinishedMerge(context.sharedPaths.sharedWorktreePath);
             attempted.push('integrations');
             const integrationContext = {
               tbdRoot,
@@ -897,6 +900,7 @@ class SyncHandler extends BaseCommand {
     const worktreePath = this.worktreePath;
 
     try {
+      await assertNoUnfinishedMerge(worktreePath);
       // Ensure worktree is attached to sync branch (repair old tbd repos)
       await ensureWorktreeAttachedToBranch(worktreePath, this.syncBranch);
 
