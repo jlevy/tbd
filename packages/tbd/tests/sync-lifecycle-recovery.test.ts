@@ -150,6 +150,36 @@ describe('sync lifecycle recovery', () => {
   );
 
   it(
+    'reports a failed merge commit during the original sync and preserves both branch heads',
+    async () => {
+      const { origin, local, remote, localData, remoteData, localWorktree, base } = await clones();
+      await writeIssue(localData, { ...base, version: 2, title: 'Local edit' });
+      await git(localWorktree, 'add', '-A');
+      await git(localWorktree, 'commit', '-m', 'Local edit');
+      await writeIssue(remoteData, { ...base, version: 2, title: 'Remote edit' });
+      await cli(remote, 'sync');
+      const localHead = await git(localWorktree, 'rev-parse', 'HEAD');
+      const remoteHead = await git(origin, 'rev-parse', 'tbd-sync');
+
+      // Git runs prepare-commit-msg even with --no-verify.
+      const hooks = join(local, '.git', 'hooks');
+      await git(local, 'config', 'core.hooksPath', hooks);
+      await writeFile(
+        join(hooks, 'prepare-commit-msg'),
+        '#!/bin/sh\nif git rev-parse --quiet --verify MERGE_HEAD >/dev/null; then\n  exit 1\nfi\n',
+        { mode: 0o755 },
+      );
+      await expect(cli(local, 'sync')).rejects.toThrow('Could not commit the resolved sync merge');
+      expect(await git(localWorktree, 'rev-parse', 'HEAD')).toBe(localHead);
+      expect(await git(localWorktree, 'rev-parse', 'MERGE_HEAD')).toBe(remoteHead);
+      expect(await git(origin, 'rev-parse', 'tbd-sync')).toBe(remoteHead);
+      expect(await git(localWorktree, 'ls-files', '--unmerged')).toBe('');
+      await expect(cli(local, 'sync')).rejects.toThrow('unfinished merge');
+    },
+    subprocessTestTimeout(60_000),
+  );
+
+  it(
     'refuses every retry after a failed automatic merge without changing either branch or the index',
     async () => {
       const { origin, local, localData, remoteData, localWorktree, remoteWorktree, base } =
