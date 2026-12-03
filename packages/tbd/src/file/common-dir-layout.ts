@@ -57,6 +57,41 @@ export async function readCommonDirLayout(layoutPath: string): Promise<CommonDir
 }
 
 /**
+ * Recover only the format fence from a layout whose other fields need repair.
+ * An unreadable or unknown marker cannot establish a safe floor for regeneration.
+ */
+export function recoverCommonDirLayoutFormat(content: string): FormatVersion {
+  let data: unknown;
+  try {
+    data = parseYaml(content);
+  } catch {
+    throw new CommonDirLayoutError(
+      'Cannot safely repair the common-dir layout: its format marker is unreadable. ' +
+        'Layout left unchanged. Restore a known-good layout.yml backup, or repair its YAML ' +
+        'and tbd_format using the highest format activated in this clone; do not delete the fence.',
+    );
+  }
+  const format =
+    data && typeof data === 'object' && !Array.isArray(data) && Object.hasOwn(data, 'tbd_format')
+      ? (data as Record<string, unknown>).tbd_format
+      : undefined;
+  if (typeof format !== 'string') {
+    throw new CommonDirLayoutError(
+      'Cannot safely repair the common-dir layout: no unambiguous tbd_format marker. ' +
+        'Layout left unchanged. Restore a known-good layout.yml backup, or restore the ' +
+        'highest format activated in this clone before running tbd doctor --fix.',
+    );
+  }
+  if (!isCompatibleFormat(format)) {
+    throw new CommonDirLayoutError(
+      formatUpgradeMessage('Common-dir layout', format, READABLE_FORMAT) +
+        '\nLayout left unchanged; this tbd cannot repair an unknown or future format.',
+    );
+  }
+  return format as FormatVersion;
+}
+
+/**
  * Whether an existing layout is simply from an older format than the checkout
  * config and can be re-stamped in place. This is the normal mid-migration state
  * (e.g. an f04 layout next to a config that just migrated to f05): the format
@@ -120,8 +155,7 @@ export function validateCommonDirLayout(layout: CommonDirLayout, config: Config)
     throw new CommonDirLayoutError(
       `Common-dir layout format '${layout.tbd_format}' does not match config format ` +
         `'${config.tbd_format}'. This indicates a partial migration or manual edit. ` +
-        `Run 'tbd doctor --fix' to rewrite the layout from the current config. ` +
-        `(Manual fallback: rm "$(git rev-parse --git-common-dir)/tbd/layout.yml".)`,
+        `Run 'tbd doctor --fix' to repair supported metadata without lowering the shared format fence.`,
     );
   }
 
@@ -131,8 +165,7 @@ export function validateCommonDirLayout(layout: CommonDirLayout, config: Config)
     throw new CommonDirLayoutError(
       `Common-dir sync storage '${layoutStorage}' does not match config storage ` +
         `'${configStorage}'. This indicates a partial migration or manual edit. ` +
-        `Run 'tbd doctor --fix' to rewrite the layout from the current config. ` +
-        `(Manual fallback: rm "$(git rev-parse --git-common-dir)/tbd/layout.yml".)`,
+        `Run 'tbd doctor --fix' to repair supported metadata without lowering the shared format fence.`,
     );
   }
 }

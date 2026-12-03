@@ -309,6 +309,10 @@ $ tbd docs show tbd-docs --sections --json
     "slug": "common-workflows"
   },
   {
+    "title": "Bead Documents",
+    "slug": "bead-documents"
+  },
+  {
     "title": "File Structure",
     "slug": "file-structure"
   },

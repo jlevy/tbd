@@ -69,9 +69,8 @@ Project-specific specifications, architecture, and research docs:
     available.
 
   - [On-disk format versioning](tbd-format-versioning.md) defines the compatibility and
-    migration contract: the f08 target, the f09 open-valued kind and its two-release
-    rollout, and the explicit-activation rules that must be implemented before a
-    candidate f10 repository can create native comments.
+    migration contract: f08 by default, explicit f09 activation for open-valued bead
+    kinds, and the separate requirements for any future f10 native-comment activation.
     It also defines the generated integration format (f100 and up) stamped into agent
     surfaces, which is versioned separately from the repository format.
 

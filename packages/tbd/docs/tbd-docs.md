@@ -2814,24 +2814,32 @@ ls "$(git rev-parse --path-format=absolute --git-common-dir)/tbd/data-sync-workt
 
 ### Aborting a Format Upgrade
 
-Upgrading tbd can bump the repository format (`tbd_format` in `.tbd/config.yml`, e.g.
-f04 → f05). The bump happens automatically on the first command after upgrading, and
-older tbd versions then refuse the repository until they are upgraded.
-If an upgrade hits unexpected bugs, you can cleanly abort and return to the previous
-version. This is everything a format upgrade can touch:
+Some versions of tbd automatically raise the repository format on the next write.
+f09 requires explicit activation.
+If f09 activation was interrupted, run `tbd config activate-format f09` again.
+Older clients refuse a repository when they see either of the new format stamps.
+
+Before removing the stamps, confirm that the previous client can still read the data and
+config. For f09, use the abort recipe only while there are no f09-only kinds in any
+clone, pending workspace change, or shared `tbd-sync` branch.
+If such data exists, keep the stamps until all copies have been safely converted or
+removed in a coordinated downgrade.
+Older clients silently skip beads with those kinds.
+
+An upgrade can affect the following state.
 
 | State | Location | In git? | Written by | Revert |
 | --- | --- | --- | --- | --- |
-| Project config | `.tbd/config.yml` | tracked | the migration (format stamp) | `git checkout -- .tbd/config.yml`, or `git revert` the bump commit |
+| Project config | `.tbd/config.yml` | tracked | migration or activation | `git checkout -- .tbd/config.yml`, or `git revert` the bump commit |
 | Agent surfaces | `AGENTS.md`, `.claude/`, `.agents/`, `.codex/` | tracked | only `tbd setup --auto` (marker refresh) | `git checkout --` those paths |
-| Shared layout stamp | `$GIT_COMMON_DIR/tbd/layout.yml` | machine-local, not in git | the migration (re-stamp) | delete it; it regenerates from whatever the config says |
+| Shared layout stamp | `$GIT_COMMON_DIR/tbd/layout.yml` | machine-local, not in git | migration or activation | delete it; it regenerates from whatever the config says |
 | Writer epoch | `$GIT_COMMON_DIR/tbd/data-sync.epoch` | machine-local, not in git | every shared data writer | none; the next writer replaces it |
 | Forked docs (f05) | `docs/tbd/`, `.tbd/doc-forks/` | tracked once committed | only `tbd docs fork` | `git checkout --`/`git revert` if committed; delete if never committed |
 | Integrations config (f07) | `.tbd/config.yml` → `integrations:` | tracked | only integration setup, never the migration | `git checkout --`/`git revert`; reverting the stamp alone leaves the block intact |
 | Docs cache | `.tbd/docs/` | gitignored | doc sync (unchanged by migration) | none needed; always safe to delete and re-sync |
-| Issue data | `tbd-sync` branch and `$GIT_COMMON_DIR/tbd/data-sync-worktree/` | git branch | **never touched by migration** | none needed; the worktree re-materializes from the branch |
+| Issue data | `tbd-sync` branch and `$GIT_COMMON_DIR/tbd/data-sync-worktree/` | git branch | subsequent bead operations | check for data older clients cannot read |
 
-**Abort recipe** (works from any state, including a crash mid-upgrade):
+**Abort recipe for data the previous client can read**
 
 ```bash
 # 1. Restore the tracked files (or `git revert` the format-bump commit):
@@ -2845,40 +2853,20 @@ rm "$(git rev-parse --path-format=absolute --git-common-dir)/tbd/layout.yml"
 rm -rf docs/tbd .tbd/doc-forks
 ```
 
-After this, the previous tbd version works again, and re-running the upgrade later is
-safe; the migration is idempotent from any of these states.
-
-Reverting `.tbd/config.yml` is enough to drop the format gate even if forks were already
-committed: compatibility is decided only by `tbd_format` in the config, not by the
-presence of `docs/tbd/` or `.tbd/doc-forks/`. Committed fork files simply become inert
-`local` docs under the older version; harmless to leave in place, so step 3 is only for
-cleanup, never required to abort.
+Once both stamps are restored, rerun the relevant setup or activation command to upgrade
+again.
+Committed fork files become inert local docs under versions that predate f05. Step
+3 only cleans up uncommitted fork files.
 
 Notes:
 
-- **The migration never writes issue data**, so the recipe above cannot lose issues; it
-  touches only the two stamps and tracked files.
-  A bigger hammer also exists: deleting the entire `$GIT_COMMON_DIR/tbd/` directory is
-  recoverable (layout and the data-sync worktree re-materialize from the config and the
-  `tbd-sync` branch on the next command, or via `tbd doctor --fix`); **but only for
-  synced data**. Issue changes since the last `tbd sync` live as uncommitted files
-  inside that worktree and would be lost, so run `tbd sync` first if you must delete it.
-  This is why the recipe deletes only `layout.yml`, never the whole directory.
-- **Interrupted upgrades self-heal.** If the process dies between the two stamp writes
-  (layout updated but not config, or config but not layout), the next command with the
-  new version completes the migration; the abort recipe above also works from either
-  partial state.
-- **Quiesce other tbd processes first.** The same self-healing re-stamp that completes
-  an interrupted upgrade can also undo an abort.
-  Any concurrent `tbd` write (another worktree, a background agent, an editor hook)
-  re-stamps `layout.yml` from whatever `.tbd/config.yml` currently says.
-  If you delete `layout.yml` while the config is still on the new format, or before the
-  config revert in step 1 has landed, the next write recreates the stamp and reopens the
-  migration. Stop other agents and worktrees, do step 1 (revert the config) before step 2
-  (delete the stamp), and the abort sticks.
-- Teammates each migrate their own machine-local stamp automatically; only the
-  `.tbd/config.yml` change is shared (via your branch), so reverting that commit is the
-  team-wide rollback.
+- Preserve the rest of `$GIT_COMMON_DIR/tbd/`. Deleting the whole directory loses
+  unsynced changes in the shared worktree.
+- Stop concurrent tbd writers and restore the config first.
+  A writer on a branch that still has the newer config can recreate the local stamp.
+- Reverting the config commit changes only the tracked stamp.
+  Each affected clone must also restore its own layout stamp before an older client can
+  run there.
 - **Aborting f07 with a tracker configured re-opens the loss it prevents.** The stamp is
   what stops a pre-0.6.0 tbd from stripping the `integrations` block; on f06 that
   version runs again and drops the block on its next config write.

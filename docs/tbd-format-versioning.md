@@ -33,26 +33,33 @@ is universal or explicitly activated.
 
 Generated session and closing launchers are content-managed artifacts, not additional
 on-disk format markers.
-They first run the installed CLI only if `tbd config get tbd_format` succeeds.
-If that compatibility probe fails, they read the single exact `tbd_fallback_version`
-from `.tbd/config.yml`, validate it as SemVer, and invoke that package.
-As a result:
+They run the installed CLI after probing its ability to read the checkout and any newer
+shared layout. If that probe fails, they read the single exact `tbd_fallback_version`
+from `.tbd/config.yml` and validate it as SemVer.
+A fallback must also be able to read a shared layout ahead of the checkout.
+Bring that branch up to date or install a compatible CLI if its pinned release is too
+old. As a result:
 
 - compatible patch and minor releases update one central config pin without rewriting
   every launcher;
 - launcher files change only when their actual behavior changes;
 - a real format boundary still fails closed and uses the exact reviewed fallback.
 
-The fallback pin comes from `config.tbdFallbackVersion` in `packages/tbd/package.json`.
-It identifies a compatible published release that has already passed the 14-day
-cool-off. Setup records the running version separately in `tbd_version`, so a newly
-published release can immediately bootstrap through a mature fallback.
-The package-age gate checks the fallback pin against the registry and fails if its age
-cannot be verified. The format tests require that it can read `CURRENT_FORMAT`. Update
-the pin when the current one no longer covers the runtime contract, and complete these
-checks before releasing.
-A fallback older than 0.12.0 supplies safe brief orientation, which avoids its mutating
-docs refresh. Existing custom `PRIME.md` content is preserved.
+Ordinary f08 setup uses the default fallback pin from `config.tbdFallbackVersion` in
+`packages/tbd/package.json`. It identifies a compatible published release that has
+passed the 14-day cool-off.
+Setup records the running version separately in `tbd_version`. The format tests require
+the default pin to read `CURRENT_FORMAT`. Update it when it no longer covers the runtime
+contract.
+
+Explicit f09 activation records the first compatible stable release or keeps a later
+compatible stable pin already recorded in the checkout.
+The package-age gate applies when the launcher needs to fetch the pin and fails if its
+age cannot be verified.
+An installed compatible CLI works immediately, even if the registry fallback has yet to
+pass the cool-off. A fallback older than 0.12.0 supplies safe brief orientation, which
+avoids its mutating docs refresh.
+Existing custom `PRIME.md` content is preserved.
 Full orientation and review operations need a review-aware CLI. Validate legacy session
 and closing paths against tracked configuration and review state when changing the
 fallback pin.
@@ -221,8 +228,8 @@ A shared layout can also be ahead of the config when a different branch still sa
 In that state, the clone retains its guard against older clients, and the older checkout
 still uses the f08 authoring rules.
 Activate that checkout explicitly or bring its branch up to date.
-Once f09-only data has been shared, removing the stamp alone cannot make it safe for old
-consumers.
+Once any f09-only data exists, safely convert or remove it from all copies before
+removing the format stamps for a downgrade.
 
 ### Add Future Kinds Without a Format Bump
 
@@ -357,17 +364,18 @@ It MUST:
 
 ## Mismatch Recovery: Route Through `tbd doctor --fix`
 
-If the two markers disagree (partial migration, manual edit, half-applied upgrade),
-normal mutating commands fail closed and point the user at `tbd doctor --fix`. The
-contract:
+A valid shared layout ahead of a checkout can be normal.
+The clone retains the higher compatibility floor and the checkout keeps its authoring
+rules. If explicit f09 activation was interrupted after writing the layout, rerun
+`tbd config activate-format f09`.
 
-- `tbd doctor` diagnoses the mismatch (`checkCommonDirLayout`).
-- `tbd doctor --fix` acquires the shared lock and rewrites `layout.yml` from config via
-  `writeCommonDirLayout` when the format is compatible, or surfaces the future-format
-  upgrade message when it is not.
-- Error messages from `validateCommonDirLayout` name `tbd doctor --fix` as the primary
-  remediation; the manual `rm "$(git rev-parse --git-common-dir)/tbd/layout.yml"` hint
-  is a secondary fallback.
+Use `tbd doctor --fix` when layout metadata is invalid or inconsistent.
+Doctor rereads the config and layout under the shared lock.
+A recoverable, recognized format marker sets a minimum for the repair, even if other
+layout fields are damaged.
+For an unsupported marker, use a compatible client.
+For an unreadable marker, restore the stamp from a trusted source before repairing.
+Deleting it from an older checkout can expose newer data to an incompatible reader.
 
 ## Required Pieces When Adding a New Format
 

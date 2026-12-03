@@ -222,10 +222,9 @@ export const FORMAT_HISTORY = {
       'file. Ordinary setup keeps its f08 target. The bump exists ' +
       'to fence f08 clients out: they parse kind as a closed enum and silently skip a ' +
       'bead whose kind they do not know, so its blocks edges vanish and the work it ' +
-      'gates looks ready. An f08 client refuses an f09 repository instead. Revert: ' +
-      'restore .tbd/config.yml (git checkout) and delete $GIT_COMMON_DIR/tbd/layout.yml; ' +
-      'it regenerates from the config. An f08 client will skip every bead whose kind ' +
-      'is outside its original five, including decision, review, and handoff.',
+      'gates looks ready. An f08 client refuses an f09 repository instead. Once any ' +
+      'f09-only data exists, a downgrade requires coordinated conversion or removal ' +
+      'of that data before removing the format stamps.',
   },
 } as const;
 

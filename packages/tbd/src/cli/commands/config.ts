@@ -175,9 +175,13 @@ class ConfigActivateFormatHandler extends BaseCommand {
         }
       }
 
+      const recordedFallback = config.tbd_fallback_version;
+      // A prerelease may predate the compatible code even when the numbers match.
       const fallbackVersion =
-        config.tbd_fallback_version && versionReadsFormat(config.tbd_fallback_version, format)
-          ? config.tbd_fallback_version
+        recordedFallback &&
+        !recordedFallback.includes('-') &&
+        versionReadsFormat(recordedFallback, format)
+          ? recordedFallback
           : minimumVersion;
       const nextConfig = {
         ...config,

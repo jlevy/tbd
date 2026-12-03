@@ -2138,13 +2138,10 @@ try {
     candidate,
     candidateVersion,
     expectedBaselineFormat: 'f08',
-    // Releases through 0.11.0 predate the hardened launcher. Every newer same-format
-    // baseline must retain byte-identical scripts, so selecting a current baseline
-    // automatically restores the compatible-patch stability guard.
-    expectManagedScriptChange: releasedAtOrBefore(
-      sameFormatBaseline,
-      LAST_RELEASE_BELOW_CANDIDATE_INTEGRATION_FORMAT,
-    ),
+    // This release adds a guard for fallbacks when a shared layout is newer than
+    // the checkout. Once that guard ships, compatible patch releases should keep
+    // the generated scripts byte-identical again.
+    expectManagedScriptChange: releasedAtOrBefore(sameFormatBaseline, LAST_F08_ONLY_RELEASE),
     // The contract that distinguishes a same-format upgrade from a format bump: the
     // older client must still read a repository this candidate has written. That is
     // what makes an additive release additive, and it is only checkable once a

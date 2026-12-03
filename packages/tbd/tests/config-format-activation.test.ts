@@ -164,8 +164,8 @@ describe('explicit f09 activation', () => {
     expect(await configAndLayoutBytes()).toEqual(before);
   });
 
-  it.each([undefined, 'not-an-exact-version'])(
-    'repairs an absent or invalid fallback (%s)',
+  it.each([undefined, 'not-an-exact-version', '0.13.0-rc.1'])(
+    'repairs a fallback that cannot be shown to read f09 (%s)',
     async (pin) => {
       const config = await configFiles.readConfig(repo);
       await configFiles.writeConfig(repo, { ...config, tbd_fallback_version: pin });
@@ -291,7 +291,7 @@ describe('explicit f09 activation', () => {
     const paths = await resolveSharedTbdPaths(repo);
     vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(layouts, 'withSharedDataSyncLock').mockImplementationOnce(
-      async <T,>(root: string, callback: () => Promise<T>): Promise<T> => {
+      async <T>(root: string, callback: () => Promise<T>): Promise<T> => {
         // Model activation finishing while config set is waiting to acquire the lock.
         const config = await configFiles.readConfig(root);
         const activated = { ...config, tbd_format: 'f09', tbd_fallback_version: MINIMUM };

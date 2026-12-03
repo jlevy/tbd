@@ -24,6 +24,8 @@ older client that observes either stamp stops with upgrade advice.
 A separate old clone on a branch that predates the stamp still needs coordination.
 The installed compatible CLI works on release day.
 The registry fallback follows the existing package-age policy.
+In a linked checkout, generated hooks reject an older pin if the shared layout needs a
+newer CLI. Doctor repairs preserve any recoverable higher format stamp.
 
 ## Compatibility for Future Changes
 
@@ -49,6 +51,8 @@ interpreting or merging it.
   fresh checkout of the activation commit.
 - Check that overlapping config writers preserve the activation and that a linked f08
   checkout retains its own authoring gate.
+  Exercise stale launcher fallbacks and verify that repairing a damaged shared layout
+  keeps the higher format.
 - Run the normal release stack checks on Linux, macOS and Windows, including the
   packed-package compatibility suite.
 
