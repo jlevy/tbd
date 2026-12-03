@@ -52,7 +52,18 @@ export function gitSafeEnv(extra?: Record<string, string>): NodeJS.ProcessEnv {
  * Warn once per process when an ambient GIT_DIR/GIT_WORK_TREE is being
  * ignored. Stderr keeps piped stdout clean; once keeps hooks readable.
  */
-export function warnIfAmbientGitEnv(): void {
+export /** Environment for Git reads that must use only locally available objects. */
+function gitLocalReadEnv(extra?: Record<string, string>): NodeJS.ProcessEnv {
+  return gitSafeEnv({
+    ...extra,
+    GIT_NO_LAZY_FETCH: '1',
+    GIT_ALLOW_PROTOCOL: '',
+    GIT_OPTIONAL_LOCKS: '0',
+    GIT_TERMINAL_PROMPT: '0',
+  });
+}
+
+function warnIfAmbientGitEnv(): void {
   if (warnedAmbientGitDir) {
     return;
   }

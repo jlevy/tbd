@@ -11,12 +11,12 @@ import type {
   IssueChangesReport,
 } from '../lib/issue-changes.js';
 import { createIssueChangesReport, validateIssueChangeSelection } from '../lib/issue-changes.js';
-import { gitSafeEnv } from '../lib/git-env.js';
+import { gitLocalReadEnv } from '../lib/git-env.js';
 import { extractUlidFromInternalId } from '../lib/ids.js';
 import { DATA_SYNC_DIR } from '../lib/paths.js';
 import { parseIssue } from './parser.js';
 import { parseIdMappingFromYaml } from './id-mapping.js';
-import { git } from './git.js';
+import { gitLocalRead } from './git.js';
 
 // Repository tree paths are always slash-separated, independent of the host OS.
 const GIT_DATA_SYNC_DIR = DATA_SYNC_DIR.replaceAll('\\', '/');
@@ -30,7 +30,7 @@ export interface CreateChangesReportFromRefsOptions {
 }
 
 export interface SyncBranchChangesDependencies {
-  git?: typeof git;
+  git?: typeof gitLocalRead;
   readObjects?: typeof readGitObjects;
 }
 
@@ -92,7 +92,7 @@ async function readGitObjectBatch(
 
   return new Promise((resolve, reject) => {
     const args = ['-C', repoDir, 'cat-file', '--batch'];
-    const child = spawn('git', args, { env: gitSafeEnv(), stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn('git', args, { env: gitLocalReadEnv(), stdio: ['pipe', 'pipe', 'pipe'] });
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];
     let stdoutSize = 0;
@@ -210,7 +210,7 @@ function parseTreeEntries(listing: string, ref: string): GitTreeEntry[] {
 async function resolveCommit(
   repoDir: string,
   ref: string,
-  runGit: typeof git,
+  runGit: typeof gitLocalRead,
   suggestSync: boolean,
 ): Promise<string> {
   try {
@@ -233,7 +233,7 @@ async function readSnapshot(
   ref: string,
   dependencies: SyncBranchChangesDependencies,
 ): Promise<IssueSnapshot> {
-  const runGit = dependencies.git ?? git;
+  const runGit = dependencies.git ?? gitLocalRead;
   const readObjects = dependencies.readObjects ?? readGitObjects;
   const issuesPath = `${GIT_DATA_SYNC_DIR}/issues`;
   const issuePathPrefix = `${issuesPath}/`;
@@ -324,7 +324,7 @@ export async function readIssueSnapshotFromRef(
   ref: string,
   dependencies: SyncBranchChangesDependencies = {},
 ): Promise<IssueSnapshot> {
-  const runGit = dependencies.git ?? git;
+  const runGit = dependencies.git ?? gitLocalRead;
   const commit = await resolveCommit(repoDir, ref, runGit, true);
   return readSnapshot(repoDir, commit, dependencies);
 }
@@ -354,7 +354,7 @@ export async function createChangesReportFromRefs(
   options: CreateChangesReportFromRefsOptions,
   dependencies: SyncBranchChangesDependencies = {},
 ): Promise<IssueChangesReport> {
-  const runGit = dependencies.git ?? git;
+  const runGit = dependencies.git ?? gitLocalRead;
   const tip = await resolveCommit(options.repoDir, options.tipRef, runGit, true);
   const since = await resolveCommit(options.repoDir, options.sinceRef, runGit, false);
   try {

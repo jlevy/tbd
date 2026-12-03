@@ -3102,6 +3102,7 @@ Each batch holds up to 128 object IDs.
 Git’s listed blob sizes and protocol overhead keep the temporary output buffer within 50
 MiB, including for issues with inline documents.
 The decoded snapshot still holds the selected commit’s issue data in memory.
+Snapshot reads use only locally available Git objects, including in partial clones.
 Each snapshot is validated on read: file names must match the issue ID inside, issue
 files must not be nested, and every issue must have a row in `ids.yml`. An unparseable
 snapshot fails the command rather than silently reporting a partial diff.

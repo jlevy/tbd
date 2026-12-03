@@ -3,7 +3,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
-import { gitSafeEnv } from '../lib/git-env.js';
+import { gitLocalReadEnv } from '../lib/git-env.js';
 import { MAX_DEFINITION_BYTES } from '../lib/issue-definition.js';
 import { matchesSpecPath } from '../lib/spec-matching.js';
 import { decodeUtf8Fatal } from './bounded-file.js';
@@ -22,13 +22,7 @@ async function gitRead(repo: string, args: string[], maxBuffer = MAX_TREE_BYTES)
     encoding: 'buffer',
     maxBuffer,
     windowsHide: true,
-    env: gitSafeEnv({
-      GIT_NO_LAZY_FETCH: '1',
-      GIT_ALLOW_PROTOCOL: '',
-      GIT_NO_REPLACE_OBJECTS: '1',
-      GIT_OPTIONAL_LOCKS: '0',
-      GIT_TERMINAL_PROMPT: '0',
-    }),
+    env: gitLocalReadEnv({ GIT_NO_REPLACE_OBJECTS: '1' }),
   });
   return stdout;
 }

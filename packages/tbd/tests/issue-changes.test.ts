@@ -12,11 +12,13 @@ import { randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import { promisify } from 'node:util';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { gitLocalRead } from '../src/file/git.js';
 import { serializeIssue } from '../src/file/parser.js';
 import { createChangesReportFromRefs, readGitObjects } from '../src/file/sync-branch-changes.js';
 import {
@@ -538,6 +540,9 @@ describe('createChangesReportFromRefs', { timeout: subprocessTestTimeout() }, ()
     await git(repoDir, 'add', '.tbd/data-sync');
     await git(repoDir, 'commit', '-m', 'base');
     const since = await git(repoDir, 'rev-parse', 'HEAD');
+    await expect(gitLocalRead('ls-remote', pathToFileURL(repoDir).href, 'HEAD')).rejects.toThrow(
+      "transport 'file' not allowed",
+    );
 
     const after = { ...before, notes: 'first\nsecond', version: 2 };
     await writeSnapshotFiles(repoDir, [after], { a1b2: TEST_ULIDS.ULID_1 });
