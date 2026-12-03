@@ -12,7 +12,8 @@ import { join } from 'node:path';
 
 import { BaseCommand } from '../lib/base-command.js';
 import { requireInit, ValidationError, NotFoundError } from '../lib/errors.js';
-import { writeIssue, listIssues } from '../../file/storage.js';
+import { writeIssue, listIssues, REVIEW_MAX_ISSUE_BYTES } from '../../file/storage.js';
+import { decodeUtf8Fatal } from '../../file/bounded-file.js';
 import {
   generateInternalId,
   extractShortId,
@@ -115,21 +116,22 @@ const BeadsIssueSchema = z.object({
 type BeadsIssue = z.infer<typeof BeadsIssueSchema>;
 
 interface BeadsExport {
-  content: string;
+  bytes: Buffer;
   issues: BeadsIssue[];
 }
 
 /** Read one complete snapshot of the export before any import or setup writes. */
 export async function readBeadsImportFile(filePath: string, format: string): Promise<BeadsExport> {
-  let content: string;
+  let bytes: Buffer;
   try {
-    content = await readFile(filePath, 'utf-8');
+    bytes = await readFile(filePath);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       throw new NotFoundError('File', filePath);
     }
     throw error;
   }
+  const content = decodeUtf8Fatal(bytes, `Beads export ${filePath}`);
   const issues: BeadsIssue[] = [];
   const ids = new Set<string>();
   for (const [index, line] of content
@@ -154,7 +156,7 @@ export async function readBeadsImportFile(filePath: string, format: string): Pro
     }
   }
   validateBeadsKinds(issues, format);
-  return { content, issues };
+  return { bytes, issues };
 }
 
 function validateBeadsKinds(issues: BeadsIssue[], format: string): void {
@@ -818,6 +820,7 @@ class ImportHandler extends BaseCommand {
     return listIssues(this.dataSyncDir, {
       warnOnInvalid: false,
       validateFileName: true,
+      maxBytes: REVIEW_MAX_ISSUE_BYTES,
       onInvalidIssue: ({ file, reason }) => {
         throw new ValidationError(
           `Cannot import into an incomplete issue store: ${file}: ${reason}. Run tbd doctor to inspect it.`,

@@ -2666,7 +2666,7 @@ class SetupDefaultHandler extends BaseCommand {
 
     // Only retire the source after import, mappings, config, and selected integrations
     // have all been written successfully. Any failure can be retried with --from-beads.
-    await this.disableBeads(cwd, exportSnapshot.content);
+    await this.disableBeads(cwd, exportSnapshot.bytes);
 
     console.log('');
     console.log(colors.success('Setup complete!'));
@@ -2903,7 +2903,7 @@ class SetupDefaultHandler extends BaseCommand {
     }
   }
 
-  private async disableBeads(cwd: string, importedContent: string): Promise<void> {
+  private async disableBeads(cwd: string, importedContent: Buffer): Promise<void> {
     const colors = this.output.getColors();
 
     // Move .beads to .beads-disabled
@@ -2915,7 +2915,7 @@ class SetupDefaultHandler extends BaseCommand {
         'Cannot disable Beads: .beads-disabled already exists. Preserve or move that archive, then retry setup --from-beads.',
       );
     }
-    if ((await readFile(join(beadsDir, 'issues.jsonl'), 'utf8')) !== importedContent) {
+    if (!(await readFile(join(beadsDir, 'issues.jsonl'))).equals(importedContent)) {
       throw new CLIError(
         'Beads changed during migration and is still active. Stop Beads writes and retry setup --from-beads.',
       );

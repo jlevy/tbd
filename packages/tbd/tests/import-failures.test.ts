@@ -83,7 +83,7 @@ beforeEach(() => {
         return reservations;
       }
       // JSONL allows a leading UTF-8 BOM.
-      return '\uFEFF' + rows.map((row) => JSON.stringify(row)).join('\n');
+      return Buffer.from('\uFEFF' + rows.map((row) => JSON.stringify(row)).join('\n'));
     });
   vi.mocked(writeAtomically)
     .mockReset()

@@ -137,8 +137,14 @@ describe('safe Beads reimport', { timeout: subprocessTestTimeout() }, () => {
       'not json',
       '{}',
       JSON.stringify({ id: 'new-dec', title: 'Decision', type: 'decision' }),
+      Buffer.from('{"id":"new-bad","title":"BrokenUTF8"}').map((byte) =>
+        byte === 0x42 ? 0xff : byte,
+      ),
     ]) {
-      await writeFile(path, valid + row + '\n');
+      await writeFile(
+        path,
+        Buffer.concat([Buffer.from(valid), Buffer.from(row), Buffer.from('\n')]),
+      );
       const before = await snapshot();
       fails(['import', path]);
       expect(await snapshot()).toEqual(before);
@@ -159,8 +165,14 @@ describe('safe Beads reimport', { timeout: subprocessTestTimeout() }, () => {
         damaged.path,
         serializeIssue({ ...damaged.issue, answer: 'bad' }).replace('answer: bad', 'answer: 42'),
       ],
+      [
+        damaged.path,
+        Buffer.from(serializeIssue({ ...damaged.issue, title: 'BrokenUTF8' })).map((byte) =>
+          byte === 0x42 ? 0xff : byte,
+        ),
+      ],
       [mapping, 'invalid: not-a-ulid\n'],
-    ]) {
+    ] as const) {
       const saved = await readFile(file!, 'utf8');
       await writeFile(file!, contents!);
       try {
