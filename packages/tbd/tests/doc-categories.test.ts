@@ -107,7 +107,7 @@ describe('parseCategoryOption', () => {
     // The desktop rename retired 'electron' with no alias, per
     // backward-compatibility-rules: the actionable error IS the compatibility
     // surface, so pin its content.
-    expect(() => parseCategoryOption('electron')).toThrowError(
+    expect(() => parseCategoryOption('electron')).toThrow(
       /Unknown category "electron"\. Valid categories: general, typescript, python, rust, convex, desktop\./,
     );
   });
