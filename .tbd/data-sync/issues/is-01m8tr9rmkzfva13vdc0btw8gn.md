@@ -3,9 +3,9 @@ type: is
 id: is-01m8tr9rmkzfva13vdc0btw8gn
 title: "Release B: move the migration target to f09 and re-pin the fallback"
 kind: task
-status: in_progress
+status: closed
 priority: 2
-version: 4
+version: 5
 spec_path: docs/project/specs/active/plan-2026-11-30-decision-beads-and-review-state.md
 delegate: codex@spud10
 labels: []
@@ -15,9 +15,14 @@ dependencies:
 parent_id: is-01m8q32gv88t4vm3c2gskxbnrv
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-02T06:50:30.931Z
-updated_at: 2026-12-03T19:20:05.461Z
+updated_at: 2026-12-03T19:20:16.700Z
 started_at: 2026-12-03T19:20:05.459Z
+closed_at: 2026-12-03T19:20:16.699Z
+close_reason: Superseded by the user-approved single-release repository opt-in tracked in tbd-kcds.
+resolution: canceled
+duplicate_of: null
 ---
 Only after the release containing tbd-q0od (Release A) has been published at least 14 days (SUPPLY-CHAIN-SECURITY.md cool-off). Set CURRENT_FORMAT to f09, set package.json config.tbdFallbackVersion to Release A's version, add the old-client-fails-closed case to tests/cli-format-compatibility.tryscript.md, and stamp this repository with tbd setup --auto. Requires explicit release approval per docs/development.md.
 
