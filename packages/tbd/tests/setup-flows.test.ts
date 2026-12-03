@@ -631,20 +631,27 @@ describe('setup flows', { timeout: subprocessTestTimeout() }, () => {
       expect(config.display.id_prefix).toBe('mylegacy');
     });
 
-    it.each(['missing', 'malformed', 'unsupported kind'])(
+    it.each([
+      ['missing', undefined],
+      ['malformed', '{not json}'],
+      [
+        'unsupported kind',
+        JSON.stringify({ id: 'oldproj-deci', title: 'Decision', type: 'decision' }),
+      ],
+      ['oversized title', JSON.stringify({ id: 'oldproj-work', title: 'x'.repeat(501) })],
+      [
+        'oversized body',
+        JSON.stringify({ id: 'oldproj-work', title: 'Work', description: 'x'.repeat(50_001) }),
+      ],
+    ])(
       'keeps Beads active and avoids initialization for a %s export',
-      async (problem) => {
+      async (_problem, contents) => {
         initGitRepo();
         const beadsDir = join(tempDir, '.beads');
         await mkdir(beadsDir);
         await writeFile(join(beadsDir, 'config.yaml'), 'display:\n  id_prefix: oldproj\n');
-        if (problem !== 'missing') {
-          await writeFile(
-            join(beadsDir, 'issues.jsonl'),
-            problem === 'malformed'
-              ? '{not json}\n'
-              : JSON.stringify({ id: 'oldproj-deci', title: 'Decision', type: 'decision' }) + '\n',
-          );
+        if (contents !== undefined) {
+          await writeFile(join(beadsDir, 'issues.jsonl'), contents + '\n');
         }
         const result = runTbd(['setup', '--from-beads']);
         expect(result.status).not.toBe(0);

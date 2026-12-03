@@ -6,7 +6,8 @@
 
 import { Command } from 'commander';
 import { z } from 'zod';
-import { readFile, access } from 'node:fs/promises';
+import { readFile, access, rm } from 'node:fs/promises';
+import { writeFile } from 'atomically';
 import { join } from 'node:path';
 
 import { BaseCommand } from '../lib/base-command.js';
@@ -26,7 +27,14 @@ import {
   hasShortId,
   deriveShortIdFromUlid,
 } from '../../file/id-mapping.js';
-import { IssueSchema, IssueStatus, ShortId } from '../../lib/schemas.js';
+import {
+  ISSUE_BODY_MAX_LENGTH,
+  IssueId,
+  IssueSchema,
+  IssueStatus,
+  IssueTitle,
+  ShortId,
+} from '../../lib/schemas.js';
 import { recordReviewTransition } from '../../lib/issue-review.js';
 import type { Issue, IssueStatusType, IssueKindType, DependencyType } from '../../lib/types.js';
 import { kindAllowedOnFormat, kindFormatMessage } from '../../lib/tbd-format.js';
@@ -65,11 +73,16 @@ const optionalBeadsString = z
   .string()
   .nullish()
   .transform((value) => value ?? undefined);
+const optionalBeadsBody = z
+  .string()
+  .max(ISSUE_BODY_MAX_LENGTH)
+  .nullish()
+  .transform((value) => value ?? undefined);
 const BeadsIssueSchema = z.object({
   id: z.string().min(1),
-  title: z.string().min(1),
-  description: optionalBeadsString,
-  notes: optionalBeadsString,
+  title: IssueTitle,
+  description: optionalBeadsBody,
+  notes: optionalBeadsBody,
   type: optionalBeadsString,
   issue_type: optionalBeadsString,
   status: z
@@ -100,8 +113,13 @@ const BeadsIssueSchema = z.object({
 
 type BeadsIssue = z.infer<typeof BeadsIssueSchema>;
 
-/** Read a complete export or refuse it; skipped rows would make migration data loss. */
-async function readBeadsIssues(filePath: string): Promise<BeadsIssue[]> {
+interface BeadsExport {
+  content: string;
+  issues: BeadsIssue[];
+}
+
+/** Read one complete snapshot of the export before any import or setup writes. */
+export async function readBeadsImportFile(filePath: string, format: string): Promise<BeadsExport> {
   let content: string;
   try {
     content = await readFile(filePath, 'utf-8');
@@ -113,7 +131,10 @@ async function readBeadsIssues(filePath: string): Promise<BeadsIssue[]> {
   }
   const issues: BeadsIssue[] = [];
   const ids = new Set<string>();
-  for (const [index, line] of content.split('\n').entries()) {
+  for (const [index, line] of content
+    .replace(/^\uFEFF/, '')
+    .split('\n')
+    .entries()) {
     if (!line.trim()) {
       continue;
     }
@@ -131,12 +152,8 @@ async function readBeadsIssues(filePath: string): Promise<BeadsIssue[]> {
       );
     }
   }
-  return issues;
-}
-
-/** Validate source rows and the format fence before setup initializes a destination. */
-export async function validateBeadsImportFile(filePath: string, format: string): Promise<void> {
-  validateBeadsKinds(await readBeadsIssues(filePath), format);
+  validateBeadsKinds(issues, format);
+  return { content, issues };
 }
 
 function validateBeadsKinds(issues: BeadsIssue[], format: string): void {
@@ -153,6 +170,27 @@ function validateBeadsKinds(issues: BeadsIssue[], format: string): void {
  * This is a local structure used during import processing.
  */
 type BeadsTotbdMapping = Record<string, string>;
+
+// A failed import can leave a saved issue pointing at a row it has not written yet.
+// Keep the original reservations in the shared Git directory until the import finishes.
+async function loadBeadsReservations(path: string): Promise<Map<string, string>> {
+  try {
+    const contents = await readFile(path, 'utf8');
+    const entries = z.array(z.tuple([z.string().min(1), IssueId])).parse(JSON.parse(contents));
+    if (
+      new Map(entries).size !== entries.length ||
+      new Set(entries.map(([, id]) => id)).size !== entries.length
+    ) {
+      throw new ValidationError(`Conflicting Beads import reservations in ${path}`);
+    }
+    return new Map(entries);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return new Map();
+    }
+    throw error;
+  }
+}
 
 /**
  * Map Beads status to tbd status.
@@ -278,19 +316,18 @@ function mergeImportedIssue(existing: Issue, imported: Issue): Issue {
       },
     },
   };
-  if (existing.status !== issue.status || existing.kind !== issue.kind) {
-    // Beads does not carry native review or resolution modifiers. Reconcile them
-    // before validating the record; the shared transition logic checks approval below.
+  // Review on an ordinary bead releases work without a decision's approval.
+  // A change to an ordinary kind must not grant that release implicitly.
+  if (existing.kind === 'decision' && issue.kind !== existing.kind) {
     issue.review = null;
-    issue.hold = null;
-    issue.hold_until = null;
-    issue.resolution = issue.status === 'closed' ? 'completed' : null;
-    issue.duplicate_of = null;
   }
   if (existing.kind !== issue.kind) {
     issue.approval = null;
   }
   if (issue.status === 'closed') {
+    if (existing.status !== 'closed') {
+      issue.resolution = 'completed';
+    }
     issue.review = null;
     issue.hold = null;
     issue.hold_until = null;
@@ -308,7 +345,7 @@ class ImportHandler extends BaseCommand {
   private dataSyncDir = '';
   private tbdRoot = '';
 
-  async run(file: string | undefined, options: ImportOptions): Promise<void> {
+  async run(file: string | undefined, options: ImportOptions, source?: BeadsExport): Promise<void> {
     // Check if this is a workspace import
     const isWorkspaceImport =
       options.workspace != null || options.dir != null || options.outbox === true;
@@ -341,14 +378,30 @@ class ImportHandler extends BaseCommand {
     if (file) {
       this.tbdRoot = await requireInit();
       if (this.ctx.dryRun) {
-        const { config } = await previewDataSyncContext(this.tbdRoot);
-        await this.importFromFile(file, options, config.tbd_format);
+        const { config, sharedPaths } = await previewDataSyncContext(this.tbdRoot);
+        await this.importFromFile(
+          file,
+          options,
+          config.tbd_format,
+          sharedPaths.sharedTbdDir,
+          source,
+        );
         return;
       }
-      await withDataSyncContext(this.tbdRoot, { lock: true }, async ({ dataSyncDir, config }) => {
-        this.dataSyncDir = dataSyncDir;
-        await this.importFromFile(file, options, config.tbd_format);
-      });
+      await withDataSyncContext(
+        this.tbdRoot,
+        { lock: true },
+        async ({ dataSyncDir, config, sharedPaths }) => {
+          this.dataSyncDir = dataSyncDir;
+          await this.importFromFile(
+            file,
+            options,
+            config.tbd_format,
+            sharedPaths.sharedTbdDir,
+            source,
+          );
+        },
+      );
     }
   }
 
@@ -610,8 +663,10 @@ class ImportHandler extends BaseCommand {
     filePath: string,
     options: ImportOptions,
     format: string,
+    sharedTbdDir: string,
+    source?: BeadsExport,
   ): Promise<void> {
-    const beadsIssues = await readBeadsIssues(filePath);
+    const beadsIssues = (source ?? (await readBeadsImportFile(filePath, format))).issues;
     if (beadsIssues.length === 0) {
       this.output.info('No valid issues found in file');
       return;
@@ -628,10 +683,11 @@ class ImportHandler extends BaseCommand {
     const existingIssues = await this.loadExistingIssues();
     const shortIdMapping = await loadIdMapping(this.dataSyncDir);
 
-    // Build lookup maps
+    const reservationPath = join(sharedTbdDir, 'beads-import-pending.json');
+    const reservations = await loadBeadsReservations(reservationPath);
+    const originalReservationCount = reservations.size;
+    const existingIds = new Set(existingIssues.map((issue) => issue.id));
     const existingByBeadsId = new Map<string, Issue>();
-
-    // Build reverse lookup from extensions and from short ID mapping
     for (const issue of existingIssues) {
       const beadsExt = issue.extensions?.beads as { original_id?: string } | undefined;
       if (beadsExt?.original_id) {
@@ -651,49 +707,32 @@ class ImportHandler extends BaseCommand {
       // Extract the short ID from beads ID (e.g., "tbd-100" -> "100")
       const shortId = extractShortId(beads.id);
 
-      // Check if we already have this issue by beads ID (from previous import)
-      const existingByBeads = existingByBeadsId.get(beads.id);
-      if (existingByBeads) {
-        beadsTotbd[beads.id] = existingByBeads.id;
-        const ulid = extractUlidFromInternalId(existingByBeads.id);
-        if (!shortIdMapping.ulidToShort.has(ulid)) {
-          const available = hasShortId(shortIdMapping, shortId)
-            ? deriveShortIdFromUlid(ulid, new Set(shortIdMapping.shortToUlid.keys()))
-            : shortId;
-          addIdMapping(shortIdMapping, ulid, available);
-        }
-        continue;
+      const existing = existingByBeadsId.get(beads.id);
+      const reserved = reservations.get(beads.id);
+      if (reserved && (existing ? existing.id !== reserved : existingIds.has(reserved))) {
+        throw new ValidationError(
+          `Cannot resume import of ${beads.id}: reserved identity ${reserved} conflicts with stored issues`,
+        );
+      }
+      const internalId = existing?.id ?? reserved ?? generateInternalId();
+      beadsTotbd[beads.id] = internalId;
+      if (!existing) {
+        reservations.set(beads.id, internalId);
       }
 
-      // A short ID this repository has already handed out identifies SOME issue, and
-      // the check above has just established it is not this bead: every import writes
-      // `extensions.beads.original_id`, so a bead imported before is matched by its own
-      // id, and anything reachable only by short ID is a different issue. Adopting its
-      // internal ID here would make the write below land on that issue's file and
-      // replace its content — the one destructive outcome in this loop, and silent.
-      // So the occupied case always mints a new issue and gives it a free short ID.
+      const ulid = extractUlidFromInternalId(internalId);
+      if (shortIdMapping.ulidToShort.has(ulid)) {
+        continue;
+      }
       if (hasShortId(shortIdMapping, shortId)) {
-        // Not gated on --verbose: the bead does not keep the id the source file names,
-        // so anyone reconciling the two repositories afterwards needs to be told.
-        this.output.warn(
-          `Short ID "${shortId}" is already in use here; importing ${beads.id} under a new short ID.`,
-        );
-        const internalId = generateInternalId();
-        beadsTotbd[beads.id] = internalId;
-        // Derived from the new ULID rather than random. This does NOT make two clones
-        // agree — `generateInternalId` mints a fresh random ULID per run, so they pick
-        // different ids either way. What it buys is agreement with the repair path:
-        // `resolveDuplicateShortIds` recomputes displaced short ids from the ULID the
-        // same way, so if two clones' `ids.yml` later collide, the bead is already
-        // sitting where that repair would put it.
-        const ulid = extractUlidFromInternalId(internalId);
-        const newShortId = deriveShortIdFromUlid(ulid, new Set(shortIdMapping.shortToUlid.keys()));
-        addIdMapping(shortIdMapping, ulid, newShortId);
+        if (!existing) {
+          this.output.warn(
+            `Short ID "${shortId}" is already in use here; importing ${beads.id} under a new short ID.`,
+          );
+        }
+        const available = deriveShortIdFromUlid(ulid, new Set(shortIdMapping.shortToUlid.keys()));
+        addIdMapping(shortIdMapping, ulid, available);
       } else {
-        // Create new mapping, preserving the original short ID
-        const internalId = generateInternalId();
-        beadsTotbd[beads.id] = internalId;
-        const ulid = extractUlidFromInternalId(internalId);
         addIdMapping(shortIdMapping, ulid, shortId);
       }
     }
@@ -725,8 +764,9 @@ class ImportHandler extends BaseCommand {
       writes.push({ beadsId: beads.id, issue, existing: existing !== undefined });
     }
 
-    // Persist identities first so even a partial write has addressable records. A retry
-    // recognizes successful rows by original_id; all failed writes remain visible.
+    if (reservations.size > originalReservationCount) {
+      await writeFile(reservationPath, JSON.stringify([...reservations]));
+    }
     await saveIdMapping(this.dataSyncDir, shortIdMapping);
     for (const write of writes) {
       await this.execute(
@@ -740,6 +780,16 @@ class ImportHandler extends BaseCommand {
       }
     }
     await this.updateConfigPrefixIfNeeded(this.detectPrefixFromIssues(beadsIssues));
+
+    const pendingCount = reservations.size;
+    for (const { id } of beadsIssues) {
+      reservations.delete(id);
+    }
+    if (reservations.size === 0 && pendingCount > 0) {
+      await rm(reservationPath, { force: true });
+    } else if (reservations.size < pendingCount) {
+      await writeFile(reservationPath, JSON.stringify([...reservations]));
+    }
 
     const result = { imported, skipped, merged, total: beadsIssues.length };
 
@@ -816,9 +866,10 @@ export async function runImport(
   command: Command,
   file: string | undefined,
   options: ImportOptions,
+  source?: BeadsExport,
 ): Promise<void> {
   const handler = new ImportHandler(command);
-  await handler.run(file, options);
+  await handler.run(file, options, source);
 }
 
 export const importCommand = new Command('import')

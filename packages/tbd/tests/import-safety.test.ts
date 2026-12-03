@@ -173,6 +173,28 @@ describe('safe Beads reimport', { timeout: subprocessTestTimeout() }, () => {
     }
   });
 
+  it('preserves a closed duplicate target when Beads retypes the issue', async () => {
+    const id = 'src-dupl';
+    tbd(['import', await source(id, { status: 'closed' })]);
+    const original = await imported(id);
+    const canonical = (await imported('src-inln')).issue;
+    await writeFile(
+      original.path,
+      serializeIssue({
+        ...original.issue,
+        resolution: 'duplicate',
+        duplicate_of: canonical.id,
+      }),
+    );
+    tbd(['import', await source(id, { issue_type: 'bug', status: 'closed' }), '--merge']);
+    expect((await imported(id)).issue).toMatchObject({
+      kind: 'bug',
+      status: 'closed',
+      resolution: 'duplicate',
+      duplicate_of: canonical.id,
+    });
+  });
+
   it('reconciles lifecycle changes without granting an imported decision approval', async () => {
     for (const file of [join(repo, '.tbd/config.yml'), join(repo, '.git/tbd/layout.yml')]) {
       await writeFile(
@@ -193,8 +215,19 @@ describe('safe Beads reimport', { timeout: subprocessTestTimeout() }, () => {
       hold_until: '2099-01-01T00:00:00Z',
     };
     await writeFile(saved.path, serializeIssue(approved));
-    tbd(['import', await source(id, { issue_type: 'decision', status: 'closed' }), '--merge']);
+    tbd(['import', await source(id, { issue_type: 'decision', status: 'in_progress' }), '--merge']);
     let next = (await imported(id)).issue;
+    expect(next).toMatchObject({
+      status: 'in_progress',
+      review: approved.review,
+      approval: approved.approval,
+      hold: approved.hold,
+      hold_until: approved.hold_until,
+      review_changed_at: approved.review_changed_at,
+    });
+
+    tbd(['import', await source(id, { issue_type: 'decision', status: 'closed' }), '--merge']);
+    next = (await imported(id)).issue;
     expect(next.review).toBeNull();
     expect(next.hold).toBeNull();
     expect(next.hold_until).toBeNull();

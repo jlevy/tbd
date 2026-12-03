@@ -24,7 +24,7 @@ import { writeFile } from 'atomically';
 import { BaseCommand } from '../lib/base-command.js';
 import { CLIError } from '../lib/errors.js';
 import { loadSkillContent, runPrime } from './prime.js';
-import { runImport, validateBeadsImportFile } from './import.js';
+import { readBeadsImportFile, runImport } from './import.js';
 import { CURRENT_FORMAT } from '../../lib/tbd-format.js';
 import { insertAfterFrontmatter, normalizeLineEndings } from '../../utils/markdown-utils.js';
 import { pathExists } from '../../utils/file-utils.js';
@@ -2630,7 +2630,7 @@ class SetupDefaultHandler extends BaseCommand {
       : CURRENT_FORMAT;
     // Missing is not an empty export. Invalid rows or unsupported kinds must leave
     // Beads active, without creating a misleading partial tbd installation.
-    await validateBeadsImportFile(jsonlPath, format);
+    const exportSnapshot = await readBeadsImportFile(jsonlPath, format);
 
     if (this.ctx.dryRun) {
       this.output.dryRun('Would initialize tbd', { prefix });
@@ -2655,7 +2655,7 @@ class SetupDefaultHandler extends BaseCommand {
 
     // Import beads issues from the JSONL file
     console.log('Importing from Beads...');
-    await runImport(this.cmd, jsonlPath, { verbose: true });
+    await runImport(this.cmd, jsonlPath, { verbose: true }, exportSnapshot);
 
     console.log('');
     console.log('Configuring integrations...');
@@ -2666,7 +2666,7 @@ class SetupDefaultHandler extends BaseCommand {
 
     // Only retire the source after import, mappings, config, and selected integrations
     // have all been written successfully. Any failure can be retried with --from-beads.
-    await this.disableBeads(cwd);
+    await this.disableBeads(cwd, exportSnapshot.content);
 
     console.log('');
     console.log(colors.success('Setup complete!'));
@@ -2903,7 +2903,7 @@ class SetupDefaultHandler extends BaseCommand {
     }
   }
 
-  private async disableBeads(cwd: string): Promise<void> {
+  private async disableBeads(cwd: string, importedContent: string): Promise<void> {
     const colors = this.output.getColors();
 
     // Move .beads to .beads-disabled
@@ -2913,6 +2913,11 @@ class SetupDefaultHandler extends BaseCommand {
     if (await pathExists(disabledDir)) {
       throw new CLIError(
         'Cannot disable Beads: .beads-disabled already exists. Preserve or move that archive, then retry setup --from-beads.',
+      );
+    }
+    if ((await readFile(join(beadsDir, 'issues.jsonl'), 'utf8')) !== importedContent) {
+      throw new CLIError(
+        'Beads changed during migration and is still active. Stop Beads writes and retry setup --from-beads.',
       );
     }
     await rename(beadsDir, disabledDir);
