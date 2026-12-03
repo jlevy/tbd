@@ -777,14 +777,26 @@ No NPM_TOKEN needed, no “Version Packages” PR workflow.
 > Keep Changesets when you publish several interdependent packages or want contributors
 > to declare intent in each PR.
 
-**One-time setup**:
+**One-time setup for a public npm package**
 
-1. Publish package manually once: `npm publish --access public`
-2. Configure OIDC on npmjs.com → package settings → Trusted Publishing:
-   - Publisher: GitHub Actions
-   - Organization: your-org
-   - Repository: your-repo
-   - Workflow: `release.yml`
+1. If the name is new, sign in to npm with a maintainer account that has 2FA enabled.
+   In an empty directory, create a minimal `package.json` with the intended name and a
+   separate bootstrap version such as `0.0.0-bootstrap.0`. Using npm 11.15.0 or later
+   and Node.js 22.14.0 or later, run
+   `npm stage publish --access public --tag bootstrap`. npm registers the name with a
+   public `0.0.0-stage` placeholder.
+   Leave the bootstrap version unapproved.
+   A staged version reserves its version number, so the first product release needs a
+   different one.
+2. In the package’s trusted publisher settings on npmjs.com, select GitHub Actions.
+   Enter the owner, repository, and workflow filename (for example, `release.yml`). If
+   you specify an environment, use the same name in the workflow’s publishing job.
+   Enable direct publication for a workflow that runs `npm publish` or `pnpm publish`.
+3. Create the trust configuration when the release is ready.
+   A successful OIDC publish within two days binds it to the repository’s identity.
+   If the configuration expires, delete it and create a new one.
+   After verifying the first product release, reject the unused bootstrap stage with
+   `npm stage reject <stage-id>` and confirm with 2FA.
 
 **Release workflow** (`.github/workflows/release.yml`):
 
@@ -855,7 +867,9 @@ automation.
 
 **References**:
 
-- [npm Trusted Publishing](https://docs.npmjs.com/generating-provenance-statements)
+- [npm staged publishing](https://docs.npmjs.com/staged-publishing/)
+- [npm stage commands and version reservations](https://docs.npmjs.com/cli/v11/commands/npm-stage/)
+- [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/)
 - [GitHub OIDC tokens](https://docs.github.com/actions/deployment/security-hardening-your-deployments/about-security-hardening-with-openid-connect)
 
 * * *
