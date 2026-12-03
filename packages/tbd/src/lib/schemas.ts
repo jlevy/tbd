@@ -333,6 +333,8 @@ const IssueDeclaredShape = BaseEntity.extend({
 
   // Linkages
   spec_path: z.string().nullable().optional(),
+  /** Preserved as an opaque value until a caller explicitly requests its contents. */
+  definition: z.unknown().optional(),
   /**
    * Supporting documents in this repo (f08+). Union-merged on `path`.
    *
@@ -1328,6 +1330,7 @@ export const ISSUE_FIELD_ORDER = [
 
   // Linkages
   'spec_path',
+  'definition',
   'docs',
   'refs',
 

@@ -158,7 +158,9 @@ $ tbd stats --json
     "task": 0,
     "epic": 1,
     "chore": 0,
-    "decision": 0
+    "decision": 0,
+    "review": 0,
+    "handoff": 0
   },
   "byKindClosed": {
     "bug": 11,
@@ -166,7 +168,9 @@ $ tbd stats --json
     "task": 219,
     "epic": 25,
     "chore": 5,
-    "decision": 0
+    "decision": 0,
+    "review": 0,
+    "handoff": 0
   },
   "byPriorityActive": {
     "0": 1,

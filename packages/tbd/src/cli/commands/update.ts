@@ -74,10 +74,15 @@ import {
   throwOnWriteFailures,
   type BulkItemResult,
 } from '../lib/bulk.js';
-import { resolveBodyInput, type BodyInputState } from '../lib/body-input.js';
+import { resolveBodyInput, validateBodyStdin, type BodyInputState } from '../lib/body-input.js';
+import {
+  authorDefinition,
+  hasDefinitionOptions,
+  type DefinitionOptions,
+} from '../lib/issue-definition.js';
 import { issueNotFoundHint } from '../lib/id-suggestions.js';
 
-interface UpdateOptions {
+interface UpdateOptions extends DefinitionOptions {
   fromFile?: string;
   title?: string;
   status?: string;
@@ -169,7 +174,15 @@ export class UpdateHandler extends BaseCommand {
       // Resolve free-text bodies (description/notes) before the data context:
       // the context changes cwd, so relative file paths and stdin must be read
       // up front from the caller's working directory.
-      const resolvedOptions = await this.resolveBodyOptions(options);
+      validateBodyStdin(
+        !options.fromFile && options.description === '-' ? '--description' : undefined,
+        !options.fromFile && options.notes === '-' ? '--notes' : undefined,
+        !options.fromFile && options.notesFile === '-' ? '--notes-file' : undefined,
+        options.definition === '-' ? '--definition' : undefined,
+      );
+      const bodyInput: BodyInputState = {};
+      const definition = await authorDefinition(tbdRoot, options, bodyInput);
+      const resolvedOptions = await this.resolveBodyOptions(options, bodyInput);
       await withDataSyncContext(
         tbdRoot,
         { lock: true },
@@ -208,7 +221,11 @@ export class UpdateHandler extends BaseCommand {
           // error (same contract as loadAllIssues in the bulk paths).
           let issue;
           try {
-            if (parsedUpdates?.review !== undefined || options.decisionMode !== undefined) {
+            if (
+              parsedUpdates?.review !== undefined ||
+              options.decisionMode !== undefined ||
+              definition !== undefined
+            ) {
               snapshot = await readIssueSnapshot(dataSyncDir, internalId, REVIEW_MAX_ISSUE_BYTES);
             }
             issue = snapshot?.issue ?? (await readIssue(dataSyncDir, internalId));
@@ -326,6 +343,7 @@ export class UpdateHandler extends BaseCommand {
             this.checkDryRun('Would update issue', {
               id: internalId,
               ...updates,
+              ...(definition === undefined ? {} : { definition: definition?.source ?? null }),
               ...(impactClosure ? impactJson(impactReport(impactClosure, [internalId])) : {}),
             })
           ) {
@@ -336,6 +354,9 @@ export class UpdateHandler extends BaseCommand {
           const oldSpecPath = issue.spec_path;
 
           // Apply updates
+          if (definition !== undefined) {
+            issue.definition = definition;
+          }
           if (updates.title !== undefined) {
             issue.title = updates.title;
           }
@@ -577,6 +598,9 @@ export class UpdateHandler extends BaseCommand {
     }
     if (options.answer !== undefined) {
       perIdOnly.push('--answer');
+    }
+    if (hasDefinitionOptions(options)) {
+      perIdOnly.push('definition options');
     }
     if (perIdOnly.length > 0) {
       throw new ValidationError(
@@ -844,24 +868,13 @@ export class UpdateHandler extends BaseCommand {
    * against the caller's cwd and stdin ('-') is consumed exactly once.
    * `--from-file` carries its own body and is left untouched.
    */
-  private async resolveBodyOptions(options: UpdateOptions): Promise<UpdateOptions> {
+  private async resolveBodyOptions(
+    options: UpdateOptions,
+    bodyState: BodyInputState,
+  ): Promise<UpdateOptions> {
     if (options.fromFile) {
       return options;
     }
-    // Prevalidate: reject two '-' sentinels before reading anything, so an
-    // interactive user is not left typing the first body only to have the
-    // second one fail afterward.
-    const stdinWanters = [
-      options.description === '-' ? '--description' : undefined,
-      options.notes === '-' ? '--notes' : undefined,
-      options.notesFile === '-' ? '--notes-file' : undefined,
-    ].filter((n): n is string => n !== undefined);
-    if (stdinWanters.length > 1) {
-      throw new CLIError(
-        `Cannot read both ${stdinWanters[0]} and ${stdinWanters[1]} from stdin ('-').`,
-      );
-    }
-    const bodyState: BodyInputState = {};
     const resolved: UpdateOptions = { ...options };
     if (options.description !== undefined) {
       resolved.description = await resolveBodyInput(
@@ -1209,6 +1222,10 @@ export const updateCommand = new Command('update')
   ])
   .option('--parent <id>', 'Set parent')
   .option('--spec <path>', 'Set or clear spec path (empty string clears)')
+  .option('--definition <text>', 'Include Markdown in the issue ("-" reads stdin)')
+  .option('--definition-path <path>', 'Link a committed repository document')
+  .option('--definition-branch <branch>', 'Read the linked document from a named branch')
+  .option('--clear-definition', 'Remove the issue’s included or linked document')
   .option('--child-order <ids>', 'Set child ordering hints (comma-separated IDs)')
   .option('--ignore-missing', 'Skip unknown IDs instead of failing (bulk)')
   .action(async (ids, options, command) => {

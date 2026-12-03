@@ -24,7 +24,16 @@
  */
 
 /** Every kind tbd knows, in the order surfaces display them. */
-export const KNOWN_KINDS = ['bug', 'feature', 'task', 'epic', 'chore', 'decision'] as const;
+export const KNOWN_KINDS = [
+  'bug',
+  'feature',
+  'task',
+  'epic',
+  'chore',
+  'decision',
+  'review',
+  'handoff',
+] as const;
 
 export type KnownKind = (typeof KNOWN_KINDS)[number];
 

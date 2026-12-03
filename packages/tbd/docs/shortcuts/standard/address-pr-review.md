@@ -24,6 +24,14 @@ the head, and on the review letters the brief names.
 You escalate the decisions listed in step 6 and end with the condensed coordinator
 report (step 10).
 
+## Reading a Review Bead
+
+When the user supplies a review bead ID, read its included or linked report with
+`tbd show <id> --definition`. Use its pinned head and findings as context.
+For a GitHub merge gate, verify the marked review and publish dispositions through the
+established trusted channels.
+See [Bead Documents](../../tbd-docs.md#bead-documents).
+
 ## Instructions
 
 Create a to-do list with the following items then perform all of them:

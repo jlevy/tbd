@@ -15,7 +15,8 @@
 import { Command } from 'commander';
 
 import { BaseCommand } from '../lib/base-command.js';
-import { NotFoundError } from '../lib/errors.js';
+import { NotFoundError, requireInit, ValidationError } from '../lib/errors.js';
+import { readDefinition } from '../lib/issue-definition.js';
 import { loadFullContext, type FullCommandContext } from '../lib/data-context.js';
 import {
   formatDependencyDirectionComments,
@@ -34,6 +35,7 @@ import type { Issue, IssueStatusType } from '../../lib/types.js';
 import { DECISION_STATE_MEANING, decisionState } from '../../lib/issue-review.js';
 
 interface ShowOptions {
+  definition?: boolean;
   showOrder?: boolean;
   parent?: boolean; // Commander: --no-parent sets this to false (default: true)
   maxLines?: string;
@@ -149,10 +151,15 @@ function printOrderHints(
 
 class ShowHandler extends BaseCommand {
   async run(ids: string[], command: Command, options: ShowOptions): Promise<void> {
-    // Load unified context with data and helpers
-    const ctx = await loadFullContext(command);
+    if (options.definition && (ids.length !== 1 || this.ctx.json)) {
+      throw new ValidationError(
+        '--definition requires one issue ID and writes raw Markdown without --json',
+      );
+    }
+    const root = options.definition ? await requireInit() : undefined;
+    const ctx = await loadFullContext(command, root === undefined ? undefined : { repair: false });
     if (ids.length === 1) {
-      await this.showSingle(ctx, ids[0]!, options);
+      await this.showSingle(ctx, ids[0]!, options, root);
       return;
     }
     await this.showBulk(ctx, ids, options);
@@ -173,6 +180,7 @@ class ShowHandler extends BaseCommand {
     ctx: FullCommandContext,
     id: string,
     options: ShowOptions,
+    root?: string,
   ): Promise<void> {
     // Resolve input ID to internal ID using helper
     let internalId: string;
@@ -200,6 +208,11 @@ class ShowHandler extends BaseCommand {
         return;
       }
       throw new NotFoundError('Issue', id);
+    }
+
+    if (root !== undefined) {
+      process.stdout.write(await readDefinition(root, issue.definition));
+      return;
     }
 
     // Load parent issue if this is a child and --no-parent not specified
@@ -352,6 +365,7 @@ export const showCommand = new Command('show')
   .description('Show details for one or more issues')
   .argument('<ids...>', 'Issue ID(s)')
   .option('--show-order', 'Display children ordering hints')
+  .option('--definition', 'Write one issue’s included or linked document')
   .option('--no-parent', 'Suppress automatic parent context display')
   .option('--max-lines <n>', 'Truncate output to N lines (per issue in bulk)')
   .option('--ignore-missing', 'Skip unknown IDs instead of failing')

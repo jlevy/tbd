@@ -373,6 +373,14 @@ to persist a local ID and friendly name.
 When several collaborators may claim beads in parallel, follow
 `tbd shortcut coordinate-collaborators`.
 
+### Save Review and Handoff Documents
+
+For a standalone report, use the requested document location. When the user asks for a
+bead, use `--type review` or `--type handoff` on f09. Pass `--definition -` to include
+Markdown from stdin, or `--definition-path <path>` to link an existing committed
+document. Use `tbd show <id> --definition` to read either form. Follow
+`tbd shortcut agent-handoff` or `tbd shortcut review-code` for the workflow.
+
 ### Record Key Decisions
 
 By default, record a decision in a bead when operator input or further review is likely

@@ -1572,6 +1572,7 @@ const IssueDeclaredShape = BaseEntity.extend({
 
   // Linkages
   spec_path: z.string().nullable().optional(),
+  definition: z.unknown().optional(), // Optional inline or linked artifact
   docs: z.array(IssueDoc).optional(),
   refs: z.array(IssueRef).optional(),
 
@@ -2886,6 +2887,7 @@ const issueMergeRules: MergeRules<Issue> = {
   parent_id: { strategy: 'lww' },
   child_order_hints: { strategy: 'union' },
   spec_path: { strategy: 'lww' },
+  definition: { strategy: 'lww' }, // Replace the complete tagged value
   docs: { strategy: 'union_by_key', key: 'path' },
   refs: { strategy: 'union_by_key', key: 'url' },
   due_date: { strategy: 'lww' },

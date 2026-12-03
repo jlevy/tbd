@@ -10,6 +10,7 @@
 
 import { readFile } from 'node:fs/promises';
 
+import { decodeUtf8Fatal } from '../../file/bounded-file.js';
 import { CLIError } from './errors.js';
 
 /** Tracks single-use of stdin across multiple body inputs in one command. */
@@ -26,19 +27,36 @@ export interface BodyInputSpec {
   fileName?: string;
   /** Path from the `*-file` flag; the `-` sentinel means stdin. */
   file?: string;
+  /** Preserve and validate UTF-8 against this byte limit for stdin. */
+  maxBytes?: number;
 }
 
-async function readStdin(flagName: string): Promise<string> {
+/** Reject competing readers before a command begins consuming stdin. */
+export function validateBodyStdin(...names: (string | undefined)[]): void {
+  const readers = names.filter((name) => name !== undefined);
+  if (readers.length > 1) {
+    throw new CLIError(`Cannot read both ${readers[0]} and ${readers[1]} from stdin ('-').`);
+  }
+}
+
+async function readStdin(flagName: string, maxBytes?: number): Promise<string> {
   // Agents always pipe; a human typing `--reason -` interactively would
   // otherwise stare at a silent hang.
   if (process.stdin.isTTY) {
     process.stderr.write(`Reading ${flagName} from stdin — press Ctrl+D to finish.\n`);
   }
   const chunks: Buffer[] = [];
+  let size = 0;
   for await (const chunk of process.stdin) {
-    chunks.push(chunk as Buffer);
+    const bytes = chunk as Buffer;
+    size += bytes.length;
+    if (maxBytes !== undefined && size > maxBytes) {
+      throw new CLIError(`${flagName} exceeds ${maxBytes} bytes`);
+    }
+    chunks.push(bytes);
   }
-  return Buffer.concat(chunks).toString('utf-8');
+  const data = Buffer.concat(chunks);
+  return maxBytes === undefined ? data.toString('utf-8') : decodeUtf8Fatal(data, flagName);
 }
 
 /**
@@ -73,7 +91,7 @@ export async function resolveBodyInput(
       );
     }
     state.stdinUsedBy = spec.name;
-    return readStdin(spec.name);
+    return readStdin(spec.name, spec.maxBytes);
   }
 
   if (hasFile) {

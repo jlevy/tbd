@@ -35,6 +35,20 @@ That narrow diff is the correct review scope, not a sign the change is incomplet
 For **GitHub PR** reviews with follow-up actions (commenting, CI checks), use
 `tbd shortcut review-github-pr` instead—it wraps this shortcut and adds GitHub workflow.
 
+## Saving a Review Document
+
+When the user asks to keep the report, use their chosen destination.
+A standalone Markdown file works for any review.
+To include its contents in a review bead, use
+`tbd create "<title>" --type review --definition - < review.md`. To link an existing
+committed file, use `--definition-path <path>` instead.
+No directory or template is required.
+Read it later with `tbd show <id> --definition`.
+
+For a GitHub merge gate, use the trusted publication channel in
+`tbd shortcut review-github-pr`. See [Bead Documents](../../tbd-docs.md#bead-documents)
+for the three paths and the f09 rollout.
+
 ## Instructions
 
 Create a to-do list with the following items then perform all of them:

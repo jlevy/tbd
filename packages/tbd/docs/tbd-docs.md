@@ -1933,6 +1933,50 @@ It does not remove `.beads-hooks/`, Cursor rules, Claude settings, or Beads text
 `AGENTS.md`; review those separately.
 The old positional `tbd setup beads` command does not exist.
 
+### Bead Documents
+
+A review or handoff can stay in an ordinary standalone document.
+When you want a bead ID for the record, choose how it carries the document.
+
+| Form | Command |
+| --- | --- |
+| Standalone | Save a Markdown file wherever it belongs and share its path. |
+| Linked review | `tbd create "Review checkout changes" --type review --definition-path reviews/checkout.md` |
+| Included handoff | `tbd create "Checkout handoff" --type handoff --definition - < handoff.md` |
+
+Use either bead-backed form for a review, a handoff, or any other bead kind.
+Give the bead a short description when readers need a summary.
+Use `--spec` to link the work to a plan.
+Close a completed record and use `tbd list --type review --all` or
+`tbd list --type handoff --all` to find it later.
+
+```bash
+tbd show <id> --definition > recovered.md
+tbd update <id> --definition-path team/handoff.md --definition-branch team/topic
+tbd update <id> --definition - < replacement.md
+tbd update <id> --clear-definition
+```
+
+`show --definition` writes the complete document for one bead, with raw text on stdout.
+Ordinary show and JSON can display the stored definition without opening a linked file.
+
+A link can point to a regular UTF-8 file anywhere in the tracked tree.
+An exact repository-relative path wins.
+At authoring time a unique filename or path suffix also works.
+tbd saves the resolved path and reopens that exact path on later reads.
+It reads the invoking checkout’s committed `HEAD` by default.
+`--definition-branch` uses the named local branch or its local remote-tracking ref.
+Fetch separately when the local copy of a branch needs updating.
+Link targets and included text have a 1 MiB limit.
+
+The `review` and `handoff` kinds require f09. During the f08 rollout an ordinary bead
+can still carry a definition, and standalone documents work as usual.
+Included text syncs to collaborators with bead-store access.
+The definition and the linked bytes stay out of tracker descriptions.
+A review bead holds an artifact.
+The established trusted publication workflow still applies when a review needs to
+satisfy the PR merge gate.
+
 ## File Structure
 
 tbd stores data in the following locations:

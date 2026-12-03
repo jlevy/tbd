@@ -80,6 +80,10 @@ Before a GitHub mutation, a merge, or a delegation, check grants with `tbd polic
 `github-editing` granted, deliver requested work as a PR without asking first, stacked
 or standalone by those rules; without `github-editing`, ask before the first push.
 
+For a review or handoff bead, include Markdown with `--definition -` or link a committed
+file with `--definition-path <path>`. Read it with `tbd show <id> --definition`. Follow
+the existing review or handoff shortcut for standalone documents and sharing.
+
 ## Session Protocol
 
 Record key decisions in beads by default when operator input or further review is likely

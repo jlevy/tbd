@@ -29,11 +29,12 @@ import {
   notifyWorktreeRepaired,
   previewDataSyncContext,
 } from '../lib/data-context.js';
-import { resolveBodyInput } from '../lib/body-input.js';
+import { resolveBodyInput, validateBodyStdin, type BodyInputState } from '../lib/body-input.js';
+import { authorDefinition, type DefinitionOptions } from '../lib/issue-definition.js';
 import { applyDependencyWrites, type DependencyWriteOutcome } from '../lib/bulk.js';
 import { issueNotFoundHint } from '../lib/id-suggestions.js';
 
-interface CreateOptions {
+interface CreateOptions extends DefinitionOptions {
   fromFile?: string;
   type?: string;
   priority?: string;
@@ -69,6 +70,13 @@ class CreateHandler extends BaseCommand {
     const kind = this.parseKind(options.type ?? 'task');
     const priority = this.validatePriority(options.priority ?? '2');
 
+    validateBodyStdin(
+      options.description === '-' || options.file === '-' ? '--description' : undefined,
+      options.definition === '-' ? '--definition' : undefined,
+    );
+    const bodyInput: BodyInputState = {};
+    const definition = await authorDefinition(tbdRoot, options, bodyInput);
+
     // Resolve description from inline text, a file, or stdin ('-').
     const description = await resolveBodyInput(
       {
@@ -77,7 +85,7 @@ class CreateHandler extends BaseCommand {
         fileName: '--file',
         file: options.file,
       },
-      {},
+      bodyInput,
     );
 
     // Validate and normalize spec path if provided
@@ -106,6 +114,7 @@ class CreateHandler extends BaseCommand {
         priority,
         spec: specPath,
         ...options,
+        definition: definition?.source,
       })
     ) {
       return;
@@ -203,6 +212,7 @@ class CreateHandler extends BaseCommand {
             created_at: timestamp,
             updated_at: timestamp,
             description: description ?? undefined,
+            ...(definition === undefined ? {} : { definition }),
             assignee: options.assignee ?? undefined,
             delegate: options.delegate ?? undefined,
             due_date: options.due === undefined ? undefined : parseDateOption(options.due, '--due'),
@@ -310,6 +320,9 @@ export const createCommand = new Command('create')
   .option('--defer <date>', 'Defer until date (ISO8601)')
   .option('--parent <id>', 'Parent issue ID')
   .option('--spec <path>', 'Link to spec document (relative path)')
+  .option('--definition <text>', 'Include Markdown in the issue ("-" reads stdin)')
+  .option('--definition-path <path>', 'Link a committed repository document')
+  .option('--definition-branch <branch>', 'Read the linked document from a named branch')
   .option('-l, --label <label>', 'Add label (repeatable)', (val, prev: string[] | undefined) => [
     ...(prev ?? []),
     val,

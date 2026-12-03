@@ -90,6 +90,10 @@ Use `tbd review request <id>` when the answer is ready for sign-off and the user
 authorized provisional use by all dependents.
 See `review` in `tbd docs manual commands`.
 
+For a review or handoff bead, include Markdown with `--definition -` or link a committed
+file with `--definition-path <path>`. Read it with `tbd show <id> --definition`. Follow
+the existing review or handoff shortcut for standalone documents and sharing.
+
 ## Key Shortcuts
 
 | Command | Purpose |
