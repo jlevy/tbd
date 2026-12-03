@@ -24,7 +24,8 @@ import { writeFile } from 'atomically';
 import { BaseCommand } from '../lib/base-command.js';
 import { CLIError } from '../lib/errors.js';
 import { loadSkillContent, runPrime } from './prime.js';
-import { runImport } from './import.js';
+import { runImport, validateBeadsImportFile } from './import.js';
+import { CURRENT_FORMAT } from '../../lib/tbd-format.js';
 import { insertAfterFrontmatter, normalizeLineEndings } from '../../utils/markdown-utils.js';
 import { pathExists } from '../../utils/file-utils.js';
 import { ensureGitignorePatterns } from '../../utils/gitignore-utils.js';
@@ -87,7 +88,7 @@ import {
   readEffectiveFormat,
   withSharedDataSyncLock,
 } from '../../file/common-dir-layout.js';
-import { withDataSyncContext } from '../lib/data-context.js';
+import { previewDataSyncContext, withDataSyncContext } from '../lib/data-context.js';
 import {
   ManagedArtifactTargetError,
   SetupHardStopError,
@@ -2375,7 +2376,11 @@ class SetupDefaultHandler extends BaseCommand {
     console.log('Checking repository...');
     console.log(`  ${colors.success('✓')} Git repository detected`);
 
-    if (hasTbd) {
+    if (hasTbd && options.fromBeads) {
+      // A failed migration may already have initialized tbd or written some records.
+      // Explicit migration retries the import before retiring the still-active source.
+      await this.handleBeadsMigration(projectDir, isAutoMode, options, true);
+    } else if (hasTbd) {
       // Already initialized flow - check for migrations
       const { config, migrated, changes } = await readConfigWithMigration(projectDir);
       const previousVersion = config.tbd_version ?? 'unknown';
@@ -2571,6 +2576,7 @@ class SetupDefaultHandler extends BaseCommand {
     cwd: string,
     isAutoMode: boolean,
     options: SetupDefaultOptions,
+    initialized = false,
   ): Promise<void> {
     const colors = this.output.getColors();
 
@@ -2618,7 +2624,14 @@ class SetupDefaultHandler extends BaseCommand {
       );
     }
 
-    // Initialize tbd first
+    const jsonlPath = join(cwd, '.beads', 'issues.jsonl');
+    const format = initialized
+      ? (await previewDataSyncContext(cwd)).config.tbd_format
+      : CURRENT_FORMAT;
+    // Missing is not an empty export. Invalid rows or unsupported kinds must leave
+    // Beads active, without creating a misleading partial tbd installation.
+    await validateBeadsImportFile(jsonlPath, format);
+
     if (this.ctx.dryRun) {
       this.output.dryRun('Would initialize tbd', { prefix });
       this.output.dryRun('Would import Beads issues');
@@ -2628,7 +2641,9 @@ class SetupDefaultHandler extends BaseCommand {
       return;
     }
 
-    await this.initializeTbd(cwd, prefix);
+    if (!initialized) {
+      await this.initializeTbd(cwd, prefix);
+    }
 
     // Apply --no-gh-cli flag to newly created config
     if (options.ghCli === false) {
@@ -2640,23 +2655,7 @@ class SetupDefaultHandler extends BaseCommand {
 
     // Import beads issues from the JSONL file
     console.log('Importing from Beads...');
-    const beadsDir = join(cwd, '.beads');
-    const jsonlPath = join(beadsDir, 'issues.jsonl');
-
-    try {
-      await access(jsonlPath);
-      // Import directly from the JSONL file (tbd is already initialized)
-      try {
-        await runImport(this.cmd, jsonlPath, { verbose: true });
-      } catch {
-        console.log(colors.warn('Warning: Some issues may not have imported correctly'));
-      }
-    } catch {
-      console.log(colors.dim('  No issues.jsonl found - skipping import'));
-    }
-
-    // Disable beads
-    await this.disableBeads(cwd);
+    await runImport(this.cmd, jsonlPath, { verbose: true });
 
     console.log('');
     console.log('Configuring integrations...');
@@ -2664,6 +2663,10 @@ class SetupDefaultHandler extends BaseCommand {
     // Configure integrations
     const autoHandler = new SetupAutoHandler(this.cmd);
     await autoHandler.run(cwd);
+
+    // Only retire the source after import, mappings, config, and selected integrations
+    // have all been written successfully. Any failure can be retried with --from-beads.
+    await this.disableBeads(cwd);
 
     console.log('');
     console.log(colors.success('Setup complete!'));
@@ -2907,12 +2910,13 @@ class SetupDefaultHandler extends BaseCommand {
     const beadsDir = join(cwd, '.beads');
     const disabledDir = join(cwd, '.beads-disabled');
 
-    try {
-      await rename(beadsDir, disabledDir);
-      console.log(`  ${colors.success('✓')} Disabled beads (moved to .beads-disabled/)`);
-    } catch {
-      console.log(`  ${colors.dim('○')} Could not move .beads directory`);
+    if (await pathExists(disabledDir)) {
+      throw new CLIError(
+        'Cannot disable Beads: .beads-disabled already exists. Preserve or move that archive, then retry setup --from-beads.',
+      );
     }
+    await rename(beadsDir, disabledDir);
+    console.log(`  ${colors.success('✓')} Disabled beads (moved to .beads-disabled/)`);
   }
 }
 

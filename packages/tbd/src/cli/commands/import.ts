@@ -5,6 +5,7 @@
  */
 
 import { Command } from 'commander';
+import { z } from 'zod';
 import { readFile, access } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -25,7 +26,8 @@ import {
   hasShortId,
   deriveShortIdFromUlid,
 } from '../../file/id-mapping.js';
-import { IssueStatus } from '../../lib/schemas.js';
+import { IssueSchema, IssueStatus, ShortId } from '../../lib/schemas.js';
+import { recordReviewTransition } from '../../lib/issue-review.js';
 import type { Issue, IssueStatusType, IssueKindType, DependencyType } from '../../lib/types.js';
 import { kindAllowedOnFormat, kindFormatMessage } from '../../lib/tbd-format.js';
 import { isKnownKind } from '../../lib/kinds.js';
@@ -59,25 +61,91 @@ interface ValidationIssue {
 /**
  * Beads issue structure (from JSONL export).
  */
-interface BeadsIssue {
-  id: string;
-  title: string;
-  description?: string;
-  notes?: string;
-  type?: string;
-  issue_type?: string;
-  status: string;
-  priority?: number | string;
-  assignee?: string;
-  labels?: string[];
-  dependencies?: { type: string; target: string }[];
-  created_at: string;
-  updated_at: string;
-  closed_at?: string;
-  close_reason?: string;
-  due?: string;
-  defer?: string;
-  parent?: string;
+const optionalBeadsString = z
+  .string()
+  .nullish()
+  .transform((value) => value ?? undefined);
+const BeadsIssueSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  description: optionalBeadsString,
+  notes: optionalBeadsString,
+  type: optionalBeadsString,
+  issue_type: optionalBeadsString,
+  status: z
+    .string()
+    .nullish()
+    .transform((value) => value ?? 'open'),
+  priority: z
+    .union([z.number(), z.string()])
+    .nullish()
+    .transform((value) => value ?? undefined),
+  assignee: optionalBeadsString,
+  labels: z
+    .array(z.string())
+    .nullish()
+    .transform((value) => value ?? undefined),
+  dependencies: z
+    .array(z.object({ type: z.string(), target: optionalBeadsString }))
+    .nullish()
+    .transform((value) => value ?? undefined),
+  created_at: optionalBeadsString,
+  updated_at: optionalBeadsString,
+  closed_at: optionalBeadsString,
+  close_reason: optionalBeadsString,
+  due: optionalBeadsString,
+  defer: optionalBeadsString,
+  parent: optionalBeadsString,
+});
+
+type BeadsIssue = z.infer<typeof BeadsIssueSchema>;
+
+/** Read a complete export or refuse it; skipped rows would make migration data loss. */
+async function readBeadsIssues(filePath: string): Promise<BeadsIssue[]> {
+  let content: string;
+  try {
+    content = await readFile(filePath, 'utf-8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      throw new NotFoundError('File', filePath);
+    }
+    throw error;
+  }
+  const issues: BeadsIssue[] = [];
+  const ids = new Set<string>();
+  for (const [index, line] of content.split('\n').entries()) {
+    if (!line.trim()) {
+      continue;
+    }
+    try {
+      const issue = BeadsIssueSchema.parse(JSON.parse(line));
+      ShortId.parse(extractShortId(issue.id));
+      if (ids.has(issue.id)) {
+        throw new Error(`Duplicate Beads ID ${issue.id}`);
+      }
+      ids.add(issue.id);
+      issues.push(issue);
+    } catch (error) {
+      throw new ValidationError(
+        `Invalid Beads export ${filePath}, line ${index + 1}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+  return issues;
+}
+
+/** Validate source rows and the format fence before setup initializes a destination. */
+export async function validateBeadsImportFile(filePath: string, format: string): Promise<void> {
+  validateBeadsKinds(await readBeadsIssues(filePath), format);
+}
+
+function validateBeadsKinds(issues: BeadsIssue[], format: string): void {
+  for (const bead of issues) {
+    const kind = mapKind(bead.type ?? bead.issue_type);
+    if (!kindAllowedOnFormat(kind, format)) {
+      throw new ValidationError(`${bead.id}: ${kindFormatMessage(kind, format)}`);
+    }
+  }
 }
 
 /**
@@ -147,6 +215,9 @@ function convertIssue(beads: BeadsIssue, tbdId: string, depMapping: BeadsTotbdMa
   const dependencies: DependencyType[] = [];
   if (beads.dependencies) {
     for (const dep of beads.dependencies) {
+      if (dep.target === undefined) {
+        continue;
+      }
       if (dep.type === 'blocks' || dep.type === 'blocked_by') {
         const targetId = depMapping[dep.target];
         if (targetId) {
@@ -189,6 +260,48 @@ function convertIssue(beads: BeadsIssue, tbdId: string, depMapping: BeadsTotbdMa
       },
     },
   };
+}
+
+/** Source-owned fields replace their old values; native and future fields survive. */
+function mergeImportedIssue(existing: Issue, imported: Issue): Issue {
+  const previousBeads = existing.extensions?.beads;
+  const issue: Issue = {
+    ...existing,
+    ...imported,
+    version: existing.version + 1,
+    extensions: {
+      ...existing.extensions,
+      ...imported.extensions,
+      beads: {
+        ...(previousBeads !== null && typeof previousBeads === 'object' ? previousBeads : {}),
+        ...(imported.extensions?.beads as Record<string, unknown>),
+      },
+    },
+  };
+  if (existing.status !== issue.status || existing.kind !== issue.kind) {
+    // Beads does not carry native review or resolution modifiers. Reconcile them
+    // before validating the record; the shared transition logic checks approval below.
+    issue.review = null;
+    issue.hold = null;
+    issue.hold_until = null;
+    issue.resolution = issue.status === 'closed' ? 'completed' : null;
+    issue.duplicate_of = null;
+  }
+  if (existing.kind !== issue.kind) {
+    issue.approval = null;
+  }
+  if (issue.status === 'closed') {
+    issue.review = null;
+    issue.hold = null;
+    issue.hold_until = null;
+  } else {
+    issue.resolution = null;
+    issue.duplicate_of = null;
+    issue.closed_at = null;
+    issue.close_reason = null;
+  }
+  recordReviewTransition(existing, issue, now());
+  return issue;
 }
 
 class ImportHandler extends BaseCommand {
@@ -341,7 +454,7 @@ class ImportHandler extends BaseCommand {
 
     // Build mapping from beads ID to tbd internal ID using preserved short IDs
     // e.g., "tbd-100" -> extract "100" -> lookup in shortIdMapping -> "is-{ulid}"
-    const beadsTotbd: BeadsTotbdMapping = {};
+    const beadsTotbd: BeadsTotbdMapping = Object.create(null) as BeadsTotbdMapping;
     const reverseMapping: Record<string, string> = {};
 
     for (const beads of beadsIssues) {
@@ -498,57 +611,20 @@ class ImportHandler extends BaseCommand {
     options: ImportOptions,
     format: string,
   ): Promise<void> {
-    // Check file exists
-    try {
-      await access(filePath);
-    } catch {
-      throw new NotFoundError('File', filePath);
-    }
-
-    // Load file content
-    const content = await readFile(filePath, 'utf-8');
-    const lines = content
-      .trim()
-      .split('\n')
-      .filter((l) => l);
-
-    // Parse JSONL
-    const beadsIssues: BeadsIssue[] = [];
-    for (const line of lines) {
-      try {
-        const issue = JSON.parse(line) as BeadsIssue;
-        if (issue.id && issue.title) {
-          beadsIssues.push(issue);
-        }
-      } catch {
-        if (options.verbose) {
-          this.output.warn(`Skipping invalid JSON line`);
-        }
-      }
-    }
-
+    const beadsIssues = await readBeadsIssues(filePath);
     if (beadsIssues.length === 0) {
       this.output.info('No valid issues found in file');
       return;
     }
 
     // Preflight every kind before changing the configured prefix, mappings, or any issue.
-    for (const bead of beadsIssues) {
-      const kind = mapKind(bead.type ?? bead.issue_type);
-      if (!kindAllowedOnFormat(kind, format)) {
-        throw new ValidationError(`${bead.id}: ${kindFormatMessage(kind, format)}`);
-      }
-    }
+    validateBeadsKinds(beadsIssues, format);
     if (this.checkDryRun('Would import issues', { file: filePath })) {
       this.output.info(`Would import ${beadsIssues.length} issues from ${filePath}`);
       return;
     }
 
-    // Auto-detect prefix from imported issues and update config if needed
-    const detectedPrefix = this.detectPrefixFromIssues(beadsIssues);
-    await this.updateConfigPrefixIfNeeded(detectedPrefix);
-
-    // Load existing issues and short ID mapping
+    // Refuse an incomplete destination graph before any prefix, mapping, or issue write.
     const existingIssues = await this.loadExistingIssues();
     const shortIdMapping = await loadIdMapping(this.dataSyncDir);
 
@@ -559,13 +635,16 @@ class ImportHandler extends BaseCommand {
     for (const issue of existingIssues) {
       const beadsExt = issue.extensions?.beads as { original_id?: string } | undefined;
       if (beadsExt?.original_id) {
+        if (existingByBeadsId.has(beadsExt.original_id)) {
+          throw new ValidationError(`Multiple issues claim Beads ID ${beadsExt.original_id}`);
+        }
         existingByBeadsId.set(beadsExt.original_id, issue);
       }
     }
 
     // Build beads-to-tbd mapping, preserving original short IDs
     // e.g., "tbd-100" preserves "100" as the short ID
-    const beadsTotbd: BeadsTotbdMapping = {};
+    const beadsTotbd: BeadsTotbdMapping = Object.create(null) as BeadsTotbdMapping;
 
     // First pass: assign IDs to all issues (needed for dependency translation)
     for (const beads of beadsIssues) {
@@ -576,6 +655,13 @@ class ImportHandler extends BaseCommand {
       const existingByBeads = existingByBeadsId.get(beads.id);
       if (existingByBeads) {
         beadsTotbd[beads.id] = existingByBeads.id;
+        const ulid = extractUlidFromInternalId(existingByBeads.id);
+        if (!shortIdMapping.ulidToShort.has(ulid)) {
+          const available = hasShortId(shortIdMapping, shortId)
+            ? deriveShortIdFromUlid(ulid, new Set(shortIdMapping.shortToUlid.keys()))
+            : shortId;
+          addIdMapping(shortIdMapping, ulid, available);
+        }
         continue;
       }
 
@@ -612,10 +698,11 @@ class ImportHandler extends BaseCommand {
       }
     }
 
-    // Second pass: convert and save issues
+    // Prepare and validate the entire write set before changing stored state.
     let imported = 0;
     let skipped = 0;
     let merged = 0;
+    const writes: { beadsId: string; issue: Issue; existing: boolean }[] = [];
 
     for (const beads of beadsIssues) {
       const tbdId = beadsTotbd[beads.id]!;
@@ -623,33 +710,36 @@ class ImportHandler extends BaseCommand {
 
       if (existing && !options.merge) {
         // Check if Beads is newer
-        if (new Date(beads.updated_at) <= new Date(existing.updated_at)) {
+        if (
+          beads.updated_at !== undefined &&
+          new Date(beads.updated_at) <= new Date(existing.updated_at)
+        ) {
           skipped++;
           continue;
         }
       }
 
-      const issue = convertIssue(beads, tbdId, beadsTotbd);
+      const converted = convertIssue(beads, tbdId, beadsTotbd);
+      const issue = existing ? mergeImportedIssue(existing, converted) : converted;
+      IssueSchema.parse(issue);
+      writes.push({ beadsId: beads.id, issue, existing: existing !== undefined });
+    }
 
-      if (existing) {
-        // Merge: keep higher version, update fields
-        issue.version = existing.version + 1;
+    // Persist identities first so even a partial write has addressable records. A retry
+    // recognizes successful rows by original_id; all failed writes remain visible.
+    await saveIdMapping(this.dataSyncDir, shortIdMapping);
+    for (const write of writes) {
+      await this.execute(
+        () => writeIssue(this.dataSyncDir, write.issue),
+        `Failed to import ${write.beadsId} (${imported + merged} issue(s) written before failure)`,
+      );
+      if (write.existing) {
         merged++;
       } else {
         imported++;
       }
-
-      try {
-        await writeIssue(this.dataSyncDir, issue);
-      } catch (error) {
-        if (options.verbose) {
-          this.output.warn(`Failed to write issue ${beads.id}: ${(error as Error).message}`);
-        }
-      }
     }
-
-    // Save updated short ID mapping (no separate beads.yml needed - IDs are preserved)
-    await saveIdMapping(this.dataSyncDir, shortIdMapping);
+    await this.updateConfigPrefixIfNeeded(this.detectPrefixFromIssues(beadsIssues));
 
     const result = { imported, skipped, merged, total: beadsIssues.length };
 
@@ -662,43 +752,15 @@ class ImportHandler extends BaseCommand {
   }
 
   private async loadExistingIssues(): Promise<Issue[]> {
-    try {
-      return await listIssues(this.dataSyncDir);
-    } catch {
-      return [];
-    }
-  }
-
-  /**
-   * Detect the prefix used by beads issues from a file path.
-   * Reads the first few issues and extracts the common prefix pattern.
-   * Falls back to 'tbd' if no consistent prefix is found.
-   */
-  private async detectBeadsPrefix(jsonlPath: string): Promise<string> {
-    try {
-      const content = await readFile(jsonlPath, 'utf-8');
-      const lines = content
-        .trim()
-        .split('\n')
-        .filter((l) => l)
-        .slice(0, 10); // Sample first 10 issues
-
-      const issues: BeadsIssue[] = [];
-      for (const line of lines) {
-        try {
-          const issue = JSON.parse(line) as BeadsIssue;
-          if (issue.id) {
-            issues.push(issue);
-          }
-        } catch {
-          // Skip invalid lines
-        }
-      }
-
-      return this.detectPrefixFromIssues(issues);
-    } catch {
-      return 'tbd'; // Default fallback
-    }
+    return listIssues(this.dataSyncDir, {
+      warnOnInvalid: false,
+      validateFileName: true,
+      onInvalidIssue: ({ file, reason }) => {
+        throw new ValidationError(
+          `Cannot import into an incomplete issue store: ${file}: ${reason}. Run tbd doctor to inspect it.`,
+        );
+      },
+    });
   }
 
   /**
@@ -737,20 +799,15 @@ class ImportHandler extends BaseCommand {
    * Returns true if prefix was updated.
    */
   private async updateConfigPrefixIfNeeded(detectedPrefix: string): Promise<boolean> {
-    try {
-      const config = await readConfig(this.tbdRoot);
-      if (config.display.id_prefix !== detectedPrefix) {
-        const oldPrefix = config.display.id_prefix;
-        config.display.id_prefix = detectedPrefix;
-        await writeConfig(this.tbdRoot, config);
-        this.output.info(`Updated ID prefix: ${oldPrefix} → ${detectedPrefix}`);
-        return true;
-      }
-      return false;
-    } catch {
-      // Config doesn't exist or can't be read - skip update
-      return false;
+    const config = await readConfig(this.tbdRoot);
+    if (config.display.id_prefix !== detectedPrefix) {
+      const oldPrefix = config.display.id_prefix;
+      config.display.id_prefix = detectedPrefix;
+      await writeConfig(this.tbdRoot, config);
+      this.output.info(`Updated ID prefix: ${oldPrefix} → ${detectedPrefix}`);
+      return true;
     }
+    return false;
   }
 }
 

@@ -631,6 +631,82 @@ describe('setup flows', { timeout: subprocessTestTimeout() }, () => {
       expect(config.display.id_prefix).toBe('mylegacy');
     });
 
+    it.each(['missing', 'malformed', 'unsupported kind'])(
+      'keeps Beads active and avoids initialization for a %s export',
+      async (problem) => {
+        initGitRepo();
+        const beadsDir = join(tempDir, '.beads');
+        await mkdir(beadsDir);
+        await writeFile(join(beadsDir, 'config.yaml'), 'display:\n  id_prefix: oldproj\n');
+        if (problem !== 'missing') {
+          await writeFile(
+            join(beadsDir, 'issues.jsonl'),
+            problem === 'malformed'
+              ? '{not json}\n'
+              : JSON.stringify({ id: 'oldproj-deci', title: 'Decision', type: 'decision' }) + '\n',
+          );
+        }
+        const result = runTbd(['setup', '--from-beads']);
+        expect(result.status).not.toBe(0);
+        expect(result.stdout).not.toContain('Setup complete');
+        await expect(access(beadsDir)).resolves.toBeUndefined();
+        await expect(access(join(tempDir, '.beads-disabled'))).rejects.toThrow();
+        await expect(access(join(tempDir, '.tbd/config.yml'))).rejects.toThrow();
+      },
+    );
+
+    it('keeps Beads active after a required setup write fails and resumes on retry', async () => {
+      initGitRepo();
+      const beadsDir = join(tempDir, '.beads');
+      await mkdir(beadsDir);
+      await writeFile(join(beadsDir, 'config.yaml'), 'display:\n  id_prefix: oldproj\n');
+      await writeFile(
+        join(beadsDir, 'issues.jsonl'),
+        JSON.stringify({
+          id: 'oldproj-work',
+          title: 'Survives the failed migration',
+          status: 'open',
+          created_at: '2026-01-01T00:00:00Z',
+          updated_at: '2026-01-01T00:00:00Z',
+        }) + '\n',
+      );
+      // Portable skill installation cannot create directories through this file.
+      await writeFile(join(tempDir, '.agents'), 'occupied');
+      const failed = runTbd(['setup', '--from-beads', '--surfaces=portable']);
+      expect(failed.status).not.toBe(0);
+      expect(failed.stdout).not.toContain('Setup complete');
+      await expect(access(beadsDir)).resolves.toBeUndefined();
+      await expect(access(join(tempDir, '.beads-disabled'))).rejects.toThrow();
+      const before = runTbd(['list', '--all', '--json']);
+      expect(before.status).toBe(0);
+      expect(JSON.parse(before.stdout)).toHaveLength(1);
+
+      await rm(join(tempDir, '.agents'));
+      const retried = runTbd(['setup', '--from-beads', '--surfaces=portable']);
+      expect(retried.status).toBe(0);
+      await expect(access(beadsDir)).rejects.toThrow();
+      await expect(access(join(tempDir, '.beads-disabled'))).resolves.toBeUndefined();
+      const after = runTbd(['list', '--all', '--json']);
+      expect(after.status).toBe(0);
+      expect(JSON.parse(after.stdout)).toEqual(JSON.parse(before.stdout));
+    });
+
+    it('does not replace an existing Beads archive or report successful migration', async () => {
+      initGitRepo();
+      await mkdir(join(tempDir, '.beads'));
+      await writeFile(join(tempDir, '.beads/config.yaml'), 'display:\n  id_prefix: oldproj\n');
+      await writeFile(join(tempDir, '.beads/issues.jsonl'), '');
+      await mkdir(join(tempDir, '.beads-disabled'));
+      await writeFile(join(tempDir, '.beads-disabled/prior'), 'previous export');
+      const result = runTbd(['setup', '--from-beads', '--surfaces=agents-md']);
+      expect(result.status).not.toBe(0);
+      expect(result.stdout).not.toContain('Setup complete');
+      await expect(access(join(tempDir, '.beads'))).resolves.toBeUndefined();
+      expect(await readFile(join(tempDir, '.beads-disabled/prior'), 'utf8')).toBe(
+        'previous export',
+      );
+    });
+
     itUnix('keeps import and dashboard commands on the running CLI version', async () => {
       initGitRepo();
       const beadsDir = join(tempDir, '.beads');
