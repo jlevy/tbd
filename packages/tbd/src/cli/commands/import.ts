@@ -35,10 +35,11 @@ import {
   IssueTitle,
   ShortId,
 } from '../../lib/schemas.js';
-import { recordReviewTransition } from '../../lib/issue-review.js';
+import { decisionUsesApproval, recordReviewTransition } from '../../lib/issue-review.js';
+import { answerApproved } from '../../lib/issue-selection.js';
 import type { Issue, IssueStatusType, IssueKindType, DependencyType } from '../../lib/types.js';
 import { kindAllowedOnFormat, kindFormatMessage } from '../../lib/tbd-format.js';
-import { isKnownKind } from '../../lib/kinds.js';
+import { isKnownKind, traitsFor } from '../../lib/kinds.js';
 import { now, normalizeTimestamp } from '../../utils/time-utils.js';
 import { readConfig, writeConfig } from '../../file/config.js';
 import {
@@ -318,7 +319,9 @@ function mergeImportedIssue(existing: Issue, imported: Issue): Issue {
   };
   // Review on an ordinary bead releases work without a decision's approval.
   // A change to an ordinary kind must not grant that release implicitly.
-  if (existing.kind === 'decision' && issue.kind !== existing.kind) {
+  const removesDecisionGate =
+    traitsFor(existing.kind).answerable && !traitsFor(issue.kind).answerable;
+  if (removesDecisionGate) {
     issue.review = null;
   }
   if (existing.kind !== issue.kind) {
@@ -336,6 +339,16 @@ function mergeImportedIssue(existing: Issue, imported: Issue): Issue {
     issue.duplicate_of = null;
     issue.closed_at = null;
     issue.close_reason = null;
+  }
+  if (
+    removesDecisionGate &&
+    issue.status === 'closed' &&
+    (issue.resolution ?? 'completed') === 'completed' &&
+    !(decisionUsesApproval(existing) && answerApproved(existing))
+  ) {
+    throw new ValidationError(
+      `${existing.id}: reject or reopen the unapproved decision before retyping it, then import it as open work`,
+    );
   }
   recordReviewTransition(existing, issue, now());
   return issue;

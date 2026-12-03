@@ -252,6 +252,20 @@ describe('safe Beads reimport', { timeout: subprocessTestTimeout() }, () => {
     // Reimport cannot launder source-supplied approval after a reopen.
     expect(next.answer).toBe('Chosen answer');
 
+    const ordinaryClose = await source(id, { issue_type: 'task', status: 'closed' });
+    for (const state of [
+      next,
+      { ...next, status: 'open', review: 'pending', resolution: null, closed_at: null },
+      { ...next, status: 'open', review: null, resolution: null, closed_at: null },
+    ] as Issue[]) {
+      await writeFile(saved.path, serializeIssue(state));
+      const before = await snapshot();
+      expect(fails(['import', ordinaryClose, '--merge'])).toContain(
+        'reject or reopen the unapproved decision before retyping it',
+      );
+      expect(await snapshot()).toEqual(before);
+    }
+
     await writeFile(saved.path, serializeIssue({ ...next, approval: approved.approval }));
     tbd(['import', await source(id, { issue_type: 'task', status: 'closed' }), '--merge']);
     expect((await imported(id)).issue.approval ?? null).toBeNull();
