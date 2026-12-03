@@ -22,6 +22,8 @@ the package-age window.
   option has been retired.
 - **Decisions.** Record an answer as proposed, tentative, or final.
   Release of work that needs a decision follows approval of the current answer.
+  The managed `decisions` policy records whether agents must ask, may approve tentative
+  use, or may give final approval within their authority.
   Review and handoff records retain the ordinary bead lifecycle.
 
 ### Fixes and validation
