@@ -838,7 +838,8 @@ describe('workspace operations', () => {
         entity_id: baseIssue.id,
         field: 'lifecycle',
         lost_value: expect.stringContaining('"status":"open"'),
-        winner_value: expect.stringContaining('"status":"closed"'),
+        winner_source: 'local',
+        loser_source: 'remote',
       });
     });
 
@@ -886,7 +887,8 @@ describe('workspace operations', () => {
         entity_id: baseIssue.id,
         field: 'lifecycle',
         lost_value: expect.stringContaining('"status":"open"'),
-        winner_value: expect.stringContaining('"status":"closed"'),
+        winner_source: 'local',
+        loser_source: 'remote',
       });
     });
   });
