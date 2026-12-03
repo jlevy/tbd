@@ -1,5 +1,5 @@
 /**
- * Agent policy grants: the schema of the eight policies and their custom-value
+ * Agent policy grants: the schema of the policies and their custom-value
  * grammar, the policy block inside the AGENTS.md tbd block (parser, renderer,
  * insertion), and effective grants read from the default branch.
  *
@@ -33,7 +33,7 @@ import { tbdUpgradeAdvice } from './install-advice.js';
 // =============================================================================
 
 /**
- * The eight policies, in the order of the guideline's table, which is the order tbd
+ * The policies, in the order of the guideline's table, which is the order tbd
  * writes grant lines in. A policy added in a release goes last: an older tbd writes
  * names it does not know after the ones it does, so both write the same order.
  */
@@ -46,6 +46,7 @@ export const POLICY_NAMES = [
   'pr-review-requirements',
   'linear',
   'pr-delivery',
+  'decisions',
 ] as const;
 
 export type PolicyName = (typeof POLICY_NAMES)[number];
@@ -57,7 +58,7 @@ export interface PolicyDefinition {
   values: readonly string[];
   /** Which custom-value grammar applies, if any. */
   grammar: 'pr-review-requirements' | 'linear' | null;
-  /** The recommended value; null when tbd makes no recommendation (linear). */
+  /** The recommended value; null when tbd makes no recommendation. */
   recommended: string | null;
   /** Value agents assume while the policy is unanswered. */
   unansweredValue: string;
@@ -94,10 +95,8 @@ export const POLICIES: Readonly<Record<PolicyName, PolicyDefinition>> = {
     revokeValue: 'not-granted',
     summary: 'branches and PRs short of merging, through any tool',
   },
-  // The one policy with a graded value rather than granted/not-granted: merging is the
-  // action that lands code, so what varies is not whether an agent may do it but who
-  // authorizes each merge. No value weakens pr-review-requirements; the merge gate
-  // checks review coverage separately, for every value including `autonomous`. The
+  // This policy records who authorizes each merge. The merge gate checks review
+  // coverage separately for every value, including `autonomous`. The
   // unanswered value is `confirm-every` because asking is not acting, so asking is the
   // fail-closed default, and so revoking lands there too: `never` is the stronger
   // statement that merging is someone else's job and not worth asking about, and like
@@ -167,6 +166,16 @@ export const POLICIES: Readonly<Record<PolicyName, PolicyDefinition>> = {
     revokeValue: 'ask',
     summary: 'delivering requested work as a PR without asking first',
   },
+  decisions: {
+    name: 'decisions',
+    values: ['ask', 'tentative', 'final'],
+    grammar: null,
+    recommended: 'tentative',
+    unansweredValue: 'ask',
+    grantValue: 'tentative',
+    revokeValue: 'ask',
+    summary: 'how far agents may approve answers to decisions',
+  },
 };
 
 /** A grant line's content: the policy name and its value as written (trimmed). */
@@ -175,7 +184,7 @@ export interface PolicyGrant {
   value: string;
 }
 
-/** "All recommended": every policy with a recommendation, at that value. Linear is asked separately. */
+/** "All recommended": every policy with a recommendation, at that value. */
 export const RECOMMENDED_GRANTS: readonly PolicyGrant[] = POLICY_NAMES.flatMap((name) => {
   const recommended = POLICIES[name].recommended;
   return recommended === null ? [] : [{ name, value: recommended }];
@@ -1201,7 +1210,7 @@ function withPolicyBlockLf(agentsMd: string, block: string): string {
 /** What one policy is for agents, from one reading of a block. */
 export interface PolicyStatus {
   name: string;
-  /** One of the eight policies this tbd defines. */
+  /** One of the policies this tbd defines. */
   known: boolean;
   /** Listed in the block, whatever its value. */
   answered: boolean;
@@ -1241,7 +1250,7 @@ export function inertPolicyCombinations(statuses: readonly PolicyStatus[]): stri
 }
 
 /**
- * Derive each policy's status from a parsed block: the eight known policies in
+ * Derive each policy's status from a parsed block: the known policies in
  * table order, then any unknown names in the block. A missing, malformed, or
  * unknown-version block leaves every policy unanswered.
  */

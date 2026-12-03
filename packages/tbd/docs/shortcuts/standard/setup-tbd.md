@@ -138,6 +138,7 @@ AGENTS.md and apply to every agent working on this repository.
 4. github-stacked-prs (recommended: granted): <meaning>
 5. subagents (recommended: granted): <meaning>
 6. pr-review-requirements (recommended: standard): <meaning>
+7. decisions (recommended: tentative): allow provisional use by all dependents; ask for final sign-off
 
 Reply “yes, all recommended automations and review policies”, answer by number, or
 say “not now” to any of them and I will ask again next time.

@@ -165,8 +165,9 @@ open → in_progress → closed
 open or in_progress work can also be held (blocked, paused) or deferred.
 ```
 
-`review: pending` keeps the bead open while releasing the work it blocks; see
-[review](#review).
+`review: pending` keeps the bead open and releases the work it blocks.
+For a structured decision, the approval must match the current answer.
+See [review](#review) and [decide](#decide).
 
 ## Commands
 
@@ -271,7 +272,7 @@ tbd create "Review OAuth" --assignee=alice --delegate=review-agent
 
 Options:
 - `--type <type>` - Issue type (default: task).
-  The review and handoff types require f09.
+  The `decision`, `review`, and `handoff` kinds require f09.
 - `--priority <0-4>` - Priority: 0=critical, 1=high, 2=medium, 3=low, 4=backlog
   (default: 2)
 - `--description <text>` - Issue description.
@@ -297,8 +298,9 @@ Options:
   fully wired instead of needing follow-up `dep add` calls
 - `--label <label>` - Add label (can repeat)
 
-The help lists `create --from-file`, but YAML creation is unimplemented.
-Use `--description-file` or `--definition-file` for a Markdown draft.
+Use `--description-file` or `--definition-file` to create a bead from local Markdown.
+Use `tbd update <id> --from-file <path>` to edit an existing bead from YAML+Markdown, or
+`tbd import <file>` to import Beads JSONL.
 
 ### list
 
@@ -332,7 +334,7 @@ tbd list --json | jq '.[].title'
 Options:
 - `--status <status>` - Filter: open, in_progress, blocked, deferred, closed
 - `--all` - Include closed issues
-- `--type <type>` - Filter: bug, feature, task, epic, chore
+- `--type <type>` - Filter by kind, such as `task`, `decision`, `review`, or `handoff`
 - `--priority <0-4>` - Filter by priority
 - `--assignee <name>` - Filter by assignee
 - `--label <label>` - Filter by label (repeatable, AND logic)
@@ -495,6 +497,7 @@ Options:
 - `--reason-file <path>` - Read the close reason from a file (`-` reads stdin)
 - `--as <resolution>` - `completed`, `canceled`, or `duplicate`; ordinary close omits
   the stored value and reads as completed
+- `--answer <text>` - Approve the answer and complete one decision.
 - `--duplicate-of <id>` - Required with `--as duplicate`
 - `--ignore-missing` - Skip unknown IDs instead of failing the batch
 
@@ -571,7 +574,8 @@ tbd list --review=pending                            # The review queue
 - **request:** Sets `review: pending` and `status: in_progress`, and records
   `started_at` if it is unset.
   An ordinary blocker in review releases its outgoing `blocks` edges.
-  A decision needs a current answer and matching approval before it releases.
+  For one decision, `tbd review request <id> --answer <text>` records and approves the
+  answer for provisional use.
   `tbd ready` offers each dependent when it meets the other readiness conditions.
   The bead itself joins the sign-off queue.
 - **accept:** Clears `review` and closes the bead as completed.
@@ -591,24 +595,8 @@ outgoing `blocks` edges.
 Repair missing or unreadable records on that path before retrying.
 A leaf rejection needs only the selected record.
 
-Record key decisions in beads when operator input or further review is likely to matter,
-even when implementation is complete.
-Use a `decision` bead on f09 or a task on f08. A public interface or a costly migration
-may need that record.
-Routine local choices can stay in the implementation bead’s notes.
-Record the question, what is at stake, the recommended or tentative answer, its
-rationale, and the reviewer when known.
-Link any work that needs the answer.
-
-Keep the decision open when it still needs an answer or approval before use.
-Use `tbd review request` when a tentative answer is ready for sign-off and the user has
-authorized provisional use by all dependents.
-The decision stays in the sign-off queue.
-Dependents may proceed once their other blockers clear.
-A decision with no dependents can enter review as soon as its answer is ready for
-sign-off. A task that requires final sign-off keeps a separate open approval blocker if
-other work may proceed provisionally.
-GitHub PR review uses `tbd shortcut pr-review-workflows`.
+GitHub PR review uses `tbd shortcut pr-review-workflows`. For decisions awaiting
+sign-off, see [decide](#decide).
 
 Older f08 clients preserve the field on ordinary edits without understanding review.
 Use a review-aware client to close or reopen a bead with review history.
@@ -618,6 +606,39 @@ Sync orders competing review transitions by their own timestamps.
 Later unrelated edits leave the original sign-off order intact.
 When an offline workspace contains conflicting review outcomes without enough evidence
 to order them, sync keeps dependent work blocked and lists the conflict in the attic.
+
+### decide
+
+Record a key question in a bead when its answer needs operator input or review.
+Include the options, rationale and accountable decider, and link work that depends on
+the answer. On an f09 repository, create a structured decision and choose the transition
+you intend:
+
+```bash
+tbd create "Which file format should clients write?" --type decision
+tbd decide proj-choice --answer "Use JSONL" --propose     # Record a proposal; dependents wait
+tbd decide proj-choice --answer "Use JSONL" --tentative   # Allow provisional use and request review
+tbd decide proj-choice --answer "Use JSONL"               # Approve as final and close
+```
+
+Choose `--propose` for an answer that needs approval before use.
+`--tentative` allows all dependents to use the answer while final sign-off is pending.
+A final answer can also take `--reason <text>`. `tbd show <id>` displays the answer and
+decision state. `tbd list --type decision --all` includes completed decisions.
+To replace a tentative answer with a new proposal, reject the pending review before
+proposing again. Reopen a closed decision before changing its answer.
+
+Before an agent approves an answer, check `tbd policy show`. The `decisions` policy
+defaults to `ask` (propose only), `tentative` permits provisional use, and `final`
+permits final sign-off on an unassigned decision.
+Assignment reserves final sign-off for the assignee.
+The user can authorize a particular action for the current task.
+
+Release A keeps new and automatically migrated repositories on f08. Use an ordinary task
+there: put the proposal in its description or notes and leave it open while approval is
+needed. Run `tbd review request <id>` only with authority for provisional use by all
+dependents. A dependent that requires final sign-off needs a separate open approval
+blocker if other work can proceed provisionally.
 
 ### Bulk operations and the output contract
 
@@ -1280,7 +1301,7 @@ Common config keys:
 
 Show and record agent policy grants: the user’s standing consent for classes of agent
 actions (GitHub workflows and editing, merging, stacked PRs, sub-agents, PR review
-requirements, PR delivery, and Linear sync).
+requirements, PR delivery, decision approvals, and Linear sync).
 These are **user-settable preferences**, not hardcoded yes/no behavior.
 The policies, their values, and the block syntax are defined in
 `tbd guidelines agent-policy-grants`.
@@ -1304,6 +1325,7 @@ requirement. When a write leaves `autonomous` without that grant, `grant`, `revo
 ```bash
 tbd policy                                  # Same as `tbd policy show`
 tbd policy show                             # Answered and unanswered policies
+tbd policy set decisions ask                # Ask before approving an answer for use
 tbd policy grant subagents                  # Record the grant value (here, the recommended one)
 tbd policy grant pr-delivery                # Opt in: deliver requested work as PRs without asking
 tbd policy revoke github-merge              # Record the revoke value, what an unanswered policy takes
@@ -1397,7 +1419,11 @@ Subcommands:
 
 ### import
 
-Import issues from JSONL file.
+Import a Beads JSONL snapshot into an initialized repository.
+On reimport, the original Beads ID identifies the same issue.
+A newer source row updates imported fields while preserving native fields such as a bead
+definition. A changed kind or status clears the old lifecycle approval.
+Importing never approves an answer.
 
 ```bash
 tbd import issues.jsonl                     # Import from JSONL file
@@ -1407,7 +1433,7 @@ tbd import issues.jsonl --verbose           # Show detailed progress
 ```
 
 Options:
-- `--merge` - Merge with existing issues instead of skipping duplicates
+- `--merge` - Apply source rows to matching issues regardless of their update timestamps
 - `--verbose` - Show detailed import progress
 - `--validate` - Validate existing import against Beads source
 - `--beads-dir <path>` - Beads source directory used by `--validate`
@@ -1421,7 +1447,7 @@ Use `tbd setup --from-beads` for the repository migration flow.
 
 ### Beads migration
 
-Run the migration before initializing tbd in the repository:
+Start the migration with the Beads export in `.beads/issues.jsonl`:
 
 ```bash
 tbd --dry-run setup --from-beads            # Preview; writes nothing
@@ -1431,15 +1457,17 @@ tbd list --all                              # Inspect imported beads
 ```
 
 The command reads the prefix from Beads unless `--prefix` overrides it, imports
-`.beads/issues.jsonl` when present, and renames the complete `.beads/` directory to
-`.beads-disabled/`. The retained directory is the rollback source and is also accepted
-by `tbd import --validate --beads-dir .beads-disabled`.
+`.beads/issues.jsonl`, and after a successful import renames the complete `.beads/`
+directory to `.beads-disabled/`. The retained directory is the rollback source and is
+also accepted by `tbd import --validate --beads-dir .beads-disabled`.
 
 Migration does not remove `.beads-hooks/`, Cursor rules, Claude settings, or Beads text
 from `AGENTS.md`; review those separately after validating the import.
-It also continues after reporting a missing JSONL file or a partial import warning, so
-read the import output and verify `stats` and `list --all` before treating migration as
-complete. The removed positional `tbd setup beads` command is not available.
+A missing export, invalid row, incompatible kind or failed write stops the migration
+with `.beads/` still active.
+An empty JSONL file is valid.
+After correcting the failure, rerun `tbd setup --from-beads` even if tbd was partially
+initialized.
 
 ### status
 
@@ -1946,15 +1974,12 @@ tbd stats
 tbd list --all
 ```
 
-Run this while the repository is uninitialized and `.beads/` still exists.
-The command reads the Beads prefix unless `--prefix` overrides it, imports
-`.beads/issues.jsonl` if present, and renames the whole `.beads/` directory to
-`.beads-disabled/` for rollback.
-It is non-interactive and can continue after a missing JSONL file or import warning, so
-verify the totals and records before treating it as complete.
-It does not remove `.beads-hooks/`, Cursor rules, Claude settings, or Beads text in
-`AGENTS.md`; review those separately.
-The old positional `tbd setup beads` command does not exist.
+The command reads the Beads prefix unless `--prefix` overrides it, imports the required
+`.beads/issues.jsonl`, then renames the whole `.beads/` directory to `.beads-disabled/`
+for rollback. If the import stops, `.beads/` stays active.
+Correct the cause and rerun `tbd setup --from-beads`. It does not remove
+`.beads-hooks/`, Cursor rules, Claude settings, or Beads text in `AGENTS.md`; review
+those separately. The old positional `tbd setup beads` command does not exist.
 
 ### Bead Documents
 

@@ -1,6 +1,6 @@
 ---
 title: Agent Policy Grants
-description: The single definition of the eight agent policies a project can grant (github-workflows, github-editing, github-merge, github-stacked-prs, subagents, pr-review-requirements, linear, pr-delivery)—each policy’s values, recommendation, and coverage; delivering requested work as a PR without asking; the grammar for custom values; the recommended set; answered versus unanswered policies; where grants come from and which source wins; the exact policy block in AGENTS.md; how grants are recorded; and the questions the setup process asks. Load before a GitHub mutation, opening a PR for requested work, a merge, a delegation to sub-agents, a Linear sync, or the setup process.
+description: The single definition of the agent policies a project can grant (github-workflows, github-editing, github-merge, github-stacked-prs, subagents, pr-review-requirements, linear, pr-delivery, decisions)—each policy’s values, recommendation, and coverage; delivering requested work as a PR without asking; the grammar for custom values; the recommended set; answered versus unanswered policies; where grants come from and which source wins; the exact policy block in AGENTS.md; how grants are recorded; and the questions the setup process asks. Load before a GitHub mutation, opening a PR for requested work, a merge, a delegation to sub-agents, approval of a decision, a Linear sync, or the setup process.
 author: Joshua Levy (github.com/jlevy) with LLM assistance
 category: general
 ---
@@ -44,6 +44,7 @@ keep this document, the `tbd policy` schema, and the block renderer in agreement
 | `pr-review-requirements` | `standard`, a custom requirement, or `none` | `standard` | The reviews required before a PR is merged. `standard`: one senior engineering review and one pass addressing all findings for every PR, plus a dedicated review pass for each area of special concern (security, performance, correctness) in which the PR is sensitive. A custom requirement adds kinds or rounds (see Custom Values). `none` requires no review; it is recorded only when the user explicitly grants it |
 | `linear` | `not-granted`, `epics`, or a custom selection | Not recommended by default; ask | Syncing beads with Linear. `epics` syncs open epic beads only, in both directions. A custom selection names a wider set (see Custom Values) and is configured through `setup-linear` |
 | `pr-delivery` | `ask`, `autonomous` | Opt-in, outside the recommended set; ask separately | Whether work the user asks for is delivered as a PR without asking first (see PR Delivery below). `autonomous`: the request for a change is also the request for its PR, on a stack when it builds on an unmerged PR and otherwise standalone. `ask` asks once before opening a PR the request did not ask for. It acts through `github-editing` and changes no other policy |
+| `decisions` | `ask`, `tentative`, `final` | `tentative` | How far agents may approve answers to decisions. An assigned decision reserves final sign-off for its assignee. |
 
 The two GitHub grants are scoped by what they cover, not by which tool performs the
 action: an action on a branch or PR needs `github-editing` whether it runs through `gh`,
@@ -54,11 +55,28 @@ workflow files.
 Policy names and values are lowercase ASCII. A value not listed here, and not produced
 by the grammar below, is unknown, and `tbd doctor` reports it.
 
+## Decision Authority
+
+Before approving an answer, check the effective `decisions` grant with
+`tbd policy show`. The user’s own message can authorize a particular decision for this
+task.
+
+- `ask` allows an agent to propose an answer.
+  Ask before approving it for provisional or final use.
+  An absent, unknown, or revoked value uses `ask`.
+- `tentative` allows an agent to approve an answer for provisional use by all dependent
+  work and request sign-off.
+  Ask before final approval.
+- `final` also allows an agent to approve an unassigned decision as final.
+  Assignment reserves final approval for the named assignee under every standing grant.
+
+Apply the same consent rules when recording a decision in an ordinary task.
+A recorded answer or an `approval.by` identity does not grant authority.
+The CLI records transitions for human and agent callers alike.
+
 ## Merge Authorization
 
-`github-merge` is the only policy with a graded value, because merging is the action
-that lands code: what varies is not whether an agent may merge but who authorizes each
-merge.
+`github-merge` determines who authorizes each merge.
 
 | Value | What an agent may do |
 | --- | --- |
@@ -245,11 +263,9 @@ Valid: `not-granted`, `epics`, `epics + specs`, `custom`. Unknown:
 
 A policy listed in the block is **answered**, whatever its value.
 A policy missing from the block is **unanswered**: agents treat it as `not-granted`,
-with three exceptions (`confirm-every` for `github-merge`, `standard` for
-`pr-review-requirements`, and `ask` for `pr-delivery`), and ask when it matters, and the
-setup process asks about it.
-All three exceptions are the same rule as the default: asking the user is the
-fail-closed behavior, so an unanswered policy means ask rather than act.
+with these exceptions: `confirm-every` for `github-merge`, `standard` for
+`pr-review-requirements`, `ask` for `pr-delivery`, and `ask` for `decisions`. The setup
+process asks about unanswered policies.
 
 When an unanswered policy matters in a task, ask once, before the first action it
 covers, and offer to record a standing grant.
@@ -259,7 +275,7 @@ Do not ask about policies the task does not touch.
 
 “All recommended” means `github-workflows: granted`, `github-editing: granted`,
 `github-merge: confirm-session`, `github-stacked-prs: granted`, `subagents: granted`,
-and `pr-review-requirements: standard`.
+`pr-review-requirements: standard`, and `decisions: tentative`.
 
 Linear is outside the recommended set and is always asked separately; its default
 selection when the user wants it is `epics`. `pr-delivery` is outside it too: it is
@@ -299,8 +315,9 @@ opt-in, asked separately, and recorded as `autonomous` only when the user says y
   agents follow.
 - **Visibility:** `tbd prime` prints the effective grants and names unanswered policies,
   which reaches Claude Code through the SessionStart hook.
-  Check grants before a GitHub mutation, a merge, a delegation, or a Linear sync;
-  because not every agent loads `AGENTS.md`, `tbd policy show` is the reliable check.
+  Check grants before a GitHub mutation, a merge, a delegation, decision approval, or a
+  Linear sync; because not every agent loads `AGENTS.md`, `tbd policy show` is the
+  reliable check.
 - **Validation:** `tbd doctor` reports a malformed block, unknown values, and a working
   tree block that differs from the default branch.
 - **Permissions:** a grant never bypasses a tool permission or sandbox.
@@ -322,7 +339,7 @@ opt-in, asked separately, and recorded as `autonomous` only when the user says y
   the standing permission and returns to asking rather than making a new statement.
   Every other value is recorded through `set`, and only when the user explicitly asks
   for that value: `github-merge: never`, `github-merge: autonomous`, and
-  `pr-review-requirements: none` among them.
+  `pr-review-requirements: none` and `decisions: final` among them.
   To make a policy unanswered again, delete its line by hand; `tbd policy` has no
   removal. An agent never deletes a grant line on its own: it asks the user to delete the
   line, or deletes it with the user’s agreement in the conversation and says which line
@@ -364,6 +381,7 @@ opt-in, asked separately, and recorded as `autonomous` only when the user says y
 | `pr-review-requirements` | `standard` | Not applicable: use `set` |
 | `linear` | `epics` | `not-granted` |
 | `pr-delivery` | `autonomous` | `ask` |
+| `decisions` | `tentative` | `ask` |
 
 ## The Policy Block
 
@@ -391,6 +409,7 @@ or working-tree copy is a proposal, and `tbd policy show` reports the effective 
 - `pr-review-requirements`: standard
 - `linear`: not-granted
 - `pr-delivery`: ask
+- `decisions`: tentative
 
 Recorded 2026-09-16.
 <!-- END TBD POLICY GRANTS -->
@@ -411,7 +430,7 @@ Line by line:
   rewrites only this generated prose (see Recording Grants).
 - **Grant lines:** one per policy: a list marker (`-`, `*`, or `+`), the policy name in
   backticks, a colon, a space, and the value to the end of the line, with surrounding
-  whitespace trimmed. A policy name matches `[a-z][a-z0-9-]*`. tbd writes the eight
+  whitespace trimmed. A policy name matches `[a-z][a-z0-9-]*`. tbd writes the known
   policies in the order of the table above, then any names it does not recognize in the
   order found. A policy added in a release goes last in the table, so an older tbd, which
   writes it as a name it does not recognize, writes the same order.
@@ -523,6 +542,11 @@ change an answered policy only when the user asks.
   engineering review and one addressing pass, plus a dedicated security, performance, or
   correctness review when it is sensitive in that area; a custom value adds kinds or
   rounds.
+- `decisions` (recommended: `tentative`): agents may propose an answer and approve it
+  for provisional use by all dependents.
+  Final sign-off still requires authorization.
+  Choose `ask` to require approval before provisional use as well, or `final` to allow
+  agents to finalize unassigned decisions.
 
 Accept “yes, all recommended automations and review policies”, which records the
 recommended set; individual answers; or “not now”, which leaves a policy unanswered

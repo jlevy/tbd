@@ -10,11 +10,10 @@ category: general
 
 **Author:** Drafted with Claude Code for review
 
-**Status:** Phase 1 complete in stack layer 1 (in review).
-Phase 2 was redesigned on 2026-12-02 after a design review; it is being implemented as
-four stacked layers above Phase 1, and its checklist below records progress.
-Repositories can create decisions only after Release B moves the migration target to f09
-(see Rollout Plan).
+**Status:** The review lifecycle, structured decisions and agent consent policy are
+implemented for Release A. Release A keeps setup and automatic migration on f08.
+Already-stamped f09 repositories can author decisions.
+Release B and the pilot remain separate milestones.
 
 ## Overview
 
@@ -143,9 +142,10 @@ Phase 1 replaces them with one registry.
   A review-aware reader ignores pending review on a record already closed by an older
   client. If an older client closes and reopens before an upgrade, the surviving review
   field can still look like an intentional pending review.
-- `kind` is a closed `z.enum`. An f08 client that reads `kind: decision` fails to parse
-  the file, warns, and skips it (`listIssues` in `file/storage.ts`). The bead disappears
-  for that client along with its `blocks` edges, so the work it gates looks ready.
+- In clients released before Release A, `kind` is a closed `z.enum`. Such a client that
+  reads `kind: decision` fails to parse the file, warns, and skips it (`listIssues` in
+  `file/storage.ts`). The bead disappears for that client along with its `blocks` edges,
+  so the work it gates looks ready.
   A new kind value therefore needs a format bump.
 - f09 was reserved for native comments, behind an explicit activation sequence that is
   not complete (`docs/tbd-format-versioning.md`). This plan takes f09 and moves the
@@ -503,7 +503,7 @@ dependency; each layer builds and passes tests on its own.
 
 ### Phase 2: Decisions (format bump)
 
-- [ ] **Layer 2 (Release A content):** f09 readable while the migration target stays
+- [x] **Layer 2 (Release A content):** f09 readable while the migration target stays
   f08; open-valued `kind` with tolerant consumers; the native-comments candidate
   renumbered to f10 (`tbd-q0od`).
 - [x] **Layer 3:** `decision` in `KNOWN_KINDS` and the trait table; `answer` and
@@ -517,7 +517,7 @@ dependency; each layer builds and passes tests on its own.
   answer inline on web rows (`tbd-he2w`). `--answer` takes one ID on every command and
   refuses rather than skips when a skip would drop a new answer.
   Stats and prime count open decisions that still hold their dependents as `undecided`.
-- [ ] **Layer 5:** the `decisions` grant; `agent-policy-grants`, the CLI manual, the
+- [x] **Layer 5:** the `decisions` grant; `agent-policy-grants`, the CLI manual, the
   design and prime references, and the decision kind in the skill as an option on f09
   repositories; regenerated skill copies (`tbd-bhor`). The skill’s default
   recommendation stays the task-bead convention until the pilot.
@@ -555,9 +555,10 @@ dependency; each layer builds and passes tests on its own.
 
 - Phase 1 ships in a normal release; the fields are additive under f08.
 - **Release A** ships layers 2–5: f09 is readable, but the migration target and the
-  fresh-repository default stay f08, so no repository moves and no decision can be
-  created. `tests/tbd-format.test.ts` requires the published `tbdFallbackVersion` to read
-  `CURRENT_FORMAT`, which is why the target cannot move in the same release.
+  fresh-repository default stay f08. Repositories already stamped f09 can create
+  decisions. Others use the task convention and stay on f08. `tests/tbd-format.test.ts`
+  requires the published `tbdFallbackVersion` to read `CURRENT_FORMAT`, which is why the
+  target cannot move in the same release.
 - **Release B** moves the target to f09 once Release A has been published for at least
   14 days (the package-age rule in `SUPPLY-CHAIN-SECURITY.md`) and pins the fallback to
   it. Follow `docs/tbd-format-versioning.md`: publish the client before any repository is

@@ -2,13 +2,14 @@
 title: Review and Handoff Beads
 description: Record complete code reviews and agent handoffs in beads or link them to repository documents.
 date: 2026-12-02
-status: draft
+status: implemented
 ---
 # Review and Handoff Beads
 
 **Date:** 2026-12-02
 
-**Status:** Draft
+**Status:** Implemented for Release A. The named kinds require an f09 repository.
+Standalone documents and definitions on ordinary tasks work on f08.
 
 ## Overview
 
@@ -128,29 +129,25 @@ or file is reported with its name.
 
 ## Implementation and Verification
 
-- [ ] Add the two registry entries and the optional definition field.
+- [x] Add the two registry entries and the optional definition field.
   Test f09 authoring, f08 write and import fences, preservation by older f09 readers,
   and concurrent edits to the same definition.
-- [ ] Add CLI input and explicit resolution.
+- [x] Add CLI input and explicit resolution.
   Test multiline Markdown, frontmatter, fenced examples, and literal notes headings.
   Cover ambiguous names, branch movement and deletion, invalid paths, symlinks, invalid
   UTF-8, and size limits.
-- [ ] Update the review and handoff shortcuts, bundled skill tiers, CLI manual, and
+- [x] Update the review and handoff shortcuts, bundled skill tiers, CLI manual, and
   schema docs. Verify kind filtering and stats, separate review lifecycles, no network
   access during resolution, and no definition content in external tracker payloads.
 
 ## Rollout
 
-Build on the decision-beads stack’s f09 reader and writer fences.
-Ship authoring when that fence covers all managed write and import paths, and verify
-that older f09 clients preserve the optional field on round-trip.
-Existing documents and beads need no backfill.
-If mixed-client verification fails, keep definition writes disabled until there is a
-compatible reader and an explicit activation path.
-
-The initial defaults are explicit bead storage and committed document content.
-Allowing uncommitted drafts or changing where a workflow saves new reports can be
-evaluated after using both workflows.
+Release A supports the named kinds on repositories already stamped f09. New repositories
+and automatic migrations stay on f08 until Release B. Use a task on f08 when a report
+needs a bead ID. Existing documents and beads need no backfill.
+A linked definition follows committed content.
+`--definition-file` can include any local draft, including an uncommitted one.
+Standalone reports follow the workflow’s existing location or the user’s chosen path.
 
 ## References
 

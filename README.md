@@ -112,7 +112,7 @@ prerequisites.
 Your agent operates tbd on your behalf.
 By default it records key decisions that are likely to need your input or further
 review, even after implementation finishes.
-[Recording decisions and requesting review](packages/tbd/docs/tbd-docs.md#review).
+[Recording decisions and requesting review](packages/tbd/docs/tbd-docs.md#decide).
 
 These examples show both small tasks and fuller workflows; the installed skill and
 [request vocabulary](packages/tbd/docs/shortcuts/standard/pr-review-workflows.md#request-vocabulary)
@@ -282,12 +282,13 @@ tbd stats                       # Check imported totals
 tbd list --all
 ```
 
-Setup reads `.beads/issues.jsonl` when present, preserves issue IDs, and renames
-`.beads/` to `.beads-disabled/`. Keep that directory as a recovery source and verify the
-import: setup can continue after a missing JSONL file or an import warning.
-It does not remove unrelated hooks, Cursor rules, Claude settings, or Beads
-instructions. See the
-[migration guide](packages/tbd/docs/tbd-docs.md#migration-from-beads) for details.
+Setup requires `.beads/issues.jsonl`, preserves available short IDs and moves `.beads/`
+to `.beads-disabled/` after import succeeds.
+If the import fails, `.beads/` stays active.
+Correct the reported problem and rerun `tbd setup --from-beads`. It does not remove
+unrelated hooks, Cursor rules, Claude settings, or Beads instructions.
+See the [migration guide](packages/tbd/docs/tbd-docs.md#migration-from-beads) for
+details.
 
 ## Shortcuts, Guidelines, and Templates
 
@@ -449,7 +450,7 @@ Ask your agent to load a named document, or browse with `tbd shortcut --list`,
 | --- | --- | --- |
 | **General engineering** | [`general-eng-agent-principles`](packages/tbd/docs/guidelines/general-eng-agent-principles.md) | Core principles for AI agents acting as senior engineers |
 | **Cross-cutting engineering topics** | [`agent-model-tiers`](packages/tbd/docs/guidelines/agent-model-tiers.md) | Provider-neutral model tiers for delegated agent work |
-|  | [`agent-policy-grants`](packages/tbd/docs/guidelines/agent-policy-grants.md) | The single definition of the eight agent policies a project can grant (github-workflows, github-editing, github-merge, github-stacked-prs, subagents, pr-review-requirements, linear, pr-delivery) |
+|  | [`agent-policy-grants`](packages/tbd/docs/guidelines/agent-policy-grants.md) | The single definition of the agent policies a project can grant (github-workflows, github-editing, github-merge, github-stacked-prs, subagents, pr-review-requirements, linear, pr-delivery, decisions) |
 |  | [`agent-run-operations-rules`](packages/tbd/docs/guidelines/agent-run-operations-rules.md) | Launching, monitoring, and diagnosing long agent and batch runs |
 |  | [`backward-compatibility-rules`](packages/tbd/docs/guidelines/backward-compatibility-rules.md) | Guidelines for maintaining backward compatibility only for real consumers and data from released versions |
 |  | [`ci-and-gates-rules`](packages/tbd/docs/guidelines/ci-and-gates-rules.md) | How to wire a quality gate that actually holds |

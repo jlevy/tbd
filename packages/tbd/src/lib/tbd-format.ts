@@ -204,13 +204,13 @@ export const FORMAT_HISTORY = {
   },
   f09: {
     introduced: '0.13.0',
-    description: 'Bead kind is an open string; the decision kind becomes available',
+    description: 'Open-valued bead kinds, including decision, review, and handoff',
     changes: [
       'IssueSchema accepts any nonempty kind; KNOWN_KINDS keeps the known values and order',
       'Unknown kinds render as written and take the default trait row',
       'Integration config kinds and inbound as_kind accept any kind',
       'A decision releases dependents on its answer only with a matching approval recording the actor and time',
-      'tbd create --type decision, refused on repositories below f09',
+      'Writing decision, review, or handoff kinds requires f09; ordinary f08 beads can carry review state or a definition',
     ],
     migration:
       'Metadata-only: stamps tbd_format f09 and rewrites no issue file. The bump exists ' +
@@ -218,8 +218,8 @@ export const FORMAT_HISTORY = {
       'bead whose kind they do not know, so its blocks edges vanish and the work it ' +
       'gates looks ready. An f08 client refuses an f09 repository instead. Revert: ' +
       'restore .tbd/config.yml (git checkout) and delete $GIT_COMMON_DIR/tbd/layout.yml; ' +
-      'it regenerates from the config. Reverting with decision beads present makes them ' +
-      'invisible to the f08 client.',
+      'it regenerates from the config. An f08 client will skip every bead whose kind ' +
+      'is outside its original five, including decision, review, and handoff.',
   },
 } as const;
 
@@ -1007,7 +1007,9 @@ export function describeMigration(fromFormat: FormatVersion): string[] {
   }
 
   if (current === 'f08' && targetReaches('f09')) {
-    descriptions.push('f08 → f09: Open-valued bead kind; the decision kind (stamp only)');
+    descriptions.push(
+      'f08 → f09: Open-valued kinds include decision, review, and handoff (stamp only)',
+    );
     current = 'f09';
   }
 

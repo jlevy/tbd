@@ -167,8 +167,8 @@ Tests generate f101 surfaces in isolated repositories during preparation.
 f09 changes a bead’s `kind` from a closed enum to any nonempty string, so a new kind
 label can be added without another bump
 ([decision beads plan](project/specs/active/plan-2026-11-30-decision-beads-and-review-state.md)).
-It is a universal format: every repository moves to it through ordinary setup, with no
-enable step. The bump is a stamp; no bead file is rewritten.
+Release B makes it the automatic setup target for every repository.
+The bump is a stamp; no bead file is rewritten.
 A client that reads f09 reads and merges any nonempty kind on every format; the format
 gates only writing. A kind outside the f08 set is written only to an f09 repository
 (`kindAllowedOnFormat`), and typed CLI input is validated against `KNOWN_KINDS`.
@@ -187,9 +187,9 @@ It is not fenced on a clone whose layout was never stamped, while that clone has
 branch checked out whose config predates the stamp: on another machine, or in a fresh
 clone of an old branch.
 There it reads `tbd-sync` and can skip beads of kinds it does not know.
-So upgrade every machine that writes beads to a release that reads f09 before decision
-beads are created, and treat the stamp as a guard for each clone, not a lock over the
-repository.
+So upgrade every machine that writes beads to a release that reads f09 before
+`decision`, `review`, or `handoff` beads are created, and treat the stamp as a guard for
+each clone, not a lock over the repository.
 
 **A clone ahead of its branch.** Within one clone, the layout can be ahead of a branch’s
 config: the clone was stamped f09 while a branch checked out later still says f08. That
@@ -210,8 +210,10 @@ The readable ceiling and the migration target are separate constants in
 
 1. **Release A** raises `READABLE_FORMAT` to f09 while `CURRENT_FORMAT`, the migration
    target and fresh-repository default, stays f08. It opens and preserves an f09
-   repository and never migrates one down, but no repository moves to f09 and none is
-   created on it. A decision bead cannot be created below f09.
+   repository and never migrates one down.
+   `decision`, `review`, and `handoff` can be authored on an already-stamped f09
+   repository. On f08, use an ordinary task for a decision or attach a review or handoff
+   definition to it.
 2. **Release B**, once Release A has been published for at least 14 days, moves
    `CURRENT_FORMAT` to f09 and pins `tbdFallbackVersion` to Release A.
 

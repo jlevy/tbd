@@ -118,6 +118,8 @@ agents.
       - [Close](#close)
       - [Reopen](#reopen)
       - [Pause and Resume](#pause-and-resume)
+      - [Review](#review)
+      - [Decide](#decide)
       - [Ready](#ready)
       - [Blocked](#blocked)
       - [Stale](#stale)
@@ -1332,12 +1334,9 @@ b3m9: 01hx5zzkbkeetav9wevgemmvrz
 - **Merged collision handling**: At load time the lexicographically smallest ULID keeps
   a contested short ID; each displaced ULID receives a deterministic replacement, which
   is saved on the next write
-- **Orphan mapping-row collision handling**: If the desired short ID is present only in
-  the mapping file and its issue file is absent, explicit import allocates a new short
-  ID for the incoming issue
-- **Occupied issue defect**: If a loaded unrelated issue owns the desired short ID, the
-  importer currently reuses that issue’s ULID and can overwrite its file.
-  This is the `tbd-0oz8` release-safety blocker described in §5.1.3
+- **Import collisions**: If a short ID already belongs to another identity or mapping
+  row, import allocates a fresh internal ID and short ID for the incoming issue.
+  Reimports match the stored original Beads ID (§5.1.3).
 
 #### ID Resolution (CLI)
 
@@ -2965,8 +2964,8 @@ Otherwise the highest-version input is returned unchanged to avoid a gratuitous 
 The `definition` resolves as a whole so a path cannot pick up a concurrent branch edit
 from the other side.
 
-**Lifecycle-field interaction.** When a merge involves review, keep `status`, `review`,
-`review_changed_at`, closure fields, and `approval` from the same transition.
+**Lifecycle-field interaction.** Keep `status`, `review`, `review_changed_at`, closure
+fields, and `approval` from the same transition.
 The answer merges independently.
 A mismatch clears the approval and keeps dependents blocked.
 A concurrent close wins over a new request from a common non-pending base.
@@ -2987,7 +2986,11 @@ That timestamp records the reblock and carries no approval.
 
 Archive discarded review outcomes and any hold that cannot survive a terminal result.
 The attic displays a conservative reblock as a synthesized outcome.
-Other lifecycle merges retain the field rules above.
+For ordinary lifecycle changes, use the side that changed from the common base.
+When both sides changed, or the base is approximate, select the whole lifecycle by
+`updated_at` with a deterministic tie-break.
+Closing as a duplicate and reopening on another replica cannot combine into an open bead
+with a `duplicate_of` target.
 
 **Extensions Namespace Merge:**
 
@@ -3348,8 +3351,9 @@ tbd create "Write tests" --parent proj-a1b2
 tbd create "API docs" --description-file design.md
 ```
 
-The help lists `create --from-file`, but YAML creation is unimplemented.
-Use the text input options above to create a bead from local Markdown.
+The text input options create a bead from local Markdown.
+Use `update --from-file` for YAML+Markdown edits to an existing bead, and
+`tbd import <file>` for Beads JSONL.
 
 **Output:**
 
@@ -3703,6 +3707,7 @@ tbd update proj-a1b2 --from-file issue.md
 tbd close <ids...> [options]
 
 Options:
+  --answer <text>           Approve an answer and complete one decision
   --reason <text>           Close reason ("-" reads stdin)
   --reason-file <path>      Read close reason from a file ("-" reads stdin)
   --as <resolution>         completed, canceled, or duplicate
@@ -3780,11 +3785,16 @@ tbd review reject <ids...> --reason <text> [--ignore-missing]
   assumed is stored.
 
 `accept` and `reject` skip beads that are not pending review.
-The [CLI manual](tbd-docs.md#review) explains which decisions to record and when to
-request review. For a decision, `tbd decide <id> --answer <text> --propose` records an
-answer while dependents wait.
-`--tentative` records the answer and requests sign-off while releasing dependents.
-The default final mode records the answer and completes the bead.
+The [CLI manual](tbd-docs.md#decide) explains which decisions to record and when to
+request review.
+
+#### Decide
+
+For a decision, `tbd decide <id> --answer <text> --propose` records an answer while
+dependents wait. `--tentative` records the answer and requests sign-off while releasing
+dependents. The default final mode records the answer and completes the bead.
+Agents consult the `decisions` grant before approving provisional or final use (§6.4.8).
+A decision assigned to a person reserves final approval for that person.
 Explicit release transitions store the answer and its approval together (§2.7.3). See
 the
 [decision-bead plan](../../../docs/project/specs/active/plan-2026-11-30-decision-beads-and-review-state.md).
@@ -5322,9 +5332,10 @@ Options:
 at the Git root. The migration:
 
 1. Reads the Beads prefix, unless `--prefix` supplies one.
-2. Initializes `.tbd/` and the hidden sync worktree.
-3. Imports only the working-tree `.beads/issues.jsonl`, when present.
-4. Moves `.beads/` to `.beads-disabled/`.
+2. Validates the working-tree `.beads/issues.jsonl` and its kinds against the
+   destination format, then initializes `.tbd/` and the hidden sync worktree if needed.
+3. Imports the validated source records.
+4. Moves `.beads/` to `.beads-disabled/` after the import succeeds.
 5. Synchronizes managed docs and installs every selected agent surface.
 
 Use `--surfaces=claude` for only Claude Code hooks, `--surfaces=agents-md` for only
@@ -5333,14 +5344,11 @@ Use `--surfaces=claude` for only Claude Code hooks, `--surfaces=agents-md` for o
 `claude-agents` and `codex-agents` select the tier agent definitions (§6.4.7). Omitting
 `--surfaces`, or selecting `all`, installs all six (§6.4.6).
 
-**Migration data-safety defect (`tbd-lgtd`).** The current setup handler catches an
-exception from the JSONL import, prints a warning, and proceeds to disable `.beads/`. A
-missing JSONL file is also skipped before that move.
-Within the importer, individual issue-write failures are counted before the write and
-are only reported in verbose mode, so setup can also continue without an outer
-exception. The shipped flow is therefore not fail-closed and must not be described as a
-verified safe cutover.
-`tbd-lgtd` tracks requiring a complete import before disabling Beads.
+A missing export, invalid row, incompatible kind, or failed import write leaves
+`.beads/` active. An empty export is valid.
+A write failure can leave successfully imported records in tbd.
+Fix the failure and rerun `tbd setup --from-beads` to resume using the original Beads
+IDs.
 
 #### 5.1.2 Explicit JSONL and Workspace Import
 
@@ -5361,9 +5369,10 @@ tbd import --outbox
 There is no `--format`, `--from-beads`, `--branch`, `--include-tombstones`, or
 `--skip-tombstones` option on `tbd import`.
 
-The file importer parses nonempty JSONL lines, skips malformed rows, and accepts rows
-that have both `id` and `title`. It detects the most common display prefix among the
-first ten accepted rows and may update `display.id_prefix` before writing issues.
+The file importer validates every nonblank source row and rejects duplicate source IDs.
+It checks the mapped kinds against the repository format and validates the complete set
+of proposed records before writing mappings or issues.
+After a successful import it may update `display.id_prefix` from the source IDs.
 
 #### 5.1.3 ID Mapping and Re-Import
 
@@ -5383,13 +5392,15 @@ Without `--merge`, a source row whose `updated_at` is not newer than the existin
 is skipped; a newer row is converted again and replaces the imported fields while
 advancing the issue version.
 `--merge` forces that replacement regardless of timestamp.
-This is not the field-wise Git merge algorithm and it does not archive per-field losers.
+Native fields such as `definition` and `spec_path`, unrelated provider metadata, and
+unknown fields survive a reimport.
+A change of source kind or status clears evidence tied to the old lifecycle, including
+approval. Import never approves a decision.
 
-An occupied mapping row with no loaded issue causes the importer to allocate a new
-internal and short ID. A different, unsafe case exists when an unrelated loaded issue
-already owns the desired short ID: the current code reuses that issue internal ID and
-can overwrite its file rather than allocate a replacement.
-`tbd-0oz8` tracks this destructive import-collision defect as a release-safety blocker.
+If the desired short ID already has a mapping and the original source ID does not match
+an existing imported record, the incoming issue gets a new internal and short ID. This
+also covers an orphan mapping.
+The existing identity and its issue stay intact.
 
 Normal sync-merge collisions follow the separate deterministic repair in §2.6: the
 smallest ULID keeps the contested short ID and displaced ULIDs receive derived
@@ -5426,8 +5437,6 @@ tbd import --validate --beads-dir=.beads-disabled --verbose
 tbd sync
 ```
 
-Because of `tbd-lgtd`, retain an independent Beads backup and inspect validation output
-until the setup cutover is fail-closed.
 For a controlled explicit snapshot, initialize with `tbd init --prefix=<name>` and run
 `tbd import <file>`; explicit file import does not disable Beads.
 
@@ -5457,7 +5466,7 @@ For a controlled explicit snapshot, initialize with `tbd init --prefix=<name>` a
 | `bd compact` | `tbd compact` | 🔄 Future | Deferred |
 | `bd prime` | `tbd prime` | ⚡ Partial | No --mcp/--full flags; always outputs full context |
 | `bd diagnose` | `tbd doctor` | ✅ Partial | Subset of diagnostics |
-| Beads migration | `tbd setup --from-beads` | ✅ Partial | One working-tree JSONL source; see `tbd-lgtd` |
+| Beads migration | `tbd setup --from-beads` | ✅ Partial | One working-tree JSONL source; Beads is disabled only after successful import |
 | `bd import` | `tbd import <file>` | ✅ Partial | Explicit Beads-compatible JSONL into initialized tbd |
 | `bd export` | — | 🔄 Future | No current tbd export command |
 
@@ -5613,8 +5622,8 @@ compatibility:
    - Internal ID is ULID-based: `is-01hx5zzkbk...`
    - Short ID is preserved: `100`
    - Set `display.id_prefix: tbd` to keep exact same display format
-   - A collision can change the display ID; see the deterministic merge repair and the
-     `tbd-0oz8` import blocker
+   - A collision can change the display ID; see the deterministic merge repair (§2.6)
+     and import allocation (§5.1.3)
 
 2. **No daemon**: Background sync must be manual or cron-based
 
@@ -5770,8 +5779,7 @@ tbd sync
 There is no separate `setup beads --disable` preview or confirmation command.
 Setup renames the entire `.beads/` directory to `.beads-disabled/`; it does not move the
 other paths listed by older drafts of this design.
-Because `tbd-lgtd` allows that rename after an incomplete import, preserve an
-independent backup until the runtime fix ships.
+An import failure keeps `.beads/` active for a retry.
 
 ### 6.4 Installation and Agent Integration
 
@@ -6183,14 +6191,20 @@ A policy grant records the user’s explicit consent for a class of agent action
 project as a whole, so agents neither ask in every session nor act without consent.
 These are **user-settable preferences**, recorded as grants in `AGENTS.md` and changed
 with `tbd policy` — not hardcoded yes/no behavior an agent invents or a switch inside
-the CLI. The eight policies are `github-workflows`, `github-editing`, `github-merge`,
-`github-stacked-prs`, `subagents`, `pr-review-requirements`, `linear`, and
-`pr-delivery`. `tbd guidelines agent-policy-grants` is their single definition (values,
-recommendations, the recommended set, grant sources and precedence, block syntax, and
-setup questions); `src/lib/policy-grants.ts` implements it, and
+the CLI. The policies are `github-workflows`, `github-editing`, `github-merge`,
+`github-stacked-prs`, `subagents`, `pr-review-requirements`, `linear`, `pr-delivery`,
+and `decisions`. `tbd guidelines agent-policy-grants` is their single definition
+(values, recommendations, the recommended set, grant sources and precedence, block
+syntax, and setup questions); `src/lib/policy-grants.ts` implements it, and
 `tests/policy-grants-docs.test.ts` keeps the two in agreement.
 Grants are consent for agents, not switches inside tbd: no engine behavior, sync
 included, depends on a grant.
+
+**Decision authority.** `decisions` defaults to `ask`, which permits an agent to propose
+an answer. `tentative` permits provisional use by all dependents while sign-off is
+pending. `final` permits final sign-off on unassigned decisions.
+The named assignee retains final sign-off on assigned decisions.
+These values govern the agent workflow on f08 tasks and f09 decisions.
 
 **Merge authorization.** `github-merge` is a four-value ladder, most restrictive first:
 `never` (do not merge and do not ask; recorded only through `tbd policy set`),
@@ -6219,8 +6233,8 @@ merge, and changes no review requirement.
 
 **Recommended set.** “All recommended” is `github-workflows: granted`,
 `github-editing: granted`, `github-merge: confirm-session`,
-`github-stacked-prs: granted`, `subagents: granted`, and
-`pr-review-requirements: standard`. PR delivery and Linear are asked separately.
+`github-stacked-prs: granted`, `subagents: granted`, `pr-review-requirements: standard`,
+and `decisions: tentative`. PR delivery and Linear are asked separately.
 
 **The block.** Grants live in a policy block inside the generated tbd block in
 `AGENTS.md`, immediately before its end marker, so only this block differs between
@@ -6247,9 +6261,9 @@ Recorded 2026-09-17.
 `v=1` versions the block syntax; tbd neither reads nor rewrites a version it does not
 know. A grant line is a bullet, the policy name in backticks, a colon, and the value.
 A policy listed in the block is answered, whatever its value; a missing one is
-unanswered, and agents treat it as `not-granted`, with three exceptions (`confirm-every`
-for `github-merge`, `standard` for `pr-review-requirements`, and `ask` for
-`pr-delivery`). tbd writes known policies in the guideline’s order with canonical
+unanswered, and agents treat it as `not-granted`, with these exceptions: `confirm-every`
+for `github-merge`, `standard` for `pr-review-requirements`, and `ask` for `pr-delivery`
+and `decisions`. tbd writes known policies in the guideline’s order with canonical
 values, then unknown names as found, and regenerates the heading, paragraph, and
 `Recorded` date on every write.
 A missing marker, a malformed grant line, a duplicate policy, a block outside the tbd
@@ -7001,7 +7015,7 @@ This is sufficient for the `ready` command algorithm.
 | `bd doctor` | `tbd doctor` | ✅ Full | Health checks |
 | `bd doctor --fix` | `tbd doctor --fix` | ✅ Full | Backs up damaged worktrees before removal; refuses repair if backup fails |
 | `bd stats` | `tbd stats` | ✅ Full | Issue statistics |
-| Beads migration | `tbd setup --from-beads` | ⚠️ Current defect | One-source setup flow; see `tbd-lgtd` |
+| Beads migration | `tbd setup --from-beads` | ✅ Partial | One validated working-tree JSONL source |
 | `bd import` | `tbd import <file>` | ✅ Partial | Explicit Beads-compatible JSONL import |
 | `bd export` | *(not yet)* | ⏳ Future | Files are the format |
 | `bd config` | `tbd config` | ✅ Full | YAML config |
@@ -7203,7 +7217,7 @@ the file with `tbd import <file>`, and set a different prefix with
 | Dependencies | ⚠️ Partial | Only `blocks` type |
 | Sync | ✅ Full | Pull, push, status |
 | Maintenance | ✅ Full | Init, doctor, stats, config |
-| Import | ⚠️ Partial | Working-tree setup migration or explicit JSONL; no multi-source scan; see `tbd-lgtd` and `tbd-0oz8` |
+| Import | ⚠️ Partial | Working-tree setup migration or explicit JSONL; no multi-source scan |
 
 ### A.7 Deferred Features
 
@@ -7481,8 +7495,8 @@ The corrected mapping is persisted on the next save.
 Imports are idempotent only after a prior imported issue can be matched by its persisted
 `extensions.beads.original_id`. Independent first imports generate different ULIDs and
 can collide on their preserved short IDs.
-Explicit import also has the destructive occupied-ID defect tracked by `tbd-0oz8`
-(§5.1.3).
+When the desired short ID is already occupied locally, explicit import allocates a new
+one (§5.1.3).
 
 **Additional protection** (added in response to
 [#99](https://github.com/jlevy/tbd/issues/99)): `.tbd/.gitattributes` configures

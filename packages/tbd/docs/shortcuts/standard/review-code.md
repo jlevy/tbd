@@ -42,6 +42,7 @@ A standalone Markdown file works for any review.
 To include its contents in a review bead, use
 `tbd create "<title>" --type review --definition-file review.md`. Use `--definition -`
 for redirected input.
+On f08, omit `--type` to use a task with the same document options.
 To link an existing committed file, use `--definition-path <path>` instead.
 Use the supplied format if the user gives one.
 Preserve an existing document verbatim when the request is to store it.

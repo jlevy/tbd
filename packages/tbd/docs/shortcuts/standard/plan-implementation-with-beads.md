@@ -45,10 +45,13 @@ If unclear, ask the user if they want you to create a spec first using
    Include the options, recommendation and rationale, and accountable decider when
    known. Link the work that needs the answer.
    Keep the decision open when no answer has been chosen or approval must come first.
-   Use `tbd review request` on a usable tentative answer when the user has authorized
-   provisional use by all dependents.
-   For example, a prototype can proceed on a temporary file format while the release
-   bead depends on a separate approval for the public format.
+   Use `tbd review request` on a task only with authority for provisional use by all
+   dependents. On f09, `tbd create "<question>" --type decision` and
+   `tbd decide <id> --answer "…" --propose` record a structured proposal.
+   Before approving it, check `decisions` in `tbd policy show` and who is assigned final
+   sign-off. See `decide` in `tbd docs manual commands`. For example, a prototype can
+   proceed on a temporary file format while the release bead depends on a separate
+   approval for the public format.
 
 4. **Summarize the bead breakdown** for the user.
    Name PR boundaries separately from the beads: several beads may share one PR.
