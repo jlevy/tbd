@@ -51,8 +51,8 @@ Persist the whole definition as one merge value so offline edits cannot splice o
 with another branch.
 Preserve unfamiliar source values and keys on read, edit, and merge.
 An explicit request to read an unfamiliar source returns a diagnostic while the bead
-remains visible. Store inline text using the existing YAML serializer and preserve its
-Markdown verbatim.
+remains visible. Store inline text using the existing YAML serializer, with the text key
+before the source key so older f09 writers preserve trailing blank lines.
 
 The existing `review` lifecycle field tracks pending review of the bead’s work.
 Review kinds, findings, and dispositions already have a report format.
@@ -60,6 +60,18 @@ The handoff recipient can accept ownership through the ordinary assignee and del
 workflow. Neither use adds a persisted flag or lifecycle field.
 A decision’s `answer` and `approval` still determine which answer releases its
 dependents. Editing a linked rationale cannot change or approve the answer.
+
+### Common workflows
+
+| Storage | What the author does |
+| --- | --- |
+| Standalone | Save the review or handoff as a document and share its path. |
+| Linked bead | Run `tbd create "Review checkout changes" --type review --definition-path reviews/checkout.md`. |
+| Included in a bead | Run `tbd create "Checkout handoff" --type handoff --definition - < handoff.md`. |
+
+These paths also work for any other bead kind.
+Use `tbd show <id> --definition` to retrieve either bead-backed form.
+Linked documents can live anywhere in the tracked tree.
 
 ### Authoring and resolving the body
 
@@ -75,7 +87,8 @@ missing definition, unsupported source, or resolution failure.
 Ordinary show and JSON expose the stored metadata without loading linked files.
 
 On authoring a link, use the spec resolver’s matching rules against the selected tree.
-Try the literal path first, then a unique exact filename or path suffix under `docs/`.
+Try the repository-relative literal path first, then a unique exact filename or path
+suffix anywhere in the selected Git tree.
 Report ambiguity with the matching paths.
 Store the full repository-relative path.
 On subsequent reads, a moved or missing file produces a diagnostic and the caller can
@@ -93,8 +106,8 @@ or file is reported with its name.
 
 ### Workflow and sharing
 
-- Extend `review-github-pr`, `address-pr-review`, and `agent-handoff` to recognize
-  explicit requests for standalone, inline, or linked artifacts.
+- Extend `review-code`, `review-github-pr`, `address-pr-review`, and `agent-handoff` to
+  recognize explicit requests for standalone, inline, or linked artifacts.
   Route those requests from the bundled skill tiers and keep their default workflows.
 - Preserve review head and base SHAs, findings, dispositions, and trusted publication.
   A bead can hold a private review report or point to one.
