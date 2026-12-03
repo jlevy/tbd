@@ -32,6 +32,9 @@
  * against itself and pass no matter what it produced.
  */
 const CANDIDATE_FORMAT = 'f08';
+// Keep the last f08-only client as a refusal baseline even after npm's latest can read f09.
+const LAST_F08_ONLY_RELEASE = '0.12.1';
+const FIRST_F09_RELEASE = '0.13.0';
 
 /**
  * The generated integration format a candidate build stamps into AGENTS.md and the
@@ -341,7 +344,7 @@ async function snapshotIssueData(repository) {
   for (const relativeDir of ['issues', 'mappings']) {
     const directory = join(dataDir, relativeDir);
     for (const filename of (await readdir(directory)).sort()) {
-      snapshot[`${relativeDir}/${filename}`] = await readFile(join(directory, filename), 'utf8');
+      snapshot[`${relativeDir}/${filename}`] = await readFile(join(directory, filename), 'base64');
     }
   }
   return snapshot;
@@ -1360,6 +1363,114 @@ async function validatePreSplitSurfaceRefusal({
   );
 }
 
+/** Exercise a committed opt-in with the published f08 CLI in a separate local clone. */
+async function validateF09Activation({ baseline, candidate, root }) {
+  const label = 'f09-activation';
+  const repository = join(root, label);
+  const clone = join(root, `${label}-clone`);
+  const home = join(root, `${label}-home`);
+  await initializeRepository(repository);
+  await mkdir(home);
+
+  const init = await invokeCli(candidate, repository, home, ['init', '--prefix=qa']);
+  invariant(init.code === 0, `${label}: candidate init failed\n${init.stdout}\n${init.stderr}`);
+  const configPath = join(repository, '.tbd', 'config.yml');
+  invariant(
+    parseYaml(await readFile(configPath, 'utf8')).tbd_format === 'f08',
+    `${label}: expected f08 before opt-in`,
+  );
+  const seed = parseCliJson(
+    await invokeCli(baseline, repository, home, ['create', 'Written on f08', '--json']),
+    `${label}: published f08 create`,
+  );
+  await git(repository, 'add', '--all');
+  await git(repository, 'commit', '-m', 'Record f08 configuration');
+  const f08Commit = await git(repository, 'rev-parse', 'HEAD');
+  const dataWorktree = await worktreeDirectory(repository);
+  await git(dataWorktree, 'add', '--force', '.tbd/data-sync');
+  await git(dataWorktree, 'commit', '-m', 'Record the f08 bead and its mapping');
+  const original = await snapshotIssueData(repository);
+  const seedFile = `issues/${seed.internalId}.md`;
+  invariant(original[seedFile], `${label}: missing published client's seed file`);
+
+  const activation = await invokeCli(candidate, repository, home, [
+    'config',
+    'activate-format',
+    'f09',
+  ]);
+  invariant(
+    activation.code === 0,
+    `${label}: activation failed\n${activation.stdout}\n${activation.stderr}`,
+  );
+  const config = parseYaml(await readFile(configPath, 'utf8'));
+  invariant(
+    config.tbd_format === 'f09' && config.tbd_fallback_version === FIRST_F09_RELEASE,
+    `${label}: activation did not record f09 and its compatible fallback`,
+  );
+  const layout = parseYaml(await readFile(join(dirname(dataWorktree), 'layout.yml'), 'utf8'));
+  invariant(layout.tbd_format === 'f09', `${label}: activation did not stamp the shared layout`);
+  invariant(
+    isDeepStrictEqual(await snapshotIssueData(repository), original),
+    `${label}: activation rewrote f08 data`,
+  );
+  await git(repository, 'commit', '-m', 'Activate f09', '--', '.tbd/config.yml');
+
+  // Give the published client a populated f08 layout, then check out only the committed
+  // activation. The guard must work before any candidate has run in this clone.
+  await run('git', ['clone', repository, clone]);
+  await git(clone, 'config', 'user.name', 'tbd upgrade QA');
+  await git(clone, 'config', 'user.email', 'tbd-upgrade-qa@example.invalid');
+  await git(clone, 'config', 'commit.gpgSign', 'false');
+  await git(clone, 'checkout', '--detach', f08Commit);
+  const pull = await invokeCli(baseline, clone, home, ['sync', '--issues', '--pull']);
+  invariant(pull.code === 0, `${label}: published f08 pull failed\n${pull.stdout}\n${pull.stderr}`);
+  const before = await snapshotIssueData(clone);
+  invariant(before[seedFile] === original[seedFile], `${label}: clone lost the f08 bead`);
+  await git(clone, 'checkout', 'main');
+  const refused = await invokeCli(baseline, clone, home, [
+    'update',
+    seed.id,
+    '--title',
+    'Stale writer',
+  ]);
+  const output = refused.stdout + refused.stderr;
+  invariant(
+    refused.code !== 0 &&
+      output.includes("format 'f09'") &&
+      output.includes(`get-tbd@>=${FIRST_F09_RELEASE}`),
+    `${label}: published writer did not refuse with the required format and upgrade command\n${output}`,
+  );
+  invariant(
+    isDeepStrictEqual(await snapshotIssueData(clone), before),
+    `${label}: refused writer changed issue or mapping bytes`,
+  );
+  invariant(
+    (await repositoryStatus(clone)) === '',
+    `${label}: refused writer changed the checkout`,
+  );
+
+  const decision = parseCliJson(
+    await invokeCli(candidate, clone, home, [
+      'create',
+      'An opted-in decision',
+      '--type=decision',
+      '--json',
+    ]),
+    `${label}: candidate decision create in activated clone`,
+  );
+  const { front } = await readIssueFile(
+    join(await dataSyncDirectory(clone), 'issues', `${decision.internalId}.md`),
+  );
+  invariant(front.kind === 'decision', `${label}: candidate did not persist the f09 kind`);
+  invariant(
+    (await snapshotIssueData(clone))[seedFile] === original[seedFile],
+    `${label}: creating a decision changed the f08 bead`,
+  );
+  console.log(
+    `Packed f09 opt-in passed: ${LAST_F08_ONLY_RELEASE} refused the committed activation`,
+  );
+}
+
 async function validateOldClientConfigRoundTrip({
   baseline,
   baselineVersion,
@@ -2109,6 +2220,25 @@ try {
     candidateVersion,
     root: temporaryDir,
   });
+
+  let f08OnlyPackage = [configRoundTripPackage, sameFormatPackage].find(
+    (pkg) => pkg.manifest.version === LAST_F08_ONLY_RELEASE,
+  );
+  if (!f08OnlyPackage) {
+    const archiveDir = join(temporaryDir, 'f08-only-archive');
+    await mkdir(archiveDir);
+    await packPublished(archiveDir, LAST_F08_ONLY_RELEASE);
+    f08OnlyPackage = await extractPackage(
+      await findOnlyArchive(archiveDir),
+      join(temporaryDir, 'f08-only'),
+      dependencyTree,
+    );
+    invariant(
+      f08OnlyPackage.manifest.version === LAST_F08_ONLY_RELEASE,
+      'Unexpected f08-only baseline version',
+    );
+  }
+  await validateF09Activation({ baseline: f08OnlyPackage, candidate, root: temporaryDir });
 
   // The refusal proof runs against a pinned pre-split release. Reuse an already packed
   // baseline when one happens to be that version; while npm's `latest` is still pre-split

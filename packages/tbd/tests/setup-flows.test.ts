@@ -3,7 +3,7 @@
  * Tests fresh setup, beads migration, already initialized, and outside git repo scenarios.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtemp, rm, mkdir, writeFile, readFile, access, realpath, chmod } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -12,6 +12,12 @@ import { subprocessTestTimeout } from './test-helpers.js';
 import { CURRENT_FORMAT } from '../src/lib/tbd-format.js';
 import { AGENT_INTEGRATION_FORMAT } from '../src/lib/integration-paths.js';
 import { TBD_INSTALL_COMMAND } from '../src/lib/install-advice.js';
+import { refreshSetupConfig } from '../src/cli/commands/setup.js';
+import { PINNED_NPM_VERSION, VERSION } from '../src/cli/lib/version.js';
+import * as dataContext from '../src/cli/lib/data-context.js';
+import * as configFile from '../src/file/config.js';
+import * as commonDirLayout from '../src/file/common-dir-layout.js';
+import * as paths from '../src/lib/paths.js';
 
 const itUnix = process.platform === 'win32' ? it.skip : it;
 
@@ -1229,5 +1235,152 @@ describe('setup flows', { timeout: subprocessTestTimeout() }, () => {
         ),
       );
     });
+  });
+});
+
+describe('setup config writer serialization', () => {
+  let state: Awaited<ReturnType<typeof configFile.readConfigWithMigration>>;
+  let layoutFormat: string;
+  let locked: boolean;
+  let onAcquire: () => void;
+
+  beforeEach(() => {
+    state = {
+      config: {
+        tbd_format: 'f08',
+        tbd_version: VERSION,
+        tbd_fallback_version: PINNED_NPM_VERSION,
+        tbd_upgrades: [{ version: VERSION }],
+        sync: { branch: 'tbd-sync', remote: 'origin', storage: 'git-common-dir-v1' },
+        display: { id_prefix: 'test' },
+        settings: { auto_sync: false, doc_auto_sync_hours: 24, use_gh_cli: true },
+      },
+      migrated: false,
+      changes: [],
+      fromFormat: 'f08',
+    };
+    layoutFormat = 'f08';
+    locked = false;
+    onAcquire = () => undefined;
+    vi.spyOn(configFile, 'readConfigWithMigration').mockImplementation(async () =>
+      structuredClone(state),
+    );
+    vi.spyOn(paths, 'resolveSharedTbdPaths').mockResolvedValue({
+      sharedLayoutPath: '/fixture/common/tbd/layout.yml',
+    } as Awaited<ReturnType<typeof paths.resolveSharedTbdPaths>>);
+    vi.spyOn(commonDirLayout, 'readEffectiveFormat').mockImplementation(async () => layoutFormat);
+    vi.spyOn(commonDirLayout, 'withSharedDataSyncLock').mockImplementation(async (_root, fn) => {
+      expect(locked).toBe(false);
+      onAcquire();
+      locked = true;
+      try {
+        return await fn();
+      } finally {
+        locked = false;
+      }
+    });
+    vi.spyOn(configFile, 'writeConfig').mockImplementation(async (_root, config) => {
+      expect(locked).toBe(true);
+      state.config = structuredClone(config);
+    });
+    vi.spyOn(dataContext, 'prepareDataSyncContext').mockImplementation(async () => {
+      expect(locked).toBe(true);
+      state.migrated = false;
+      state.changes = [];
+      return {} as dataContext.TbdDataContext;
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('preserves activation and concurrent settings when applying --no-gh-cli', async () => {
+    // Only the flag needs a write at the probe; activation wins the lock first.
+    onAcquire = () => {
+      state.config.tbd_format = 'f09';
+      state.config.tbd_fallback_version = '0.13.0';
+      state.config.display.id_prefix = 'latest';
+      state.config.settings.doc_auto_sync_hours = 72;
+      layoutFormat = 'f09';
+    };
+
+    const result = await refreshSetupConfig('/fixture', { ghCli: false });
+
+    expect(configFile.writeConfig).toHaveBeenCalledOnce();
+    expect(result.config).toMatchObject({
+      tbd_format: 'f09',
+      tbd_fallback_version: '0.13.0',
+      display: { id_prefix: 'latest' },
+      settings: { doc_auto_sync_hours: 72, use_gh_cli: false },
+    });
+    expect(commonDirLayout.readEffectiveFormat).toHaveBeenCalledTimes(2);
+    expect(dataContext.prepareDataSyncContext).not.toHaveBeenCalled();
+  });
+
+  it('rechecks an advanced shared layout without activating an older checkout config', async () => {
+    state.config.tbd_version = '0.0.0';
+    onAcquire = () => {
+      layoutFormat = 'f09';
+    };
+
+    const result = await refreshSetupConfig('/fixture');
+
+    expect(result.config.tbd_format).toBe('f08');
+    expect(result.config.tbd_fallback_version).toBe('0.13.0');
+    expect(state.config.tbd_fallback_version).toBe('0.13.0');
+    expect(result.setupVersionChanged).toBe(true);
+  });
+
+  it('does not rewrite or report a version upgrade completed by another setup', async () => {
+    state.config.tbd_version = '0.0.0';
+    onAcquire = () => {
+      state.config.tbd_version = VERSION;
+    };
+
+    const result = await refreshSetupConfig('/fixture');
+
+    expect(result.configChanged).toBe(false);
+    expect(result.setupVersionChanged).toBe(false);
+    expect(configFile.writeConfig).not.toHaveBeenCalled();
+  });
+
+  it('leaves a no-op setup lock-free', async () => {
+    const result = await refreshSetupConfig('/fixture');
+
+    expect(result.configChanged).toBe(false);
+    expect(commonDirLayout.withSharedDataSyncLock).not.toHaveBeenCalled();
+    expect(configFile.writeConfig).not.toHaveBeenCalled();
+  });
+
+  it('previews migration, version and flag changes without a lock or write', async () => {
+    state.config.tbd_version = '0.0.0';
+    state.migrated = true;
+    state.changes = ['Updated tbd_format: f08'];
+    const before = structuredClone(state);
+
+    const result = await refreshSetupConfig('/fixture', { dryRun: true, ghCli: false });
+
+    expect(result).toMatchObject({ migrated: true, configChanged: true, ghCliChanged: true });
+    expect(state).toEqual(before);
+    expect(commonDirLayout.withSharedDataSyncLock).not.toHaveBeenCalled();
+    expect(dataContext.prepareDataSyncContext).not.toHaveBeenCalled();
+    expect(configFile.writeConfig).not.toHaveBeenCalled();
+  });
+
+  it('prepares migration inside the existing lock and retains its notices', async () => {
+    state.config.tbd_version = '0.0.0';
+    state.migrated = true;
+    state.changes = ['Updated tbd_format: f08'];
+
+    const result = await refreshSetupConfig('/fixture');
+
+    expect(commonDirLayout.withSharedDataSyncLock).toHaveBeenCalledOnce();
+    expect(dataContext.prepareDataSyncContext).toHaveBeenCalledOnce();
+    expect(configFile.writeConfig).toHaveBeenCalledOnce();
+    expect(result.migrated).toBe(true);
+    expect(result.changes).toEqual(['Updated tbd_format: f08']);
+    expect(result.config.tbd_version).toBe(VERSION);
+    expect(locked).toBe(false);
   });
 });

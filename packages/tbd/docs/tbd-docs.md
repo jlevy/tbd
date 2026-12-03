@@ -634,11 +634,12 @@ permits final sign-off on an unassigned decision.
 Assignment reserves final sign-off for the assignee.
 The user can authorize a particular action for the current task.
 
-Release A keeps new and automatically migrated repositories on f08. Use an ordinary task
-there: put the proposal in its description or notes and leave it open while approval is
-needed. Run `tbd review request <id>` only with authority for provisional use by all
-dependents. A dependent that requires final sign-off needs a separate open approval
-blocker if other work can proceed provisionally.
+New and automatically migrated repositories use f08 by default.
+Use an ordinary task there: put the proposal in its description or notes and leave it
+open while approval is needed.
+Run `tbd review request <id>` only with authority for provisional use by all dependents.
+A dependent that requires final sign-off needs a separate open approval blocker if other
+work can proceed provisionally.
 
 ### Bulk operations and the output contract
 
@@ -1985,7 +1986,30 @@ Correct the cause and rerun `tbd setup --from-beads`. It does not remove
 `.beads-hooks/`, Cursor rules, Claude settings, or Beads text in `AGENTS.md`; review
 those separately. The old positional `tbd setup beads` command does not exist.
 
-### Bead Documents
+### Activate f09 Bead Kinds
+
+tbd v0.13.0 reads f08 and f09. When the repository is ready to use dedicated `decision`,
+`review`, or `handoff` beads, upgrade all people, agents and CI that use its bead store.
+Then run:
+
+```sh
+tbd --dry-run config activate-format f09
+tbd config activate-format f09
+```
+
+Activation changes repository metadata and preserves existing bead files.
+Commit and share the resulting `.tbd/config.yml` before publishing new-kind beads on
+`tbd-sync`. Make sure active branches receive the marker.
+An old client that sees it will stop with upgrade advice.
+Clones on older branches still need a compatible client because they can fetch shared
+bead data before seeing the marker.
+
+Use `tbd config get tbd_format --effective` to check the checkout and shared clone.
+An installed compatible binary can run right away.
+A generated launcher that must download a newer package follows the usual package-age
+rule.
+
+## Bead Documents
 
 A review or handoff can stay in an ordinary standalone document.
 When you want a bead ID for the record, choose how it carries the document.
@@ -2026,8 +2050,8 @@ It reads the invoking checkout’s committed `HEAD` by default.
 Fetch separately when the local copy of a branch needs updating.
 Link targets and included text have a 1 MiB limit.
 
-The `review` and `handoff` kinds require f09. During the f08 rollout an ordinary bead
-can still carry a definition, and standalone documents work as usual.
+The `review` and `handoff` kinds require f09. On f08 an ordinary bead can still carry a
+definition, and standalone documents work as usual.
 Included text syncs to collaborators with bead-store access.
 The definition and the linked bytes stay out of tracker descriptions.
 A review bead holds an artifact.

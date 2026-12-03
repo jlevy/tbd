@@ -1646,7 +1646,16 @@ than dropping them.
   - Typed CLI input (`create --type`, `update --type`, `update --from-file` frontmatter)
     is validated against `KNOWN_KINDS` with `KnownIssueKind`, so a typo cannot mint a
     kind.
-  - Writing a kind outside the f08 set requires a repository on f09 or later
+  - Writing a kind outside the f08 set requires a repository on f09 or later.
+    In v0.13.0, `tbd config activate-format f09` stamps the shared local layout before
+    writing the tracked checkout config and its compatible fallback.
+    It preserves every existing bead and leaves automatic setup targeting f08.
+    Distribute the tracked config and upgrade the clients before sharing new kinds.
+  - New labels can use f09 when the default lifecycle and dependency behavior are safe
+    for an older f09 client.
+    Add optional descriptive fields only when older supported writers preserve them on
+    all write paths. Changes to approval, blocking or preservation rules need a guard
+    supported by older clients or a new format boundary.
     (`kindAllowedOnFormat` in `lib/tbd-format.ts`), because an f08 client parses `kind`
     as a closed enum and skips a bead it cannot parse.
     `F08_KINDS` there is a frozen copy of that enum, separate from `KNOWN_KINDS`.

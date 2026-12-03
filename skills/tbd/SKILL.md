@@ -394,8 +394,10 @@ Follow `tbd shortcut agent-handoff` or `tbd shortcut review-code` for the workfl
 By default, record a decision in a bead when operator input or further review is likely
 to matter, even if the analysis or implementation can finish first.
 Use a task by default.
-On a repository already stamped f09, `tbd create "<question>" --type decision` creates a
-structured decision.
+On f09, `tbd create "<question>" --type decision` creates a structured decision.
+To enable f09, first coordinate the client upgrade with the user.
+Run `tbd config activate-format f09` when authorized, then share the config change
+before publishing any new-kind beads.
 Record the question, what is at stake, the recommendation or tentative answer and
 rationale, and who should decide when known.
 Link any work that needs the answer.

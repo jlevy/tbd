@@ -28,15 +28,18 @@
  * 1. Add entry to FORMAT_HISTORY with detailed description
  * 2. Implement migrate_fXX_to_fYY() function
  * 3. Add case to migrateToLatest()
- * 4. Update READABLE_FORMAT, then CURRENT_FORMAT in a later release (see below)
+ * 4. Update READABLE_FORMAT; keep explicit activation separate from CURRENT_FORMAT
  * 5. Add tests for the migration path
  *
- * A NEW FORMAT SHIPS IN TWO RELEASES:
- * The published fallback pin (package.json config.tbdFallbackVersion) must read
- * CURRENT_FORMAT, and the pin must itself be published and past the 14-day cool-off.
- * So the release that introduces a format raises only READABLE_FORMAT; a later release
- * moves CURRENT_FORMAT and re-pins the fallback to the first. Between the two, no
- * repository migrates to the new format and none is created on it.
+ * EXPLICIT ACTIVATION AND AUTOMATIC MIGRATION:
+ * v0.13.0 reads f09 and offers `tbd config activate-format f09` as a deliberate opt-in.
+ * CURRENT_FORMAT stays f08: ordinary setup and fresh independent repositories stay on
+ * f08, while an already activated clone retains its f09 shared fence. Activation records
+ * the exact minimum compatible fallback and does not bypass its publication cool-off.
+ * Universal automatic migration is a separate decision: the published fallback pin
+ * (package.json config.tbdFallbackVersion) must read CURRENT_FORMAT and be past the
+ * 14-day cool-off before CURRENT_FORMAT can advance. That automatic rollout therefore
+ * needs a later release; explicit per-repository activation does not.
  *
  * FORWARD COMPATIBILITY POLICY:
  * As of f07 ConfigSchema preserves unknown top-level keys, so a config block added by
@@ -65,8 +68,9 @@ import { EXACT_RELEASE, tbdUpgradeAdvice } from './install-advice.js';
 // =============================================================================
 
 /**
- * Migration target and fresh-repository default: the format ordinary setup and first
- * write bring a repository to, and the one a new repository starts on.
+ * Ordinary migration target and fresh independent repository default. Explicit format
+ * activation can opt a repository into a newer readable format without advancing this.
+ * Newly initialized checkouts in an activated clone inherit its existing shared fence.
  * Bump this ONLY for breaking changes that require migration, and only once a
  * published release whose READABLE_FORMAT includes it can serve as the fallback pin.
  */
@@ -213,7 +217,9 @@ export const FORMAT_HISTORY = {
       'Writing decision, review, or handoff kinds requires f09; ordinary f08 beads can carry review state or a definition',
     ],
     migration:
-      'Metadata-only: stamps tbd_format f09 and rewrites no issue file. The bump exists ' +
+      'Explicit opt-in with `tbd config activate-format f09`: stamps the shared layout ' +
+      'before tracked config, records a compatible exact fallback, and rewrites no issue ' +
+      'file. Ordinary setup keeps its f08 target. The bump exists ' +
       'to fence f08 clients out: they parse kind as a closed enum and silently skip a ' +
       'bead whose kind they do not know, so its blocks edges vanish and the work it ' +
       'gates looks ready. An f08 client refuses an f09 repository instead. Revert: ' +
@@ -259,8 +265,9 @@ export function kindFormatMessage(kind: string, format: string): string {
   return (
     `Kind '${kind}' needs repository format ${OPEN_KIND_FORMAT} or later; this repository is ` +
     `on ${format}, whose older clients silently drop beads with kinds they do not know. ` +
-    `Until a tbd release moves repositories to ${OPEN_KIND_FORMAT}, track it with a known ` +
-    `kind such as task.`
+    `Upgrade people, agents, and CI to get-tbd ${FORMAT_HISTORY[OPEN_KIND_FORMAT].introduced} or ` +
+    `newer, then run \`tbd config activate-format ${OPEN_KIND_FORMAT}\` and commit/share ` +
+    `.tbd/config.yml before publishing new kinds. Until then, use a known kind such as task.`
   );
 }
 

@@ -330,34 +330,38 @@ invalidates it: rerun the applicable package and downstream proofs before taggin
 **If the release changes a repository format** (`READABLE_FORMAT` or `CURRENT_FORMAT` in
 [`tbd-format.ts`](../packages/tbd/src/lib/tbd-format.ts) differs from the last release):
 
-A new format ships in two releases.
-The first raises only `READABLE_FORMAT`: it reads the format, but no repository migrates
-to it and none is created on it.
-A later release moves `CURRENT_FORMAT`, the migration target, and re-pins the fallback
-to the first.
+Distinguish optional activation from an automatic migration.
+v0.13.0 ships f09 reading and per-repository activation together.
+Its automatic target and built-in launcher fallback still cover f08, so existing
+repositories can upgrade the CLI without enabling new kind values.
+An automatic migration requires an already published, age-eligible fallback that can
+read the new target.
 
 For either change:
 
 - Update and run `tests/cli-format-compatibility.tryscript.md`. Its goldens name the
   readable ceiling, and it checks that a repository on a newer format fails closed.
-- State in the CHANGELOG section which repository formats the release reads and which
-  one it migrates repositories to.
+- State which formats the release reads, which format it uses automatically, and how a
+  repository can activate an optional format.
 
 If `READABLE_FORMAT` changed:
 
-- Confirm the version stamp: the new format’s `introduced` in `FORMAT_HISTORY` must be
-  the version being released, and that version must read `READABLE_FORMAT`. Setup and
-  doctor derive the fallback pin from these stamps, so a wrong stamp makes setup record
-  a release that does not exist or cannot read the repository:
+- Confirm that the format’s `introduced` in `FORMAT_HISTORY` is the version being
+  released and that the version reads the format.
+  Activation, setup, and doctor use these stamps to select a compatible fallback.
 
   ```bash
   pnpm exec tsx -e "import { supportedFormatForVersion, READABLE_FORMAT } from './packages/tbd/src/lib/tbd-format.ts'; console.log(supportedFormatForVersion('X.X.X'), READABLE_FORMAT);"
   # Both values must match.
   ```
 
-- There is no migration step.
-  Unless `CURRENT_FORMAT` changed too, nothing is stamped, and the steps below do not
-  apply.
+- For optional activation, verify ordinary setup stays on the prior default, existing
+  bead files survive byte for byte, an upgraded client can create a new-kind bead, and a
+  released old client stops with upgrade advice after observing the marker.
+
+- Publish the reader before activating the format in any shared repository.
+  A repository can activate as soon as its people, agents and automation have a
+  compatible binary. The package-age rule still applies to automatic installation.
 
 If `CURRENT_FORMAT` changed:
 
@@ -367,9 +371,8 @@ If `CURRENT_FORMAT` changed:
 - Lead the CHANGELOG section with an upgrade note: every machine working in a repository
   must upgrade, because older clients fail closed once a repository is stamped.
 - **Do not commit a stamped `.tbd/config.yml` to this repository before the release is
-  on npm.** Running the dev build stamps it as a side effect (the test suite runs
-  `setup --auto` here), so check `git status` and revert `.tbd/config.yml`, `AGENTS.md`,
-  `.claude/`, `.agents/`, and `.codex/` before committing.
+  on npm.** An automatic migration can stamp it when a dev build runs setup.
+  Check the diff for unintended stamps and generated changes before committing.
   Stamping early locks out every agent session that installs `get-tbd@latest` at
   startup, and the upgrade it tells them to run does not exist yet.
 - After the release publishes, upgrade and run `tbd setup --auto` here, then commit that

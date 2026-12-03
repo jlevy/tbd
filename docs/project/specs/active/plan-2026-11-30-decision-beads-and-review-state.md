@@ -11,9 +11,8 @@ category: general
 **Author:** Drafted with Claude Code for review
 
 **Status:** The review lifecycle, structured decisions and agent consent policy are
-implemented for Release A. Release A keeps setup and automatic migration on f08.
-Already-stamped f09 repositories can author decisions.
-Release B and the pilot remain separate milestones.
+implemented for v0.13.0. Setup and automatic migration target f08. Repositories can
+activate f09 in v0.13.0. The decision pilot remains a separate milestone.
 
 ## Overview
 
@@ -142,7 +141,7 @@ Phase 1 replaces them with one registry.
   A review-aware reader ignores pending review on a record already closed by an older
   client. If an older client closes and reopens before an upgrade, the surviving review
   field can still look like an intentional pending review.
-- In clients released before Release A, `kind` is a closed `z.enum`. Such a client that
+- In clients released before v0.13.0, `kind` is a closed `z.enum`. Such a client that
   reads `kind: decision` fails to parse the file, warns, and skips it (`listIssues` in
   `file/storage.ts`). The bead disappears for that client along with its `blocks` edges,
   so the work it gates looks ready.
@@ -503,9 +502,8 @@ dependency; each layer builds and passes tests on its own.
 
 ### Phase 2: Decisions (format bump)
 
-- [x] **Layer 2 (Release A content):** f09 readable while the migration target stays
-  f08; open-valued `kind` with tolerant consumers; the native-comments candidate
-  renumbered to f10 (`tbd-q0od`).
+- [x] **Layer 2:** f09 readable while the migration target stays f08; open-valued `kind`
+  with tolerant consumers; the native-comments candidate renumbered to f10 (`tbd-q0od`).
 - [x] **Layer 3:** `decision` in `KNOWN_KINDS` and the trait table; `answer` and
   `approval`; the approval rule in `blockerReleases`; approval cleared in
   `recordReviewTransition` and written by `approveDecisionRelease` on CLI release
@@ -521,13 +519,12 @@ dependency; each layer builds and passes tests on its own.
   design and prime references, and the decision kind in the skill as an option on f09
   repositories; regenerated skill copies (`tbd-bhor`). The skill’s default
   recommendation stays the task-bead convention until the pilot.
-- [ ] **Release B:** at least 14 days after Release A is published, move
-  `CURRENT_FORMAT` to f09, re-pin `tbdFallbackVersion` to Release A, add the
-  old-client-fails-closed case to the format compatibility tryscript, and stamp this
-  repository (`tbd-m16t`).
-- [ ] **Pilot:** convert Q15–Q20 (with Q20a–f as child decisions), `tbd-9cf9`,
-  `tbd-u25v`, and `tbd-b7cy`, recording the “Lean” choices as proposed answers
-  (`tbd-bwvs`).
+- [ ] **Optional activation in v0.13.0:** support `tbd config activate-format f09` with
+  preservation of existing beads and clear upgrade advice, and verify a released old
+  reader after the committed stamp (`tbd-kcds`).
+- [ ] **Pilot:** after this repository opts in, use the next new decision questions to
+  exercise structured decisions (`tbd-bwvs`). Keep Q15–Q20, their children, and other
+  existing beads in their current kinds.
 
 ## Testing Strategy
 
@@ -547,25 +544,21 @@ dependency; each layer builds and passes tests on its own.
 - **Tracker:** a pulled Done on a decision does not release its dependents.
 - **Compatibility:** Exercise an older f08 client’s ordinary edits and sync on a pending
   bead, and verify a review-aware client can still read a bead closed by the older
-  client. At Release B, verify f08 fails closed on the bumped repository
-  (`tests/cli-format-compatibility.tryscript.md`).
+  client. Exercise a published f08 binary against a committed f09 activation in the
+  packed upgrade proof.
 - **Web:** Filter and stats tests alongside the existing `web-*` and board tests.
 
 ## Rollout Plan
 
 - Phase 1 ships in a normal release; the fields are additive under f08.
-- **Release A** ships layers 2–5: f09 is readable, but the migration target and the
-  fresh-repository default stay f08. Repositories already stamped f09 can create
-  decisions. Others use the task convention and stay on f08. `tests/tbd-format.test.ts`
-  requires the published `tbdFallbackVersion` to read `CURRENT_FORMAT`, which is why the
-  target cannot move in the same release.
-- **Release B** moves the target to f09 once Release A has been published for at least
-  14 days (the package-age rule in `SUPPLY-CHAIN-SECURITY.md`) and pins the fallback to
-  it. Follow `docs/tbd-format-versioning.md`: publish the client before any repository is
-  stamped.
-- Pilot the decision kind on this repository’s existing decision records before teaching
-  the shipped shortcuts to use `tbd decide` by default.
-  Release A documents the kind as available on f09 repositories; the default in
+- **v0.13.0** ships layers 2–5 and optional f09 activation together.
+  Upgrade the clients, activate the repository, and distribute the tracked config before
+  the first new-kind bead is published.
+  The automatic target stays on f08. Follow
+  [Optional f09 Repository Activation](plan-2026-12-03-f09-repository-activation.md).
+- Pilot the decision kind on new decisions in this repository before teaching the
+  shipped shortcuts to use `tbd decide` by default.
+  v0.13.0 documents the kind as available on f09 repositories; the default in
   `plan-implementation-with-beads` and the skill’s Record Key Decisions section changes
   after the pilot reports.
 

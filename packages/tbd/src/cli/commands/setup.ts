@@ -26,6 +26,7 @@ import { CLIError } from '../lib/errors.js';
 import { loadSkillContent, runPrime } from './prime.js';
 import { readBeadsImportFile, runImport } from './import.js';
 import { CURRENT_FORMAT } from '../../lib/tbd-format.js';
+import type { Config } from '../../lib/types.js';
 import { insertAfterFrontmatter, normalizeLineEndings } from '../../utils/markdown-utils.js';
 import { pathExists } from '../../utils/file-utils.js';
 import { ensureGitignorePatterns } from '../../utils/gitignore-utils.js';
@@ -88,7 +89,7 @@ import {
   readEffectiveFormat,
   withSharedDataSyncLock,
 } from '../../file/common-dir-layout.js';
-import { previewDataSyncContext, withDataSyncContext } from '../lib/data-context.js';
+import { prepareDataSyncContext, previewDataSyncContext } from '../lib/data-context.js';
 import {
   ManagedArtifactTargetError,
   SetupHardStopError,
@@ -2311,6 +2312,70 @@ interface SetupDefaultOptions {
   policies?: string;
 }
 
+interface SetupConfigUpdate {
+  config: Config;
+  migrated: boolean;
+  changes: string[];
+  previousVersion: string;
+  setupVersionChanged: boolean;
+  fallbackVersionChanged: boolean;
+  ghCliChanged: boolean;
+  configChanged: boolean;
+}
+
+/**
+ * Refresh setup metadata without overwriting a concurrent config or format update.
+ * Dry runs and unchanged configs only inspect; every write re-reads config and the
+ * effective shared layout while holding the same writer lock as format activation.
+ */
+export async function refreshSetupConfig(
+  tbdRoot: string,
+  options: { dryRun?: boolean; ghCli?: boolean } = {},
+): Promise<SetupConfigUpdate> {
+  const inspect = async () => {
+    const { config, migrated, changes } = await readConfigWithMigration(tbdRoot);
+    const { sharedLayoutPath } = await resolveSharedTbdPaths(tbdRoot);
+    const stamped = stampSetupVersion(config, {
+      effectiveFormat: await readEffectiveFormat(sharedLayoutPath, config),
+      version: VERSION,
+      fallbackVersion: PINNED_NPM_VERSION,
+    });
+    const ghCliChanged = options.ghCli === false && config.settings.use_gh_cli !== false;
+    return {
+      config: ghCliChanged
+        ? { ...stamped, settings: { ...stamped.settings, use_gh_cli: false } }
+        : stamped,
+      migrated,
+      changes,
+      previousVersion: config.tbd_version ?? 'unknown',
+      setupVersionChanged:
+        config.tbd_version !== VERSION || config.tbd_upgrades.at(-1)?.version !== VERSION,
+      fallbackVersionChanged: stamped.tbd_fallback_version !== config.tbd_fallback_version,
+      ghCliChanged,
+      configChanged: stamped !== config || ghCliChanged,
+    };
+  };
+
+  const preview = await inspect();
+  if (options.dryRun || (!preview.migrated && !preview.configChanged)) {
+    return preview;
+  }
+
+  return withSharedDataSyncLock(tbdRoot, async () => {
+    let update = await inspect();
+    if (update.migrated) {
+      // The lock is already held: prepare directly instead of nesting a context lock.
+      // This preserves migration, shared-layout preparation, and migration notices.
+      await prepareDataSyncContext(tbdRoot);
+      update = { ...(await inspect()), migrated: true, changes: update.changes };
+    }
+    if (update.configChanged) {
+      await writeConfig(tbdRoot, update.config);
+    }
+    return update;
+  });
+}
+
 /**
  * Default handler for `tbd setup --auto`.
  *
@@ -2381,40 +2446,19 @@ class SetupDefaultHandler extends BaseCommand {
       // Explicit migration retries the import before retiring the still-active source.
       await this.handleBeadsMigration(projectDir, isAutoMode, options, true);
     } else if (hasTbd) {
-      // Already initialized flow - check for migrations
-      const { config, migrated, changes } = await readConfigWithMigration(projectDir);
-      const previousVersion = config.tbd_version ?? 'unknown';
+      const update = await refreshSetupConfig(projectDir, {
+        dryRun: this.ctx.dryRun,
+        ghCli: options.ghCli,
+      });
+      const { config, migrated, changes, setupVersionChanged, ghCliChanged } = update;
       console.log(`  ${colors.success('✓')} tbd initialized (prefix: ${config.display.id_prefix})`);
 
-      // Apply --no-gh-cli flag to config if specified
-      let ghCliChanged = false;
-      if (options.ghCli === false && config.settings.use_gh_cli) {
-        config.settings.use_gh_cli = false;
-        ghCliChanged = true;
-      }
-
-      // Stamp the version that ran this setup: refresh tbd_version and append to the
-      // upgrade history when the version changed (dedupe keeps re-runs quiet). Runs on
-      // every setup, including same-format upgrades where no migration fires.
-      const setupVersionChanged =
-        config.tbd_version !== VERSION || config.tbd_upgrades.at(-1)?.version !== VERSION;
-      const { sharedLayoutPath } = await resolveSharedTbdPaths(projectDir);
-      const stamped = stampSetupVersion(config, {
-        effectiveFormat: await readEffectiveFormat(sharedLayoutPath, config),
-        version: VERSION,
-        fallbackVersion: PINNED_NPM_VERSION,
-      });
-      // The stamp may keep the recorded pin or record one that reads the repository's
-      // format rather than this build's, so compare against what it wrote.
-      const fallbackVersionChanged = stamped.tbd_fallback_version !== config.tbd_fallback_version;
-      const configStamped = stamped !== config;
-
       if (this.ctx.dryRun) {
-        if (migrated || configStamped || ghCliChanged) {
+        if (migrated || update.configChanged) {
           this.output.dryRun('Would update .tbd/config.yml', {
             migrated,
             version: VERSION,
-            fallbackVersion: stamped.tbd_fallback_version,
+            fallbackVersion: config.tbd_fallback_version,
             ghCliChanged,
           });
         }
@@ -2423,35 +2467,28 @@ class SetupDefaultHandler extends BaseCommand {
             console.log(`      ${colors.dim(change)}`);
           }
         }
-      } else if (migrated) {
-        // Initialize the shared common-dir layout under the data-sync lock.
-        // prepareDataSyncContext also persists the migrated config to disk, so
-        // we don't need a separate writeConfig() for the migration itself.
-        await withDataSyncContext(projectDir, { lock: true }, async () => undefined);
-        console.log(`  ${colors.success('✓')} Config migrated to latest format`);
-        for (const change of changes) {
-          console.log(`      ${colors.dim(change)}`);
+      } else {
+        if (migrated) {
+          console.log(`  ${colors.success('✓')} Config migrated to latest format`);
+          for (const change of changes) {
+            console.log(`      ${colors.dim(change)}`);
+          }
         }
-      }
-
-      // Persist the version stamp and any flag changes (e.g., --no-gh-cli) as a single
-      // explicit write. When migrated, this supersedes the data-context write above with
-      // the stamped config (the migration notice has already fired).
-      if (!this.ctx.dryRun && (configStamped || ghCliChanged)) {
-        await writeConfig(projectDir, stamped);
-        if (setupVersionChanged) {
-          console.log(
-            `  ${colors.success('✓')} Recorded tbd setup version ${previousVersion} → ${VERSION}`,
-          );
-          console.log(colors.dim('      Review and commit the generated repository changes.'));
-        } else if (fallbackVersionChanged) {
-          console.log(
-            `  ${colors.success('✓')} Configured exact tbd fallback ${stamped.tbd_fallback_version}`,
-          );
-          console.log(colors.dim('      Review and commit the generated repository changes.'));
-        }
-        if (ghCliChanged) {
-          console.log(`  ${colors.success('✓')} Disabled gh CLI auto-setup`);
+        if (update.configChanged) {
+          if (setupVersionChanged) {
+            console.log(
+              `  ${colors.success('✓')} Recorded tbd setup version ${update.previousVersion} → ${VERSION}`,
+            );
+            console.log(colors.dim('      Review and commit the generated repository changes.'));
+          } else if (update.fallbackVersionChanged) {
+            console.log(
+              `  ${colors.success('✓')} Configured exact tbd fallback ${config.tbd_fallback_version}`,
+            );
+            console.log(colors.dim('      Review and commit the generated repository changes.'));
+          }
+          if (ghCliChanged) {
+            console.log(`  ${colors.success('✓')} Disabled gh CLI auto-setup`);
+          }
         }
       }
 
@@ -2647,9 +2684,7 @@ class SetupDefaultHandler extends BaseCommand {
 
     // Apply --no-gh-cli flag to newly created config
     if (options.ghCli === false) {
-      const config = await readConfig(cwd);
-      config.settings.use_gh_cli = false;
-      await writeConfig(cwd, config);
+      await refreshSetupConfig(cwd, { ghCli: false });
       console.log(`  ${colors.success('✓')} Disabled gh CLI auto-setup`);
     }
 
@@ -2748,9 +2783,7 @@ class SetupDefaultHandler extends BaseCommand {
 
     // Apply --no-gh-cli flag to newly created config
     if (options.ghCli === false) {
-      const config = await readConfig(cwd);
-      config.settings.use_gh_cli = false;
-      await writeConfig(cwd, config);
+      await refreshSetupConfig(cwd, { ghCli: false });
       console.log(`  ${colors.success('✓')} Disabled gh CLI auto-setup`);
     }
 

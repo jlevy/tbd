@@ -131,9 +131,9 @@ export async function initConfig(
  * The fallback pin setup records for a repository on `format`: a release that reads it.
  *
  * 1. A recorded pin newer than this build's is kept while it reads the format, so a
- *    working pin is never lowered. Release B pins the first release to read f09, and a
- *    later run of Release A's setup, whose built-in pin predates f09, must not put a
- *    release back that refuses the repository.
+ *    working pin is never lowered. An explicitly activated f09 repository records a
+ *    compatible pin; later setup whose built-in pin predates f09 must not put a release
+ *    back that refuses the repository.
  * 2. Otherwise this build's pin, when it reads the format: the ordinary case, since a
  *    release's pin reads its CURRENT_FORMAT.
  * 3. Otherwise neither pin reads the format. That happens on a readable format above

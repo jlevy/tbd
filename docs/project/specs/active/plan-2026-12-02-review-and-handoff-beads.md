@@ -8,7 +8,7 @@ status: implemented
 
 **Date:** 2026-12-02
 
-**Status:** Implemented for Release A. The named kinds require an f09 repository.
+**Status:** Implemented for v0.13.0. The named kinds require an f09 repository.
 Standalone documents and definitions on ordinary tasks work on f08.
 
 ## Overview
@@ -142,9 +142,9 @@ or file is reported with its name.
 
 ## Rollout
 
-Release A supports the named kinds on repositories already stamped f09. New repositories
-and automatic migrations stay on f08 until Release B. Use a task on f08 when a report
-needs a bead ID. Existing documents and beads need no backfill.
+Repositories can activate f09 explicitly in v0.13.0 after their clients upgrade.
+Fresh setup and automatic migrations target f08. Use a task on f08 when a report needs a
+bead ID. Activation preserves existing documents and beads.
 A linked definition follows committed content.
 `--definition-file` can include any local draft, including an uncommitted one.
 Standalone reports follow the workflow’s existing location or the user’s chosen path.

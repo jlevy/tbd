@@ -167,11 +167,11 @@ Tests generate f101 surfaces in isolated repositories during preparation.
 f09 changes a bead’s `kind` from a closed enum to any nonempty string, so a new kind
 label can be added without another bump
 ([decision beads plan](project/specs/active/plan-2026-11-30-decision-beads-and-review-state.md)).
-Release B makes it the automatic setup target for every repository.
-The bump is a stamp; no bead file is rewritten.
-A client that reads f09 reads and merges any nonempty kind on every format; the format
-gates only writing. A kind outside the f08 set is written only to an f09 repository
-(`kindAllowedOnFormat`), and typed CLI input is validated against `KNOWN_KINDS`.
+tbd v0.13.0 reads f09 and lets an initialized repository activate it explicitly.
+Fresh setup and automatic migration target f08. Activation stamps repository metadata
+and preserves existing bead files byte for byte.
+Clients that support f09 read and merge any nonempty kind.
+Writing a kind outside the f08 set requires f09, and typed CLI input uses `KNOWN_KINDS`.
 
 It is required because an f08 client reads `kind` as a closed enum and silently skips a
 bead whose kind it does not know: one warning, exit status zero, and the bead disappears
@@ -191,35 +191,56 @@ So upgrade every machine that writes beads to a release that reads f09 before
 `decision`, `review`, or `handoff` beads are created, and treat the stamp as a guard for
 each clone, not a lock over the repository.
 
-**A clone ahead of its branch.** Within one clone, the layout can be ahead of a branch’s
-config: the clone was stamped f09 while a branch checked out later still says f08. That
-state is consistent, because the clone’s shared data has moved on, so a client that
-reads both formats runs in it without error (`isLayoutAheadOfConfig`). Neither a write
-nor `tbd doctor --fix` lowers the layout, which would remove the clone’s fence.
-Setup does not lower a recorded fallback pin that reads the format either, since it may
-name the only release that does.
-A pin that cannot read the format is replaced: with the running release’s built-in pin
-(`tbdFallbackVersion`) when that one reads it, and otherwise with the earliest release
-that does, its `introduced` stamp in `FORMAT_HISTORY` (`stampSetupVersion` in
-`packages/tbd/src/file/config.ts`). The second case is a repository that a write-path
-migration stamped f09, which does not refresh the pin, set up again by Release A.
-Doctor’s launcher check reads the same stamps, so `tbd setup --auto` clears its warning.
+### Activate f09
 
-The readable ceiling and the migration target are separate constants in
-`packages/tbd/src/lib/tbd-format.ts`, and f09 ships in two releases:
+Before publishing a new-kind bead, upgrade every client that uses the repository’s bead
+store, including agents, CI and other worktrees or clones.
+Use a published f09-capable tbd, starting with v0.13.0. An installed compatible binary
+works immediately. The launcher’s registry fallback uses the package-age rule, so each
+client needs an eligible version or a user-approved exception if it must install a newly
+published release.
 
-1. **Release A** raises `READABLE_FORMAT` to f09 while `CURRENT_FORMAT`, the migration
-   target and fresh-repository default, stays f08. It opens and preserves an f09
-   repository and never migrates one down.
-   `decision`, `review`, and `handoff` can be authored on an already-stamped f09
-   repository. On f08, use an ordinary task for a decision or attach a review or handoff
-   definition to it.
-2. **Release B**, once Release A has been published for at least 14 days, moves
-   `CURRENT_FORMAT` to f09 and pins `tbdFallbackVersion` to Release A.
+```sh
+tbd --dry-run config activate-format f09
+tbd config activate-format f09
+git add .tbd/config.yml
+git commit -m "Activate f09 bead kinds"
+```
 
-The split is forced by the fallback pin: `tests/tbd-format.test.ts` requires the pinned
-release to read `CURRENT_FORMAT`, and the pin must be published and past the cool-off.
-The same two-release pattern applies to any later universal format.
+Publish the config commit through the repository’s normal Git workflow before sharing
+new-kind data on `tbd-sync`. Update other active branches with the commit.
+`tbd config get tbd_format --effective` checks the checkout and the clone’s shared
+layout. An older client that sees the f09 marker stops with an upgrade error.
+A client in a separate, unstamped clone still needs the coordinated upgrade described
+above.
+
+Activation writes the shared local layout first, then the checkout config with a
+compatible fallback pin.
+Running it again completes an interrupted activation.
+A shared layout can also be ahead of the config when a different branch still says f08.
+In that state, the clone retains its guard against older clients, and the older checkout
+still uses the f08 authoring rules.
+Activate that checkout explicitly or bring its branch up to date.
+Once f09-only data has been shared, removing the stamp alone cannot make it safe for old
+consumers.
+
+### Add Future Kinds Without a Format Bump
+
+Treat `kind` as an open label on disk.
+A new kind can use f09 when the ordinary lifecycle and default traits are safe for
+clients that do not recognize the label.
+Keep CLI authoring on the known-kind registry so typos are reported.
+The merge and read paths should keep unrecognized values intact.
+Keep new descriptive fields optional and verify that the oldest supported writer
+round-trips them through an ordinary edit, merge, workspace import, and sync.
+
+Specify consequential behavior separately from presentation.
+If ignoring a new field or behavior can release a blocker, discard data, or bypass an
+approval, require a compatibility guard that already-released clients enforce.
+An unknown field that an older client preserves can still be ignored by its logic.
+Use an explicit format boundary when a safe guard is unavailable.
+Add a mixed-version test showing that an older client either operates safely or stops
+with upgrade advice.
 
 ## Explicit Activation for Additive Data Collections
 
@@ -376,8 +397,9 @@ the new format. Instead, add tests that prove:
 3. The explicit activation path publishes local layout state before the config stamp.
 4. A writer rechecks the active format under the shared lock.
 5. A prior client fails closed after it observes the activation commit.
-6. The preservation-floor client carries the new collection unchanged before activation,
-   including through every broad Git and recovery path.
+6. Existing records survive activation byte for byte.
+   For a new collection, also test the preservation-floor client through broad Git and
+   recovery paths.
 
 ### Bumping the Generated Integration Format
 

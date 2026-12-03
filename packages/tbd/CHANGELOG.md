@@ -2,12 +2,12 @@
 
 ## 0.13.0
 
-This release reads repository formats through `f09`. New repositories and automatic
-migrations still use `f08`, with the existing `0.11.0` launcher fallback.
-The dedicated `decision`, `review`, and `handoff` kinds can be written on `f09`
-repositories.
-A later release will enable automatic migration after the f09 reader passes
-the package-age window.
+This release reads repository formats through `f09`. Fresh setup and automatic migration
+use `f08`. To use the dedicated `decision`, `review`, and `handoff` kinds, upgrade the
+clients that use the repository’s bead store and run `tbd config activate-format f09`.
+Commit and share the resulting `.tbd/config.yml` before publishing new-kind beads.
+Activation preserves existing bead files byte for byte.
+The launcher still applies the package-age rule when it needs to install a fallback.
 
 ### Beads and documents
 

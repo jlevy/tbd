@@ -25,6 +25,7 @@ vi.mock('../src/file/github-fetch.js', async (importOriginal) => {
 
 import { validateDocContent, getDocTypeSubdir, addDoc } from '../src/file/doc-add.js';
 import { initConfig, readConfig } from '../src/file/config.js';
+import { git } from '../src/file/git.js';
 
 import { githubBlobToRawUrl, fetchWithGhFallback } from '../src/file/github-fetch.js';
 
@@ -148,6 +149,7 @@ describe('addDoc', () => {
 
     tempDir = join(tmpdir(), `tbd-doc-add-test-${randomBytes(4).toString('hex')}`);
     await mkdir(tempDir, { recursive: true });
+    await git('-C', tempDir, 'init', '--quiet');
     await mkdir(join(tempDir, '.tbd', 'docs', 'guidelines'), { recursive: true });
     await mkdir(join(tempDir, '.tbd', 'docs', 'shortcuts', 'custom'), { recursive: true });
     await mkdir(join(tempDir, '.tbd', 'docs', 'templates'), { recursive: true });

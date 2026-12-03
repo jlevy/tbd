@@ -189,6 +189,9 @@ Bare `tbd setup` displays help.
 - **Priority levels**: 0=critical, 1=high, 2=medium (default), 3=low, 4=backlog
 - **Issue types**: task, bug, feature, epic, chore.
   On f09, decision, review and handoff are also available.
+  To opt in, coordinate the client upgrade with the user, run
+  `tbd config activate-format f09` when authorized, and share the config commit before
+  publishing new-kind beads.
 - **Status values**: open, in_progress, blocked, deferred, closed
 - **JSON output**: Data-oriented commands honor `--json`; raw document commands such as
   `readme`, `prime`, `skill`, and `closing` remain text
