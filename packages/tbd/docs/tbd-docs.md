@@ -1467,6 +1467,8 @@ from `AGENTS.md`; review those separately after validating the import.
 A missing export, invalid row, incompatible kind or failed write stops the migration
 with `.beads/` still active.
 An empty JSONL file is valid.
+Stop Beads writers before the migration.
+Setup leaves Beads active if the export changes before archival.
 After correcting the failure, rerun `tbd setup --from-beads` even if tbd was partially
 initialized.
 

@@ -5347,6 +5347,8 @@ Use `--surfaces=claude` for only Claude Code hooks, `--surfaces=agents-md` for o
 
 A missing export, invalid row, incompatible kind, or failed import or setup write leaves
 `.beads/` active. An empty export is valid.
+Setup also leaves Beads active if its export no longer matches the imported snapshot.
+Stop Beads writers before the final cutover.
 A write failure can leave successfully imported records in tbd.
 Fix the failure and rerun `tbd setup --from-beads` to resume using the original Beads
 IDs.
@@ -5400,6 +5402,8 @@ A status change keeps an existing approval only while the same decision and answ
 continue to release dependents.
 For example, an imported close can retain an already approved tentative answer.
 An imported close on an unapproved answer leaves dependents blocked.
+A reimport cannot close an unapproved decision and retype it to ordinary work in the
+same update.
 
 If another local issue or an unrelated mapping owns the desired short ID, the incoming
 issue gets a fresh internal and short ID. The existing record stays intact.
