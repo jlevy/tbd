@@ -3265,7 +3265,8 @@ Update offers the same input forms through `--notes` and `--notes-file`. Relativ
 files resolve from the caller’s directory.
 Use one source per field and one stdin reader per command.
 Descriptions and notes retain their Markdown section parsing and 50,000-character
-limits.
+limits. Use an included definition when headings such as `## Notes` and document
+whitespace must round-trip exactly.
 
 ```bash
 tbd create "Save repro" --description - < repro.md
@@ -3636,6 +3637,7 @@ Options:
   --delegate <name>         Set delegate: who is acting
   --hold <state>            Set hold: blocked, paused, or none
   --review <state>          Set review: pending or none
+  --answer <text>           Set a decision's answer (single ID)
   --description <text>      Set description ("-" reads stdin; single ID)
   --description-file <path> Set description from file ("-" reads stdin; single ID)
   --definition <text>       Include document text ("-" reads stdin; single ID)
@@ -3808,6 +3810,9 @@ Options:
 - `deferred_until` is absent or has elapsed
 
 - Review is clear on the bead itself
+
+- The kind is eligible for ready work (`traitsFor(kind).ready`). Decisions appear in the
+  decision views.
 
 - Every blocker has released it under §2.8.3. The same `blockerReleases` predicate
   applies in `tbd blocked`, prime, the web board, and tracker slots.

@@ -295,9 +295,10 @@ Options:
   candidate.
 - `--depends-on <id>` - Blocker this issue depends on (can repeat), so a bead is created
   fully wired instead of needing follow-up `dep add` calls
-- `--label <label>` - Add label (can repeat) The help lists `create --from-file`, but
-  YAML creation is unimplemented.
-  Use `--description-file` or `--definition-file` for a Markdown draft.
+- `--label <label>` - Add label (can repeat)
+
+The help lists `create --from-file`, but YAML creation is unimplemented.
+Use `--description-file` or `--definition-file` for a Markdown draft.
 
 ### list
 
@@ -440,6 +441,7 @@ Options:
 - `--hold <state>` - Set `blocked`, `paused`, or `none`
 - `--review <state>` - Set `pending` or `none`. Sets only the field;
   `tbd review request` also moves the work to `in_progress`
+- `--answer <text>` - Record a decision’s answer for one bead.
 - `--description <text>` - Set description.
   Use `-` for stdin.
 - `--description-file <path>` - Copy a file into the description.
@@ -500,8 +502,9 @@ Closing clears `review`: closing is the sign-off.
 
 Closing as `duplicate` writes nothing to the `--duplicate-of` bead.
 The duplicate tracked the same question, so the work it blocks waits for that bead’s
-outcome: it stays blocked until the `duplicate_of` bead closes or is pending review,
-following a chain of duplicates.
+outcome.
+It follows the `duplicate_of` chain until the target releases its work under the
+[blocker rules](#ready).
 A missing `duplicate_of` bead, or a cycle of duplicates, keeps the work blocked.
 `close --as duplicate` refuses a close that would wait on itself: a bead named as its
 own duplicate, a target whose duplicate chain leads back to it, or a target the bead
@@ -567,7 +570,8 @@ tbd list --review=pending                            # The review queue
 
 - **request:** Sets `review: pending` and `status: in_progress`, and records
   `started_at` if it is unset.
-  A blocker in review releases its outgoing `blocks` edges.
+  An ordinary blocker in review releases its outgoing `blocks` edges.
+  A decision needs a current answer and matching approval before it releases.
   `tbd ready` offers each dependent when it meets the other readiness conditions.
   The bead itself joins the sign-off queue.
 - **accept:** Clears `review` and closes the bead as completed.
@@ -587,9 +591,10 @@ outgoing `blocks` edges.
 Repair missing or unreadable records on that path before retrying.
 A leaf rejection needs only the selected record.
 
-Record key decisions in task beads by default when operator input or further review is
-likely to matter, even when implementation is complete.
-A public interface or a costly migration may need that record.
+Record key decisions in beads when operator input or further review is likely to matter,
+even when implementation is complete.
+Use a `decision` bead on f09 or a task on f08. A public interface or a costly migration
+may need that record.
 Routine local choices can stay in the implementation bead’s notes.
 Record the question, what is at stake, the recommended or tentative answer, its
 rationale, and the reviewer when known.
@@ -668,12 +673,16 @@ per-command auto-sync.
 
 ### ready
 
-List issues ready to work on: `status` is open, no `delegate` or `hold` is set, the bead
-is not itself pending review, any `deferred_until` has elapsed, and every blocker
-targeting the bead has released it.
-A blocker releases when it is closed or has `review: pending`; a blocker closed as a
-duplicate releases only when its `duplicate_of` bead does (see `close`). `assignee`
-records accountability and does not affect readiness.
+A ready bead has an eligible kind and an open status.
+Its delegate, hold, and pending review are clear, its deferral has elapsed, and every
+blocker has released it.
+Decisions appear in the decision views.
+`assignee` records accountability.
+
+Ordinary blockers release when closed or pending review.
+Pending and completed decisions also require approval of the current answer.
+Canceling a bead releases its dependents.
+Closing it as a duplicate uses the release state of its `duplicate_of` target.
 
 ```bash
 tbd ready                                   # All ready issues
@@ -939,10 +948,9 @@ Serve a live, read-only view of the bead graph in a local browser.
 The page uses the same local bead state, filter semantics, readiness rules, hierarchy,
 and statistics as the CLI, and displays the equivalent `tbd list` or `tbd ready` command
 for the current view.
-The Ready checkbox is the exact `tbd ready` predicate: open, without a delegate or hold,
-not itself pending review, every blocker released, and not deferred into the future.
-The In review checkbox is `tbd list --review pending`, and the stats panel shows the
-pending-review count when it is nonzero.
+The Ready checkbox uses the same [readiness rules](#ready) as `tbd ready`. The In review
+checkbox is `tbd list --review pending`, and the stats panel shows the pending-review
+count when it is nonzero.
 `assignee` records accountability and does not affect readiness.
 A quiet unboxed row marker exposes that derived state while scanning; it is
 intentionally distinct from user labels.
@@ -1138,11 +1146,9 @@ An unknown `--bead` ID is an error rather than a silent wait.
 Label, spec, and status selections report a bead that matched *before or after*, so both
 entering and leaving the set count.
 `--ready` is edge-triggered: it reports only beads that were not ready before and are
-now, using the same definition as `tbd ready` (open, without a delegate or hold, not
-itself pending review, every blocker released, and not deferred into the future).
-`assignee` does not affect readiness.
-A deferral that merely elapses does not wake the watcher: readiness is evaluated at one
-instant per comparison, so a bead becomes ready here only when an edit changes it.
+now, using the same [readiness rules](#ready) as `tbd ready`. A deferral that merely
+elapses does not wake the watcher: readiness is evaluated at one instant per comparison,
+so a bead becomes ready here only when an edit changes it.
 
 ### search
 
