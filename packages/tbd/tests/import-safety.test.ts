@@ -45,6 +45,9 @@ async function source(id: string, fields: Record<string, unknown> = {}): Promise
 
 async function imported(id: string): Promise<{ path: string; issue: Issue }> {
   for (const file of await readdir(join(dataDir, 'issues'))) {
+    if (!file.endsWith('.md')) {
+      continue;
+    }
     const path = join(dataDir, 'issues', file);
     const issue = parseIssue(await readFile(path, 'utf8'));
     if ((issue.extensions?.beads as { original_id?: string } | undefined)?.original_id === id) {
@@ -61,7 +64,7 @@ async function snapshot(): Promise<Record<string, string>> {
     ...(await readdir(join(dataDir, 'issues'))).map((file) => join(dataDir, 'issues', file)),
   ];
   return Object.fromEntries(
-    await Promise.all(files.map(async (file) => [file, await readFile(file, 'utf8')])),
+    await Promise.all(files.map(async (file) => [file, await readFile(file, 'utf8')] as const)),
   );
 }
 
@@ -131,6 +134,7 @@ describe('safe Beads reimport', { timeout: subprocessTestTimeout() }, () => {
   });
 
   it('refuses invalid source rows and f09 kinds before changing any stored state', async () => {
+    tbd(['import', await source('src-seed')]);
     const path = await source('new-valid');
     const valid = await readFile(path, 'utf8');
     for (const row of [
@@ -156,8 +160,10 @@ describe('safe Beads reimport', { timeout: subprocessTestTimeout() }, () => {
   });
 
   it('refuses unreadable destination records and mappings before changing the prefix', async () => {
-    const path = await source('src-inln', { updated_at: '2099-02-01T00:00:00Z' });
-    const damaged = await imported('src-link');
+    tbd(['import', await source('src-heal')]);
+    tbd(['import', await source('src-badg')]);
+    const path = await source('src-heal', { updated_at: '2099-02-01T00:00:00Z' });
+    const damaged = await imported('src-badg');
     const configPath = join(repo, '.tbd/config.yml');
     await writeFile(
       configPath,
@@ -177,23 +183,24 @@ describe('safe Beads reimport', { timeout: subprocessTestTimeout() }, () => {
       ],
       [mapping, 'invalid: not-a-ulid\n'],
     ] as const) {
-      const saved = await readFile(file!, 'utf8');
-      await writeFile(file!, contents!);
+      const saved = await readFile(file, 'utf8');
+      await writeFile(file, contents);
       try {
         const before = await snapshot();
         fails(['import', path, '--merge']);
         expect(await snapshot()).toEqual(before);
       } finally {
-        await writeFile(file!, saved);
+        await writeFile(file, saved);
       }
     }
   });
 
   it('preserves a closed duplicate target when Beads retypes the issue', async () => {
     const id = 'src-dupl';
+    tbd(['import', await source('src-canon')]);
     tbd(['import', await source(id, { status: 'closed' })]);
     const original = await imported(id);
-    const canonical = (await imported('src-inln')).issue;
+    const canonical = (await imported('src-canon')).issue;
     await writeFile(
       original.path,
       serializeIssue({

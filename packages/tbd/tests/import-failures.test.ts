@@ -3,34 +3,40 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Command } from 'commander';
 import { readFile, rm } from 'node:fs/promises';
 import { writeFile as writeAtomically } from 'atomically';
+import type * as fsPromises from 'node:fs/promises';
+import type * as storageModule from '../src/file/storage.js';
+import type * as idMappingModule from '../src/file/id-mapping.js';
+import type * as configModule from '../src/file/config.js';
+import type * as errorsModule from '../src/cli/lib/errors.js';
+import type * as dataContextModule from '../src/cli/lib/data-context.js';
 
 vi.mock('node:fs/promises', async (original) => ({
-  ...(await original<typeof import('node:fs/promises')>()),
+  ...(await original<typeof fsPromises>()),
   readFile: vi.fn(),
   rm: vi.fn(),
 }));
 vi.mock('atomically', () => ({ writeFile: vi.fn() }));
 vi.mock('../src/file/storage.js', async (original) => ({
-  ...(await original<typeof import('../src/file/storage.js')>()),
+  ...(await original<typeof storageModule>()),
   listIssues: vi.fn(),
   writeIssue: vi.fn(),
 }));
 vi.mock('../src/file/id-mapping.js', async (original) => ({
-  ...(await original<typeof import('../src/file/id-mapping.js')>()),
+  ...(await original<typeof idMappingModule>()),
   loadIdMapping: vi.fn(),
   saveIdMapping: vi.fn(),
 }));
 vi.mock('../src/file/config.js', async (original) => ({
-  ...(await original<typeof import('../src/file/config.js')>()),
+  ...(await original<typeof configModule>()),
   readConfig: vi.fn(),
   writeConfig: vi.fn(),
 }));
 vi.mock('../src/cli/lib/errors.js', async (original) => ({
-  ...(await original<typeof import('../src/cli/lib/errors.js')>()),
-  requireInit: vi.fn(async () => '/repo'),
+  ...(await original<typeof errorsModule>()),
+  requireInit: vi.fn(() => Promise.resolve('/repo')),
 }));
 vi.mock('../src/cli/lib/data-context.js', async (original) => ({
-  ...(await original<typeof import('../src/cli/lib/data-context.js')>()),
+  ...(await original<typeof dataContextModule>()),
   withDataSyncContext: vi.fn(
     async (
       _root: string,
@@ -75,38 +81,50 @@ beforeEach(() => {
   let reservations: string | undefined;
   vi.mocked(readFile)
     .mockReset()
-    .mockImplementation(async (path) => {
-      if (String(path).endsWith('beads-import-pending.json')) {
+    .mockImplementation((path) => {
+      if (typeof path === 'string' && path.endsWith('beads-import-pending.json')) {
         if (reservations === undefined) {
-          throw Object.assign(new Error('Reservations do not exist'), { code: 'ENOENT' });
+          return Promise.reject(
+            Object.assign(new Error('Reservations do not exist'), { code: 'ENOENT' }),
+          );
         }
-        return reservations;
+        return Promise.resolve(reservations);
       }
       // JSONL allows a leading UTF-8 BOM.
-      return Buffer.from('\uFEFF' + rows.map((row) => JSON.stringify(row)).join('\n'));
+      return Promise.resolve(
+        Buffer.from('\uFEFF' + rows.map((row) => JSON.stringify(row)).join('\n')),
+      );
     });
   vi.mocked(writeAtomically)
     .mockReset()
-    .mockImplementation(async (_path, contents) => {
-      reservations = String(contents);
+    .mockImplementation((_path, contents) => {
+      if (typeof contents !== 'string') {
+        return Promise.reject(new TypeError('Expected JSON reservation text'));
+      }
+      reservations = contents;
+      return Promise.resolve();
     });
   vi.mocked(rm)
     .mockReset()
-    .mockImplementation(async () => {
+    .mockImplementation(() => {
       reservations = undefined;
+      return Promise.resolve();
     });
   vi.mocked(listIssues).mockReset().mockResolvedValue([]);
   let mapping: IdMapping = { shortToUlid: new Map(), ulidToShort: new Map() };
   vi.mocked(loadIdMapping)
     .mockReset()
-    .mockImplementation(async () => ({
-      shortToUlid: new Map(mapping.shortToUlid),
-      ulidToShort: new Map(mapping.ulidToShort),
-    }));
+    .mockImplementation(() =>
+      Promise.resolve({
+        shortToUlid: new Map(mapping.shortToUlid),
+        ulidToShort: new Map(mapping.ulidToShort),
+      }),
+    );
   vi.mocked(saveIdMapping)
     .mockReset()
-    .mockImplementation(async (_dir, next) => {
+    .mockImplementation((_dir, next) => {
       mapping = next;
+      return Promise.resolve();
     });
   vi.mocked(readConfig)
     .mockReset()
@@ -146,8 +164,9 @@ describe('import persistence failures', () => {
   it('reports a partial write honestly and retries without duplicating the successful row', async () => {
     const stored: Issue[] = [];
     vi.mocked(writeIssue)
-      .mockImplementationOnce(async (_dir, issue) => {
+      .mockImplementationOnce((_dir, issue) => {
         stored.push(issue);
+        return Promise.resolve();
       })
       .mockRejectedValueOnce(new Error('EACCES writing issue'));
     await expect(run()).rejects.toThrow('1 issue(s) written before failure');
@@ -157,8 +176,9 @@ describe('import persistence failures', () => {
     const firstId = stored[0]!.id;
 
     vi.mocked(listIssues).mockResolvedValue(stored);
-    vi.mocked(writeIssue).mockImplementation(async (_dir, issue) => {
+    vi.mocked(writeIssue).mockImplementation((_dir, issue) => {
       stored.push(issue);
+      return Promise.resolve();
     });
     await run();
     expect(stored).toHaveLength(2);
