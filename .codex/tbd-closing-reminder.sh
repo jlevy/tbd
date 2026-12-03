@@ -267,7 +267,24 @@ tbd_configured_fallback_version() {
 }
 
 tbd_local_can_read_repository() {
-  command -v tbd &> /dev/null && tbd config get tbd_format >/dev/null 2>&1
+  local checkout_format common_dir line
+  command -v tbd &> /dev/null || return 1
+  checkout_format=$(tbd config get tbd_format 2>/dev/null) || return 1
+  common_dir=.git
+  if [ -f .git ]; then
+    common_dir=$(git rev-parse --git-common-dir 2>/dev/null) || return 1
+  fi
+  if [ -f "$common_dir/tbd/layout.yml" ]; then
+    while IFS= read -r line; do
+      if [[ $line =~ ^tbd_format:[[:space:]]*(f[0-9]+)[[:space:]]*$ ]]; then
+        if [[ ${BASH_REMATCH[1]} > $checkout_format ]]; then
+          tbd config get tbd_format --effective >/dev/null 2>&1 || return 1
+        fi
+        break
+      fi
+    done < "$common_dir/tbd/layout.yml"
+  fi
+  return 0
 }
 
 TBD_FALLBACK_COOL_OFF_DAYS=14

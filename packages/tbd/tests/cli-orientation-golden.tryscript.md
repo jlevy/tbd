@@ -119,6 +119,7 @@ HEALTH CHECKS
 ✓ Issues directory (.tbd/issues)
 ✓ Dependencies
 ✓ Actor axis
+✓ Decision approvals
 ✓ State resolution - no tracker enabled
 ✓ Unique IDs
 ✓ Issue hierarchy

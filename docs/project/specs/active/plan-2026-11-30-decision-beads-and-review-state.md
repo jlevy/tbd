@@ -301,7 +301,16 @@ Fields merge independently: with base open, one replica requesting review while 
 edits the answer yields `review: pending` with an answer nobody approved.
 Under the approval rule that record is simply blocked, as is a tracker pull of Done onto
 an unanswered decision, a `tbd update --type decision` on closed work, and any hand
-edit. `tbd doctor` reports released-looking decisions whose approval does not match.
+edit. `tbd doctor` identifies decisions whose approval does not match and files with
+malformed approval or answer fields.
+A reader that needs the whole dependency graph refuses an incomplete result when it
+encounters such a file.
+
+To confirm a pending or completed decision with missing or stale approval, supply its
+current answer explicitly with `tbd update <id> --review pending --answer "…"` or
+`tbd update <id> --status closed --answer "…"`. A metadata edit cannot confirm it.
+Reject or reopen an unapproved decision before retyping it to a kind that releases on
+review or completion alone.
 
 Changing the answer of a tentative or decided decision through `tbd update --answer` is
 refused with a hint to reject or reopen it first, since the change would silently revoke
@@ -460,10 +469,16 @@ Linear:
 - Deferred (`tbd-lvhn`). tbd is authoritative for `review`, and inbound never sets it.
 - A tracker Done already closes a bead and clears its review (`applyBeadPatch` in
   `integrations/core/sync-engine.ts`). That remains sign-off for ordinary kinds.
-  For decisions it cannot be: the tracker caller writes no approval, so a pulled Done
-  leaves dependents blocked until someone approves the answer in tbd.
-- Decisions follow the standard selection rules and do not mirror under this
-  repository’s `kinds: [epic]` default.
+  For decisions it cannot be: the tracker caller writes no approval, so a pulled Done on
+  a decision with no approved answer leaves its dependents blocked until someone
+  approves the answer in tbd.
+  A pulled Done on a tentatively approved decision keeps its approval: its dependents
+  were already released on that answer, and the approval still names who released them.
+  A tracker move to Canceled or Duplicate that would release a blocked decision reports
+  a sync failure. Record the disposition in tbd before syncing again.
+- Decisions follow the standard selection rules.
+  This repository selects epics, beads with active specs, and previously linked beads.
+  A decision can therefore mirror through its spec or an existing link.
 
 ## Implementation Plan
 
@@ -491,12 +506,17 @@ dependency; each layer builds and passes tests on its own.
 - [ ] **Layer 2 (Release A content):** f09 readable while the migration target stays
   f08; open-valued `kind` with tolerant consumers; the native-comments candidate
   renumbered to f10 (`tbd-q0od`).
-- [ ] **Layer 3:** `decision` in `KNOWN_KINDS` and the trait table; `answer` and
-  `approval`; the approval rule in `blockerReleases`; the transition rule in
-  `recordReviewTransition`; refusal below f09 (`tbd-k355`, `tbd-bk8k`).
-- [ ] **Layer 4:** `tbd decide`, the `--answer` flags, `decisionState` in `show`,
-  `list`, `stats`, and `prime`, the doctor check, and the answer inline on web rows
-  (`tbd-he2w`).
+- [x] **Layer 3:** `decision` in `KNOWN_KINDS` and the trait table; `answer` and
+  `approval`; the approval rule in `blockerReleases`; approval cleared in
+  `recordReviewTransition` and written by `approveDecisionRelease` on CLI release
+  transitions (`close`, `review request|accept`, `update`); `tbd update --answer`;
+  refusal of a kind outside f08 below f09 (`kindAllowedOnFormat`) (`tbd-k355`,
+  `tbd-bk8k`).
+- [x] **Layer 4:** `tbd decide`, `--answer` on `review request` and `close`,
+  `decisionState` in `show`, `list`, `stats`, and `prime`, the doctor check, and the
+  answer inline on web rows (`tbd-he2w`). `--answer` takes one ID on every command and
+  refuses rather than skips when a skip would drop a new answer.
+  Stats and prime count open decisions that still hold their dependents as `undecided`.
 - [ ] **Layer 5:** the `decisions` grant; `agent-policy-grants`, the CLI manual, the
   design and prime references, and the decision kind in the skill as an option on f09
   repositories; regenerated skill copies (`tbd-bhor`). The skill’s default

@@ -28,6 +28,7 @@ import {
 import { parseDateOption } from '../lib/issue-input-validation.js';
 import { parsePriority } from '../../lib/priority.js';
 import { selectIssues } from '../../lib/issue-query.js';
+import { decisionState, type DecisionState } from '../../lib/issue-review.js';
 import type { IssueQuery, IssueSort } from '../../lib/issue-query.js';
 import { buildIssueTree, renderIssueTree } from '../lib/tree-view.js';
 import { getTerminalWidth, type createColors } from '../lib/output.js';
@@ -98,6 +99,8 @@ class ListHandler extends BaseCommand {
       spec_path: i.spec_path ?? undefined,
       // Use internal IDs for order hints (buildIssueTree compares against internal IDs)
       child_order_hints: i.child_order_hints ?? undefined,
+      // Decisions only, so the rows of other kinds keep their shape.
+      ...decisionFields(i),
     }));
 
     this.output.data(displayIssues, () => {
@@ -278,3 +281,12 @@ export const listCommand = new Command('list')
     const handler = new ListHandler(command);
     await handler.run(options);
   });
+
+/** A decision's derived state and answer for a list row; nothing for other kinds. */
+function decisionFields(issue: Issue): { decision_state?: DecisionState; answer?: string } {
+  const state = decisionState(issue);
+  if (state === null) {
+    return {};
+  }
+  return { decision_state: state, ...(issue.answer ? { answer: issue.answer } : {}) };
+}

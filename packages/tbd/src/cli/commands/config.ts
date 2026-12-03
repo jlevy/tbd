@@ -9,6 +9,8 @@ import { Command } from 'commander';
 import { BaseCommand } from '../lib/base-command.js';
 import { requireInit, NotInitializedError, ValidationError } from '../lib/errors.js';
 import { readConfig, writeConfig } from '../../file/config.js';
+import { readEffectiveFormat } from '../../file/common-dir-layout.js';
+import { resolveSharedTbdPaths } from '../../lib/paths.js';
 import type { Config } from '../../lib/types.js';
 
 // Show config
@@ -115,7 +117,7 @@ class ConfigSetHandler extends BaseCommand {
 
 // Get config value
 class ConfigGetHandler extends BaseCommand {
-  async run(key: string): Promise<void> {
+  async run(key: string, effective: boolean): Promise<void> {
     const tbdRoot = await requireInit();
 
     let config: Config;
@@ -125,6 +127,13 @@ class ConfigGetHandler extends BaseCommand {
       throw new NotInitializedError('No configuration found. Run `tbd init` first.');
     }
 
+    if (effective && key !== 'tbd_format') {
+      throw new ValidationError('--effective requires the tbd_format key');
+    }
+    if (effective) {
+      const { sharedLayoutPath } = await resolveSharedTbdPaths(tbdRoot);
+      config.tbd_format = await readEffectiveFormat(sharedLayoutPath, config);
+    }
     const keys = key.split('.');
     let value: unknown = config;
 
@@ -160,9 +169,10 @@ const setConfigCommand = new Command('set')
 const getConfigCommand = new Command('get')
   .description('Get a configuration value')
   .argument('<key>', 'Configuration key')
-  .action(async (key, _options, command) => {
+  .option('--effective', 'Include the shared clone layout when reading tbd_format')
+  .action(async (key, options: { effective?: boolean }, command) => {
     const handler = new ConfigGetHandler(command);
-    await handler.run(key);
+    await handler.run(key, options.effective === true);
   });
 
 export const configCommand = new Command('config')

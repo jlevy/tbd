@@ -13,7 +13,7 @@ import { execFile } from 'node:child_process';
 
 import { gitSafeEnv } from '../lib/git-env.js';
 import { stripControlCharacters } from '../lib/format-utils.js';
-import { reviewOutcome } from '../lib/issue-review.js';
+import { clearInvalidApproval, reviewOutcome } from '../lib/issue-review.js';
 import { mkdir, mkdtemp } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { basename, dirname, join, normalize } from 'node:path';
@@ -491,6 +491,11 @@ const FIELD_STRATEGIES: Record<IssueFieldName, MergeStrategy> = {
   hold_until: 'lww',
   review: 'lww',
   review_changed_at: 'lww',
+  // A decision's answer merges on its own; its approval travels with the review
+  // lifecycle below. A merge that pairs one side's approval with the other side's answer
+  // therefore yields a mismatch, which blocks rather than releases (blockerReleases).
+  answer: 'lww',
+  approval: 'lww',
   // Earliest wins, never cleared: two clones that both started the work should keep
   // the first start, and LWW would let a later touch erase the fact entirely.
   started_at: 'min_timestamp',
@@ -1028,6 +1033,7 @@ const REVIEW_LIFECYCLE_FIELDS = [
   'close_reason',
   'resolution',
   'duplicate_of',
+  'approval',
 ] as const;
 
 function reviewLifecycle(issue: Issue): Record<string, unknown> {
@@ -1219,7 +1225,9 @@ export function mergeIssues(
             ),
           );
         }
-        return { merged: local, conflicts };
+        const merged = { ...local };
+        clearInvalidApproval(merged);
+        return { merged, conflicts };
       } else {
         // Remote was created first - it wins
         if (!deepEqual(local, remote)) {
@@ -1238,7 +1246,9 @@ export function mergeIssues(
             ),
           );
         }
-        return { merged: remote, conflicts };
+        const merged = { ...remote };
+        clearInvalidApproval(merged);
+        return { merged, conflicts };
       }
     }
   }
@@ -1294,6 +1304,7 @@ export function mergeIssues(
     : null;
   const reconcilesReview =
     hasPendingReview ||
+    reviewSides.some((issue) => issue.approval != null) ||
     (reviewClocks !== null &&
       (new Set(reviewClocks).size > 1 ||
         (approximateBase && reviewOutcome(local) !== reviewOutcome(remote))));
@@ -1313,6 +1324,7 @@ export function mergeIssues(
           close_reason: null,
           resolution: null,
           duplicate_of: null,
+          ...(winnerInput.approval != null ? { approval: null } : {}),
         }
       : winnerInput;
   const reviewCloses = reconcilesReview && lifecycleWinner.status === 'closed';
@@ -1552,6 +1564,8 @@ export function mergeIssues(
       recordNamespaceConflict('extensions', namespace, lost, winner, winnerSource);
     },
   ) as Issue['extensions'];
+
+  clearInvalidApproval(merged);
 
   // Check if the merge produced any substantive changes compared to the
   // highest-versioned input. If not, return that input as-is to avoid

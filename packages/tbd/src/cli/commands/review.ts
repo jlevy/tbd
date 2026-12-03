@@ -26,7 +26,20 @@ import {
 } from '../../file/storage.js';
 import { formatDisplayId, formatDebugId } from '../../lib/ids.js';
 import { now } from '../../utils/time-utils.js';
-import { recordReviewTransition } from '../../lib/issue-review.js';
+import {
+  approveDecisionRelease,
+  decisionUsesApproval,
+  recordReviewTransition,
+} from '../../lib/issue-review.js';
+import { identityFor } from '../lib/acting-identity.js';
+import { traitsFor } from '../../lib/kinds.js';
+import {
+  parseAnswerOption,
+  refusalFor,
+  requireOneIdForAnswer,
+  validateDecideTransition,
+} from '../lib/decision-answer.js';
+import { answerApproved } from '../../lib/issue-selection.js';
 import { IssueSchema } from '../../lib/schemas.js';
 import { serializeIssue } from '../../file/parser.js';
 import { formatZodError } from '../../utils/zod-error-utils.js';
@@ -55,6 +68,8 @@ type ReviewVerb = 'request' | 'accept' | 'reject';
 
 interface ReviewOptions {
   reason?: string;
+  answer?: string;
+  decisionMode?: 'tentative';
   ignoreMissing?: boolean;
 }
 
@@ -125,7 +140,7 @@ const VERBS: Record<
   },
 };
 
-class ReviewHandler extends BaseCommand {
+export class ReviewHandler extends BaseCommand {
   constructor(
     command: Command,
     private readonly verb: ReviewVerb,
@@ -146,6 +161,12 @@ class ReviewHandler extends BaseCommand {
         throw new ValidationError(
           '--reason is required: a rejection without one leaves nothing to act on',
         );
+      }
+      // Only `request` takes an answer: it is the transition that puts one up for review.
+      let answer: string | undefined;
+      if (options.answer !== undefined) {
+        requireOneIdForAnswer(ids);
+        answer = parseAnswerOption(options.answer);
       }
 
       await withDataSyncContext(
@@ -189,7 +210,39 @@ class ReviewHandler extends BaseCommand {
 
           const toMutate: typeof loaded = [];
           for (const item of loaded) {
+            if (options.decisionMode !== undefined) {
+              validateDecideTransition(
+                item.issue,
+                options.decisionMode,
+                answer,
+                displayIds.get(item.internalId)!,
+              );
+            } else if (answer !== undefined && !traitsFor(item.issue.kind).answerable) {
+              throw refusalFor(displayIds.get(item.internalId)!, 'only a decision takes an answer');
+            }
+            if (
+              this.verb === 'request' &&
+              item.issue.review === 'pending' &&
+              decisionUsesApproval(item.issue) &&
+              !answerApproved(item.issue)
+            ) {
+              const id = displayIds.get(item.internalId)!;
+              throw new ValidationError(
+                `${id}: confirm the current answer with tbd update ${id} --review pending --answer "…"`,
+              );
+            }
             const skippedReason = spec.skip(item.issue);
+            // A skip would drop a new answer without a word: refuse instead.
+            if (
+              skippedReason !== null &&
+              answer !== undefined &&
+              (item.issue.answer ?? '').trim() !== answer
+            ) {
+              throw refusalFor(
+                displayIds.get(item.internalId)!,
+                `${skippedReason}; the answer was not recorded`,
+              );
+            }
             if (skippedReason !== null) {
               outcomes.set(item.input, {
                 id: displayIds.get(item.internalId)!,
@@ -202,12 +255,29 @@ class ReviewHandler extends BaseCommand {
             toMutate.push(item);
           }
 
+          const actor = (await identityFor(tbdRoot)).name;
           const prepared = toMutate.map((item) => {
             const issue = { ...item.issue };
             spec.apply(issue, options.reason);
+            if (answer !== undefined) {
+              issue.answer = answer;
+            }
             issue.version += 1;
             issue.updated_at = now();
             recordReviewTransition(item.issue, issue, issue.updated_at);
+            // Request and accept release a decision's dependents: they need its answer,
+            // and they record who approved which answer. Refused before any write.
+            const refusal = approveDecisionRelease(
+              item.issue,
+              issue,
+              actor,
+              issue.updated_at,
+              answer,
+              displayIds.get(item.internalId),
+            );
+            if (refusal !== null) {
+              throw new ValidationError(`${displayIds.get(item.internalId)!}: ${refusal}`);
+            }
             const result = IssueSchema.safeParse(issue);
             if (!result.success) {
               throw new ValidationError(formatZodError(result.error));
@@ -298,6 +368,7 @@ class ReviewHandler extends BaseCommand {
 const requestCommand = new Command('request')
   .description('Put work in review: its outcome awaits sign-off, and its dependents may proceed')
   .argument('<ids...>', 'Issue ID(s)')
+  .option('--answer <text>', "Record a decision's answer and put it up for review (one ID)")
   .option('--ignore-missing', 'Skip unknown IDs instead of failing')
   .action(async (ids, options, command) => {
     await new ReviewHandler(command, 'request').run(ids, options);

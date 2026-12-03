@@ -14,12 +14,8 @@ import { formatPriority } from '../../lib/priority.js';
 import { renderFooter } from '../lib/sections.js';
 import { getStatusIcon, getStatusColor } from '../../lib/status.js';
 import { loadDataContext } from '../lib/data-context.js';
-import {
-  computeIssueStats,
-  KIND_ORDER,
-  PRIORITY_LABELS,
-  STATUS_ORDER,
-} from '../../lib/issue-stats.js';
+import { kindsInDisplayOrder } from '../../lib/kinds.js';
+import { computeIssueStats, PRIORITY_LABELS, STATUS_ORDER } from '../../lib/issue-stats.js';
 
 class StatsHandler extends BaseCommand {
   async run(): Promise<void> {
@@ -86,6 +82,11 @@ class StatsHandler extends BaseCommand {
           `    ${'pending review'.padEnd(14)}${String(stats.pendingReview).padStart(statusCountWidth)}`,
         );
       }
+      if (stats.undecided > 0) {
+        console.log(
+          `    ${'undecided'.padEnd(14)}${String(stats.undecided).padStart(statusCountWidth)}`,
+        );
+      }
 
       // Closed with icon
       const closedIcon = getStatusIcon('closed');
@@ -103,9 +104,13 @@ class StatsHandler extends BaseCommand {
       const kindHeader = `${'By kind:'.padEnd(18)}${'active'.padStart(countWidth + 2)}${'closed'.padStart(countWidth + 2)}${'total'.padStart(countWidth + 2)}`;
       console.log(colors.bold(kindHeader));
 
-      for (const kind of KIND_ORDER) {
-        const active = stats.byKindActive[kind];
-        const closed = stats.byKindClosed[kind];
+      const kinds = kindsInDisplayOrder([
+        ...Object.keys(stats.byKindActive),
+        ...Object.keys(stats.byKindClosed),
+      ]);
+      for (const kind of kinds) {
+        const active = stats.byKindActive[kind] ?? 0;
+        const closed = stats.byKindClosed[kind] ?? 0;
         const kindTotal = active + closed;
         if (kindTotal === 0) {
           continue;

@@ -81,6 +81,8 @@ Working With Issues:
   resume [options] <ids...>          Lift a hold and make the work movable again
   review                             Request, accept, or reject review of an
                                      outcome
+  decide [options] <id>              Answer a decision: final by default (closes
+                                     it), or --tentative / --propose
   close [options] <ids...>           Close one or more issues
   reopen [options] <ids...>          Reopen one or more closed issues
   search [options] <query>           Search issues by text

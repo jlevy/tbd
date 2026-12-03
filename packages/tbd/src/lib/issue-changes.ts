@@ -122,6 +122,8 @@ const ISSUE_CHANGE_FIELD_ORDER = {
   hold_until: true,
   review: true,
   review_changed_at: true,
+  answer: true,
+  approval: true,
   started_at: true,
   created_by: true,
   created_at: true,

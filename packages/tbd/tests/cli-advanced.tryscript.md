@@ -152,6 +152,7 @@ $ tbd stats --json
   "active": 5,
   "closed": 0,
   "pendingReview": 0,
+  "undecided": 0,
   "byStatus": {
     "open": 5,
     "in_progress": 0,
@@ -164,14 +165,16 @@ $ tbd stats --json
     "feature": 1,
     "task": 1,
     "epic": 0,
-    "chore": 1
+    "chore": 1,
+    "decision": 0
   },
   "byKindClosed": {
     "bug": 0,
     "feature": 0,
     "task": 0,
     "epic": 0,
-    "chore": 0
+    "chore": 0,
+    "decision": 0
   },
   "byPriorityActive": {
     "0": 0,
@@ -558,22 +561,22 @@ Usage: tbd config [options] [command]
 Manage configuration
 
 Options:
-  -h, --help         display help for command
+  -h, --help           display help for command
 
 Global Options:
-  --version          Show version number
-  --dry-run          Show what would be done without making changes
-  --verbose          Enable verbose output
-  --quiet            Suppress non-essential output
-  --json             Output as JSON
-  --color <when>     Colorize output: auto, always, never (default: "auto")
-  --debug            Show internal IDs alongside public IDs for debugging
+  --version            Show version number
+  --dry-run            Show what would be done without making changes
+  --verbose            Enable verbose output
+  --quiet              Suppress non-essential output
+  --json               Output as JSON
+  --color <when>       Colorize output: auto, always, never (default: "auto")
+  --debug              Show internal IDs alongside public IDs for debugging
 
 Commands:
-  show               Show all configuration
-  set <key> <value>  Set a configuration value
-  get <key>          Get a configuration value
-  help [command]     display help for command
+  show                 Show all configuration
+  set <key> <value>    Set a configuration value
+  get [options] <key>  Get a configuration value
+  help [command]       display help for command
 
 IMPORTANT:
   Agents unfamiliar with tbd should run `tbd prime` for full workflow context.

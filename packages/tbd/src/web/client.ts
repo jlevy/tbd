@@ -1,5 +1,5 @@
 import { STATUS_ICONS } from '../lib/status-icons.js';
-import { KNOWN_KINDS } from '../lib/kinds.js';
+import { KNOWN_KINDS, kindsInDisplayOrder } from '../lib/kinds.js';
 import {
   BOARD_VIEW_MODES,
   boardViewSearch,
@@ -40,7 +40,6 @@ import type {
   ClientStore,
   ClientView,
   IssueChangeView,
-  IssueKindView,
   IssueStatusView,
   IssueStatsView,
   LabelFacetView,
@@ -407,11 +406,20 @@ function renderCategoricalFacets(board: BoardResponse): void {
     setFacetOption(option, label, count, elements.status.value);
   }
 
+  // Kind is open-valued: the server lists every kind the repository holds, so a kind
+  // outside the registry gains an option the first time it appears.
+  const kindOptions = new Set([...elements.kind.options].map((option) => option.value));
+  for (const facet of board.kindFacets) {
+    if (!kindOptions.has(facet.value)) {
+      const option = new Option(facet.value, facet.value);
+      option.classList.add('kind-choice');
+      elements.kind.add(option);
+    }
+  }
   const kindCounts = new Map(board.kindFacets.map((facet) => [facet.value, facet.count]));
   const kindAny = board.kindFacets.reduce((total, facet) => total + facet.count, 0);
   for (const option of elements.kind.options) {
-    const count =
-      option.value === '' ? kindAny : (kindCounts.get(option.value as IssueKindView) ?? 0);
+    const count = option.value === '' ? kindAny : (kindCounts.get(option.value) ?? 0);
     setFacetOption(
       option,
       option.value === '' ? 'type: any' : option.value,
@@ -439,7 +447,8 @@ function readControls(): BoardControls {
     search: elements.search.value,
     labelSearch: elements.labelSearch.value,
     status: choice(elements.status.value, ['', 'any', ...ISSUE_STATUSES] as const, ''),
-    kind: choice(elements.kind.value, ['', ...KNOWN_KINDS] as const, ''),
+    // The select only holds the empty choice and kinds the server has listed.
+    kind: elements.kind.value,
     priority: choice(elements.priority.value, ['', '0', '1', '2', '3', '4'] as const, ''),
     labels: [...selectedLabels].sort(),
     spec: elements.spec.value,
@@ -883,6 +892,7 @@ function renderDelta(parent: HTMLElement, watch: ObservationStateView, id: strin
 }
 
 function renderLoadedBody(parent: HTMLElement, body: BeadBodyView): void {
+  appendSection(parent, 'Answer', body.answer);
   appendSection(parent, 'Description', body.description);
   appendSection(parent, 'Notes', body.notes);
   appendSection(parent, 'Spec', body.spec_path, true);
@@ -1048,6 +1058,13 @@ function renderRow(
   const titleText = document.createElement('span');
   titleText.className = 'title-text';
   titleText.textContent = row.title;
+  if (row.answer !== null) {
+    // A decision's answer reads as the end of its title, and wraps and clamps with it.
+    const answer = document.createElement('span');
+    answer.className = 'title-answer';
+    answer.textContent = ` → ${row.answer}`;
+    titleText.append(answer);
+  }
   titleContent.append(titleText);
   title.append(titleContent);
 
@@ -1186,7 +1203,10 @@ function renderStats(stats: IssueStatsView | null): void {
     ],
     'group',
   );
-  for (const kind of KNOWN_KINDS) {
+  for (const kind of kindsInDisplayOrder([
+    ...Object.keys(stats.byKindActive),
+    ...Object.keys(stats.byKindClosed),
+  ])) {
     const active = stats.byKindActive[kind] ?? 0;
     const closed = stats.byKindClosed[kind] ?? 0;
     if (active + closed > 0) {

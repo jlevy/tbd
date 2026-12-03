@@ -15,11 +15,29 @@ import { BaseCommand } from '../lib/base-command.js';
 import { requireInit, NotFoundError, ValidationError } from '../lib/errors.js';
 import { IssueResolution } from '../../lib/schemas.js';
 import type { IssueResolutionType } from '../../lib/types.js';
-import { writeIssue } from '../../file/storage.js';
+import {
+  readIssueSnapshot,
+  writeIssue,
+  REVIEW_MAX_ISSUE_BYTES,
+  type IssueFileSnapshot,
+} from '../../file/storage.js';
 import { formatDisplayId, formatDebugId } from '../../lib/ids.js';
 import { now } from '../../utils/time-utils.js';
-import { reblocksDependents, recordReviewTransition } from '../../lib/issue-review.js';
+import {
+  answerChangeRefusal,
+  approveDecisionRelease,
+  reblocksDependents,
+  recordReviewTransition,
+} from '../../lib/issue-review.js';
 import type { Issue } from '../../lib/types.js';
+import { identityFor } from '../lib/acting-identity.js';
+import { traitsFor } from '../../lib/kinds.js';
+import {
+  parseAnswerOption,
+  refusalFor,
+  requireOneIdForAnswer,
+  validateDecideTransition,
+} from '../lib/decision-answer.js';
 import {
   duplicateCloseRefusal,
   impactJson,
@@ -48,6 +66,8 @@ interface CloseOptions {
   reasonFile?: string;
   as?: string;
   duplicateOf?: string;
+  answer?: string;
+  decisionMode?: 'final';
   ignoreMissing?: boolean;
 }
 
@@ -78,7 +98,7 @@ function parseResolution(options: CloseOptions): {
   return { resolution, duplicateOfInput: options.duplicateOf };
 }
 
-class CloseHandler extends BaseCommand {
+export class CloseHandler extends BaseCommand {
   async run(ids: string[], options: CloseOptions): Promise<void> {
     const tbdRoot = await requireInit();
     const outcomes = new Map<string, BulkItemResult>();
@@ -97,6 +117,11 @@ class CloseHandler extends BaseCommand {
         {},
       );
       const { resolution, duplicateOfInput } = parseResolution(options);
+      let answer: string | undefined;
+      if (options.answer !== undefined) {
+        requireOneIdForAnswer(ids);
+        answer = parseAnswerOption(options.answer);
+      }
       await withDataSyncContext(
         tbdRoot,
         { lock: true },
@@ -131,25 +156,60 @@ class CloseHandler extends BaseCommand {
 
           // Read every issue before writing anything, so stale mappings and
           // unreadable files abort (or become skips) before any mutation.
+          const snapshots = new Map<string, IssueFileSnapshot>();
           const loaded = await loadAllIssues(
             dataSyncDir,
             resolved,
             options.ignoreMissing ?? false,
             outcomes,
+            answer === undefined
+              ? undefined
+              : async (baseDir, internalId) => {
+                  const snapshot = await readIssueSnapshot(
+                    baseDir,
+                    internalId,
+                    REVIEW_MAX_ISSUE_BYTES,
+                  );
+                  snapshots.set(internalId, snapshot);
+                  return snapshot.issue;
+                },
           );
 
           // Classify state before dry-run so a preview reflects exactly what a
-          // real run would mutate. Already-closed is an idempotent skip.
+          // real run would mutate. Already-closed is an idempotent skip. A decision
+          // closed as completed needs an answer, whose approval the close records.
           const display = (id: string) =>
             this.ctx.debug
               ? formatDebugId(id, mapping, config.display.id_prefix)
               : formatDisplayId(id, mapping, config.display.id_prefix);
+          const actor = (await identityFor(tbdRoot)).name;
+          const storedResolution = resolution === 'completed' ? null : resolution;
+          const closedState = (issue: Issue): Issue => ({
+            ...issue,
+            status: 'closed',
+            review: null,
+            resolution: storedResolution,
+            duplicate_of: duplicateOf,
+            ...(answer === undefined ? {} : { answer }),
+          });
           const toMutate: typeof loaded = [];
           for (const item of loaded) {
             const displayId = this.ctx.debug
               ? formatDebugId(item.issue.id, mapping, config.display.id_prefix)
               : formatDisplayId(item.issue.id, mapping, config.display.id_prefix);
+            if (options.decisionMode !== undefined) {
+              validateDecideTransition(item.issue, options.decisionMode, answer, displayId);
+            } else if (answer !== undefined && !traitsFor(item.issue.kind).answerable) {
+              throw refusalFor(displayId, 'only a decision takes an answer');
+            }
             if (item.issue.status === 'closed') {
+              // Skipping would drop a new answer without a word: refuse instead.
+              if (answer !== undefined && (item.issue.answer ?? '').trim() !== answer) {
+                throw refusalFor(
+                  displayId,
+                  'already closed; the answer was not recorded. Reopen it to answer it again',
+                );
+              }
               outcomes.set(item.input, {
                 id: displayId,
                 action: 'skipped',
@@ -178,20 +238,39 @@ class CloseHandler extends BaseCommand {
                 continue;
               }
             }
+            const predicted = closedState(item.issue);
+            const answerRefusal = answerChangeRefusal(item.issue, predicted);
+            if (answerRefusal !== null) {
+              throw refusalFor(displayId, answerRefusal);
+            }
+            const at = now();
+            recordReviewTransition(item.issue, predicted, at);
+            const refusal = approveDecisionRelease(
+              item.issue,
+              predicted,
+              actor,
+              at,
+              answer,
+              displayId,
+            );
+            if (refusal !== null) {
+              if (ids.length === 1) {
+                throw new ValidationError(`${displayId}: ${refusal}`);
+              }
+              outcomes.set(item.input, {
+                id: displayId,
+                action: 'failed',
+                ok: false,
+                skippedReason: refusal,
+              });
+              continue;
+            }
             toMutate.push(item);
           }
 
           // Closing normally releases dependents. A duplicate releases only through its
           // target, so closing work that was pending review as a duplicate of a bead with
           // no outcome blocks its dependents again: report them, advisory as for reopen.
-          const storedResolution = resolution === 'completed' ? null : resolution;
-          const closedState = (issue: Issue): Issue => ({
-            ...issue,
-            status: 'closed',
-            review: null,
-            resolution: storedResolution,
-            duplicate_of: duplicateOf,
-          });
           const known = new Map(toMutate.map(({ issue }) => [issue.id, issue]));
           const chains = await loadDuplicateChains(
             dataSyncDir,
@@ -243,7 +322,7 @@ class CloseHandler extends BaseCommand {
 
           // Apply. A write failure mid-batch is captured as a `failed` result
           // (bulk) so the caller still learns exactly what was written.
-          for (const { input, issue } of toMutate) {
+          for (const { input, internalId, issue } of toMutate) {
             const displayId = this.ctx.debug
               ? formatDebugId(issue.id, mapping, config.display.id_prefix)
               : formatDisplayId(issue.id, mapping, config.display.id_prefix);
@@ -256,6 +335,9 @@ class CloseHandler extends BaseCommand {
             // this axis existed.
             issue.resolution = storedResolution;
             issue.duplicate_of = duplicateOf;
+            if (answer !== undefined) {
+              issue.answer = answer;
+            }
             // Closing is the sign-off, so an outcome awaiting review is no longer
             // waiting. Left set, the write boundary would reject the bead.
             issue.review = null;
@@ -268,8 +350,9 @@ class CloseHandler extends BaseCommand {
             issue.version += 1;
             issue.updated_at = now();
             recordReviewTransition(previous, issue, issue.updated_at);
+            approveDecisionRelease(previous, issue, actor, issue.updated_at, answer, displayId);
             try {
-              await writeIssue(dataSyncDir, issue);
+              await writeIssue(dataSyncDir, issue, snapshots.get(internalId));
             } catch (error) {
               if (ids.length === 1) {
                 throw error;
@@ -339,6 +422,7 @@ export const closeCommand = new Command('close')
   .option('--reason-file <path>', 'Read close reason from a file ("-" reads stdin)')
   .option('--as <resolution>', 'How the work ended: completed, canceled, or duplicate')
   .option('--duplicate-of <id>', 'The issue this duplicates (required with --as duplicate)')
+  .option('--answer <text>', "Record a decision's answer as it closes (one ID)")
   .option('--ignore-missing', 'Skip unknown IDs instead of failing')
   .action(async (ids, options, command) => {
     const handler = new CloseHandler(command);

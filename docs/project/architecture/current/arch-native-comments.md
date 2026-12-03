@@ -14,9 +14,11 @@ filesystem, Git-ref, and Git-index inventories, pure immutable-transition planni
 create-only quarantine evidence under `tbd-4r3w`. Both layers are internal and dormant:
 they have no CLI route, public package export, active runtime caller, sync/workspace
 integration, provider integration, or generated scaffold.
-Current and freshly initialized repositories remain on format `f08`. Format `f09`,
-native-comment commands, Git preservation, and provider projection remain proposed work
-behind the gates below.
+Current and freshly initialized repositories remain on format `f08`. The candidate
+native-comment format, now `f10`, native-comment commands, Git preservation, and
+provider projection remain proposed work behind the gates below.
+(The candidate was `f09` until open-valued kind took that number on 2026-12-02; see
+[format versioning](../../../tbd-format-versioning.md).)
 
 Maintenance: When revising this doc you must follow instructions in
 @shortcut-revise-architecture-doc.md.
@@ -429,18 +431,21 @@ that configuration. This refusal does not protect native records from a stale cl
 has not incorporated a future activation commit, and the current binary has none of the
 planned comments-tree preservation behavior.
 
-Today `CURRENT_FORMAT` couples the readable-format ceiling, migration target, fresh
-repository default, shared common-directory layout validation, and generated agent
-integration marker. Merely changing it to `f09` would therefore make existing
-repositories auto-migrate and fresh repositories start on f09, bypassing the proposed
-opt-in activation. Before activation, `tbd-x6eo` must separate the readable ceiling from
-the default and migration target and explicitly decide the common-layout and integration
-marker semantics.
+At that boundary `CURRENT_FORMAT` coupled the readable-format ceiling, migration target,
+fresh repository default, and shared common-directory layout validation; the generated
+agent integration marker has since been split out as `AGENT_INTEGRATION_FORMAT`. The f09
+work split the readable ceiling (`READABLE_FORMAT`) from the migration target, which is
+still the fresh default.
+Merely raising the target to `f10` would make existing repositories auto-migrate and
+fresh repositories start on f10, bypassing the proposed opt-in activation.
+Before activation, `tbd-x6eo` must separate the fresh default from the migration target
+for an opt-in format and explicitly decide the common-layout semantics.
 
-### Candidate f09 Sequence
+### Candidate f10 Sequence
 
-The plan names `f09` as the candidate native-comment format, subject to the `tbd-z3ag`
-format-freeze gate. No f09 constant or behavior is implemented by PR #283. The proposed
+The plan names `f10` as the candidate native-comment format (originally `f09`), subject
+to the `tbd-z3ag` format-freeze gate.
+No native-comment format constant or behavior is implemented by PR #283. The proposed
 `tbd comment enable` spelling belongs to `tbd-x6eo` and remains subject to that bead’s
 review.
 

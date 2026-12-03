@@ -44,6 +44,9 @@ export interface InvalidIssueFile {
   reason: string;
 }
 
+/** A decision field failed validation; a partial store would lose its blocking edges. */
+export class InvalidDecisionDataError extends Error {}
+
 export interface ListIssuesOptions {
   /** When true, emit skipped-file warnings to stderr. */
   warnOnInvalid?: boolean;
@@ -215,6 +218,15 @@ export async function listIssues(
         }
         issues.push(issue);
       } catch (error) {
+        if (
+          !options.onInvalidIssue &&
+          error instanceof ZodError &&
+          error.issues.some(({ path }) => path[0] === 'answer' || path[0] === 'approval')
+        ) {
+          throw new InvalidDecisionDataError(
+            `Cannot read a complete issue store: ${result.file}: ${formatZodError(error)}. Run tbd doctor to inspect it.`,
+          );
+        }
         reportInvalidIssueFile(
           { file: result.file, reason: formatUnknownError(error) },
           warnOnInvalid,

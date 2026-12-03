@@ -1213,7 +1213,7 @@ Agent registries, workflows, and templates remain future entity types.
 | Collection | Directory | Extension | ID Prefix | Status |
 | --- | --- | --- | --- | --- |
 | Issues | `.tbd/data-sync/issues/` | `.md` | `is-` | Active in f08 |
-| Native comments | `.tbd/data-sync/comments/<shard>/` | `.md` | `cm-` | Candidate f09; internal and dormant |
+| Native comments | `.tbd/data-sync/comments/<shard>/` | `.md` | `cm-` | Candidate f10; internal and dormant |
 
 #### Adding New Entity Types (Future)
 
@@ -1537,7 +1537,8 @@ const BaseEntity = z.object({
 const IssueStatus = z.enum(['open', 'in_progress', 'blocked', 'deferred', 'closed']);
 const IssueResolution = z.enum(['completed', 'canceled', 'duplicate']);
 const IssueHold = z.enum(['blocked', 'paused']);
-const IssueKind = z.enum(['bug', 'feature', 'task', 'epic', 'chore']);
+const IssueKind = z.string().min(1); // open-valued: any nonempty kind
+const KnownIssueKind = z.enum(KNOWN_KINDS); // typed CLI input only
 const Priority = z.number().int().min(0).max(4);
 
 const Dependency = z.object({
@@ -1621,10 +1622,20 @@ than dropping them.
 
 - `status`: Matches Beads statuses (open, in_progress, blocked, deferred, closed)
 
-- `kind`: Matches Beads types (bug, feature, task, epic, chore).
+- `kind`: Any nonempty string, preserved as written.
+  The known kinds match Beads types (bug, feature, task, epic, chore) and are listed in
+  `KNOWN_KINDS` (`lib/kinds.ts`), which sets their display order; `KnownIssueKind`,
+  stats, CLI help, and the web board’s type choosers derive from it.
   Note: CLI uses `--type` flag for Beads compatibility, which maps to the `kind` field
-  internally. The list lives once, in `KNOWN_KINDS` (`lib/kinds.ts`); the schema enum,
-  stats, CLI help, and web board derive from it.
+  internally. The rules for reading and writing differ:
+  - Reads and merges accept any nonempty kind on every repository format.
+  - Typed CLI input (`create --type`, `update --type`, `--from-file` front matter) is
+    validated against `KNOWN_KINDS` with `KnownIssueKind`, so a typo cannot mint a kind.
+  - Writing a kind outside the f08 set requires a repository on f09 or later
+    (`kindAllowedOnFormat` in `lib/tbd-format.ts`), because an f08 client parses `kind`
+    as a closed enum and skips a bead it cannot parse.
+    `F08_KINDS` there is a frozen copy of that enum, separate from `KNOWN_KINDS`.
+
   Kind classifies work and does not switch behavior: status, holds, review, `blocks`
   edges, parents, and `spec_path` work the same for every kind.
 
@@ -2416,16 +2427,18 @@ The rollout is incremental, and a component landing does not make its phase usab
 | 4. Human conversation | Native and Linear comments converge on explicitly linked beads | Planned after Phase 2; independent of Phase 3 |
 | 5. Portable workers | Opt-in Claude and Codex workers catch up, claim work, act, and recover | Planned after Phase 3 |
 
-The candidate f09 activation sequence is:
+The candidate f10 activation sequence is (f09 is open-valued kind):
 
 1. Complete Git-operation guards, workspace/history recovery, diagnostics, attributes,
    and packed old-client preservation tests.
 2. Ship those protections in an f08-compatible release and establish that release as the
    minimum version for every participating writer.
 3. Run the format and failure experiment matrix, settle the remaining durable grammar,
-   and freeze the required f09 contract.
-4. Separate the readable format ceiling from the automatic migration target, fresh-repo
-   default, common-directory marker, and generated integration marker.
+   and freeze the required f10 contract.
+4. Separate the fresh-repo default from the automatic migration target for an opt-in
+   format, and decide the common-directory marker.
+   (The readable ceiling was split from the target for f09; the generated integration
+   marker is already separate.)
 5. Add an explicit activation command whose reviewed config change is committed and
    distributed before any native comment is created.
 6. Recheck the active format while holding the shared writer lock before publishing a

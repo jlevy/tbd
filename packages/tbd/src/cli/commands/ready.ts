@@ -10,7 +10,9 @@ import { BaseCommand } from '../lib/base-command.js';
 import { applyLimit } from '../lib/limit-utils.js';
 import { loadDataContext } from '../lib/data-context.js';
 import { requireInit, NotInitializedError, ValidationError } from '../lib/errors.js';
-import { listIssues } from '../../file/storage.js';
+import { InvalidDecisionDataError, listIssues } from '../../file/storage.js';
+import { IncompatibleFormatError } from '../../file/config.js';
+import { CommonDirLayoutError } from '../../file/common-dir-layout.js';
 import { IssueKind } from '../../lib/schemas.js';
 import type { Issue, IssueKindType } from '../../lib/types.js';
 import { formatDisplayId, formatDebugId } from '../../lib/ids.js';
@@ -38,11 +40,21 @@ class ReadyHandler extends BaseCommand {
     try {
       dataCtx = await loadDataContext(tbdRoot);
       issues = await listIssues(dataCtx.dataSyncDir);
-    } catch {
+    } catch (error) {
+      // A format or layout refusal names its own remedy (upgrade tbd, run doctor);
+      // reporting it as a missing store would send the user to `tbd init`.
+      if (
+        error instanceof IncompatibleFormatError ||
+        error instanceof CommonDirLayoutError ||
+        error instanceof InvalidDecisionDataError
+      ) {
+        throw error;
+      }
       throw new NotInitializedError('No issue store found. Run `tbd init` first.');
     }
 
-    // Validate --type before querying, preserving the usage-error contract.
+    // Kind is open-valued, so any nonempty kind filters, as with `tbd list --type` and the
+    // web board, which prints this command as its exact equivalent.
     let kind: IssueKindType | null = null;
     if (options.type) {
       const result = IssueKind.safeParse(options.type);

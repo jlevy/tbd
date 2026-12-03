@@ -9,6 +9,10 @@ author: Joshua Levy (github.com/jlevy) with LLM assistance
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
+**Format number (2026-12-02):** f09 is now the open-valued bead kind
+([decision beads plan](plan-2026-11-30-decision-beads-and-review-state.md)). The
+native-comments format this plan calls f09 is f10; read every f09 below as f10.
+
 **Status:** Active. Merged in #277 (2026-09-14) after a revision that checked every
 tracker claim against the code on `main`, replaced the #265 and #267 root causes, and
 added Phase 1B (one sync engine).
