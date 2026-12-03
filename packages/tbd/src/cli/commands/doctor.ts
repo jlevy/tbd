@@ -945,7 +945,7 @@ export async function repairDoctorCommonDirLayout(tbdRoot: string): Promise<{
   changed: boolean;
 }> {
   return withSharedDataSyncLock(tbdRoot, async () => {
-    let { config, migrated } = await readConfigWithMigration(tbdRoot);
+    const { config, migrated } = await readConfigWithMigration(tbdRoot);
     const sharedPaths = await resolveSharedTbdPaths(tbdRoot);
     let layout: CommonDirLayout | null;
     let changed = false;
@@ -972,9 +972,12 @@ export async function repairDoctorCommonDirLayout(tbdRoot: string): Promise<{
       validateCommonDirLayout(layout, config);
     }
     if (migrated || isLayoutUpgradeable(layout, config)) {
-      config = (await prepareDataSyncContext(tbdRoot)).config;
-      layout = await readCommonDirLayout(sharedPaths.sharedLayoutPath);
-      changed = true;
+      const { config: migratedConfig } = await prepareDataSyncContext(tbdRoot);
+      return {
+        config: migratedConfig,
+        layout: await readCommonDirLayout(sharedPaths.sharedLayoutPath),
+        changed: true,
+      };
     }
     return { config, layout, changed };
   });
@@ -2836,11 +2839,11 @@ class DoctorHandler extends BaseCommand {
     return {
       name: 'Common-dir layout',
       status: 'ok',
-      message: changed
-        ? `repaired (format ${layout?.tbd_format})`
-        : layout
-          ? 'already valid'
-          : 'not initialized yet (created on first sync)',
+      message: !layout
+        ? 'not initialized yet (created on first sync)'
+        : changed
+          ? `repaired (format ${layout.tbd_format})`
+          : 'already valid',
       path: (await resolveSharedTbdPaths(this.cwd)).sharedLayoutPath,
     };
   }

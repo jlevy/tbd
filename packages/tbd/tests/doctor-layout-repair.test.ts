@@ -50,13 +50,13 @@ describe('doctor layout repair uses locked state', () => {
     raw = stringifyYaml({ ...layout('f08'), sync_storage: 'broken' });
     locked = false;
     onAcquire = () => undefined;
-    vi.mocked(fs.readFile).mockImplementation(async () => {
+    vi.mocked(fs.readFile).mockImplementation(() => {
       expect(locked).toBe(true);
-      return raw;
+      return Promise.resolve(raw);
     });
-    vi.spyOn(configFile, 'readConfigWithMigration').mockImplementation(async () => {
+    vi.spyOn(configFile, 'readConfigWithMigration').mockImplementation(() => {
       expect(locked).toBe(true);
-      return structuredClone(state);
+      return Promise.resolve(structuredClone(state));
     });
     vi.spyOn(paths, 'resolveSharedTbdPaths').mockResolvedValue({
       sharedLayoutPath: '/fixture/common/tbd/layout.yml',
@@ -71,16 +71,16 @@ describe('doctor layout repair uses locked state', () => {
         locked = false;
       }
     });
-    vi.spyOn(layoutFile, 'writeCommonDirLayout').mockImplementation(async (_paths, config) => {
+    vi.spyOn(layoutFile, 'writeCommonDirLayout').mockImplementation((_paths, config) => {
       expect(locked).toBe(true);
       const updated = layout(config.tbd_format);
       raw = stringifyYaml(updated);
-      return updated;
+      return Promise.resolve(updated);
     });
-    vi.spyOn(dataContext, 'prepareDataSyncContext').mockImplementation(async () => {
+    vi.spyOn(dataContext, 'prepareDataSyncContext').mockImplementation(() => {
       expect(locked).toBe(true);
       raw = stringifyYaml(layout(state.config.tbd_format));
-      return { config: state.config } as dataContext.TbdDataContext;
+      return Promise.resolve({ config: state.config } as dataContext.TbdDataContext);
     });
   });
 

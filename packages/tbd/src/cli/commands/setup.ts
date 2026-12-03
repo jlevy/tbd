@@ -92,6 +92,7 @@ import { DocCache, generateShortcutDirectory } from '../../file/doc-cache.js';
 import {
   ensureCommonDirLayout,
   readEffectiveFormat,
+  SharedLockUnwritableError,
   withSharedDataSyncLock,
 } from '../../file/common-dir-layout.js';
 import { prepareDataSyncContext, previewDataSyncContext } from '../lib/data-context.js';
@@ -2371,7 +2372,7 @@ interface SetupConfigUpdate {
  */
 export async function refreshSetupConfig(
   tbdRoot: string,
-  options: { dryRun?: boolean; ghCli?: boolean } = {},
+  options: { dryRun?: boolean; ghCli?: boolean; allowUnwritableMetadata?: boolean } = {},
 ): Promise<SetupConfigUpdate> {
   const inspect = async () => {
     const { config, migrated, changes } = await readConfigWithMigration(tbdRoot);
@@ -2381,7 +2382,7 @@ export async function refreshSetupConfig(
       version: VERSION,
       fallbackVersion: PINNED_NPM_VERSION,
     });
-    const ghCliChanged = options.ghCli === false && config.settings.use_gh_cli !== false;
+    const ghCliChanged = options.ghCli === false && config.settings.use_gh_cli;
     return {
       config: ghCliChanged
         ? { ...stamped, settings: { ...stamped.settings, use_gh_cli: false } }
@@ -2402,19 +2403,52 @@ export async function refreshSetupConfig(
     return preview;
   }
 
-  return withSharedDataSyncLock(tbdRoot, async () => {
-    let update = await inspect();
-    if (update.migrated) {
-      // The lock is already held: prepare directly instead of nesting a context lock.
-      // This preserves migration, shared-layout preparation, and migration notices.
-      await prepareDataSyncContext(tbdRoot);
-      update = { ...(await inspect()), migrated: true, changes: update.changes };
+  let enteredWriter = false;
+  try {
+    return await withSharedDataSyncLock(tbdRoot, async () => {
+      enteredWriter = true;
+      let update = await inspect();
+      if (update.migrated) {
+        // The lock is already held: prepare directly instead of nesting a context lock.
+        // This preserves migration, shared-layout preparation, and migration notices.
+        await prepareDataSyncContext(tbdRoot);
+        update = { ...(await inspect()), migrated: true, changes: update.changes };
+      }
+      if (update.configChanged) {
+        await writeConfig(tbdRoot, update.config);
+      }
+      return update;
+    });
+  } catch (error) {
+    if (
+      !(error instanceof SharedLockUnwritableError) ||
+      enteredWriter ||
+      !options.allowUnwritableMetadata ||
+      preview.migrated ||
+      options.ghCli === false
+    ) {
+      throw error;
     }
-    if (update.configChanged) {
-      await writeConfig(tbdRoot, update.config);
+    // An explicit AGENTS.md-only refresh can update its checkout-local surface
+    // without optional setup-version/fallback bookkeeping. Never write unlocked,
+    // report skipped metadata as updated, or ignore a pending config migration.
+    const latest = await readConfigWithMigration(tbdRoot);
+    if (latest.migrated) {
+      throw error;
     }
-    return update;
-  });
+    const { sharedLayoutPath } = await resolveSharedTbdPaths(tbdRoot);
+    await readEffectiveFormat(sharedLayoutPath, latest.config);
+    return {
+      config: latest.config,
+      migrated: false,
+      changes: [],
+      previousVersion: latest.config.tbd_version ?? 'unknown',
+      setupVersionChanged: false,
+      fallbackVersionChanged: false,
+      ghCliChanged: false,
+      configChanged: false,
+    };
+  }
 }
 
 /**
@@ -2450,7 +2484,7 @@ class SetupDefaultHandler extends BaseCommand {
     console.log('');
 
     // Reject flag combinations before anything is initialized or written.
-    resolveSetupRequest(options);
+    const { surfaces } = resolveSetupRequest(options);
 
     // Check if in git repo and resolve to git root
     const inGitRepo = await isInGitRepo(cwd);
@@ -2490,6 +2524,7 @@ class SetupDefaultHandler extends BaseCommand {
       const update = await refreshSetupConfig(projectDir, {
         dryRun: this.ctx.dryRun,
         ghCli: options.ghCli,
+        allowUnwritableMetadata: surfaces.size === 1 && surfaces.has('agents-md'),
       });
       const { config, migrated, changes, setupVersionChanged, ghCliChanged } = update;
       console.log(`  ${colors.success('✓')} tbd initialized (prefix: ${config.display.id_prefix})`);

@@ -178,7 +178,7 @@ describe('explicit f09 activation', () => {
     const paths = await resolveSharedTbdPaths(repo);
     const original = await readFile(join(repo, '.tbd', 'config.yml'), 'utf8');
     const program = commandInProcess();
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const write = vi.spyOn(configFiles, 'writeConfig').mockImplementationOnce(async () => {
       expect((await layouts.readCommonDirLayout(paths.sharedLayoutPath))?.tbd_format).toBe('f09');
       throw new Error('Simulated config write failure');
@@ -289,7 +289,7 @@ describe('explicit f09 activation', () => {
     const program = commandInProcess();
     const originalLock = layouts.withSharedDataSyncLock;
     const paths = await resolveSharedTbdPaths(repo);
-    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
     vi.spyOn(layouts, 'withSharedDataSyncLock').mockImplementationOnce(
       async <T>(root: string, callback: () => Promise<T>): Promise<T> => {
         // Model activation finishing while config set is waiting to acquire the lock.

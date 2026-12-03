@@ -1262,13 +1262,15 @@ describe('setup config writer serialization', () => {
     layoutFormat = 'f08';
     locked = false;
     onAcquire = () => undefined;
-    vi.spyOn(configFile, 'readConfigWithMigration').mockImplementation(async () =>
-      structuredClone(state),
+    vi.spyOn(configFile, 'readConfigWithMigration').mockImplementation(() =>
+      Promise.resolve(structuredClone(state)),
     );
     vi.spyOn(paths, 'resolveSharedTbdPaths').mockResolvedValue({
       sharedLayoutPath: '/fixture/common/tbd/layout.yml',
     } as Awaited<ReturnType<typeof paths.resolveSharedTbdPaths>>);
-    vi.spyOn(commonDirLayout, 'readEffectiveFormat').mockImplementation(async () => layoutFormat);
+    vi.spyOn(commonDirLayout, 'readEffectiveFormat').mockImplementation(() =>
+      Promise.resolve(layoutFormat),
+    );
     vi.spyOn(commonDirLayout, 'withSharedDataSyncLock').mockImplementation(async (_root, fn) => {
       expect(locked).toBe(false);
       onAcquire();
@@ -1279,20 +1281,106 @@ describe('setup config writer serialization', () => {
         locked = false;
       }
     });
-    vi.spyOn(configFile, 'writeConfig').mockImplementation(async (_root, config) => {
+    vi.spyOn(configFile, 'writeConfig').mockImplementation((_root, config) => {
       expect(locked).toBe(true);
       state.config = structuredClone(config);
+      return Promise.resolve();
     });
-    vi.spyOn(dataContext, 'prepareDataSyncContext').mockImplementation(async () => {
+    vi.spyOn(dataContext, 'prepareDataSyncContext').mockImplementation(() => {
       expect(locked).toBe(true);
       state.migrated = false;
       state.changes = [];
-      return {} as dataContext.TbdDataContext;
+      return Promise.resolve({} as dataContext.TbdDataContext);
     });
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  function unwritableLock(): commonDirLayout.SharedLockUnwritableError {
+    return new commonDirLayout.SharedLockUnwritableError(
+      'EACCES',
+      {
+        gitCommonDir: '/fixture/.git',
+        sharedTbdDir: '/fixture/.git/tbd',
+        sharedLockPath: '/fixture/.git/tbd/locks/data-sync.lock',
+      } as Awaited<ReturnType<typeof paths.resolveSharedTbdPaths>>,
+      '/fixture',
+    );
+  }
+
+  it('skips only optional metadata for an agents-md-only refresh with an unwritable lock', async () => {
+    state.config.tbd_version = '0.0.0';
+    const before = structuredClone(state);
+    vi.mocked(commonDirLayout.withSharedDataSyncLock).mockRejectedValue(unwritableLock());
+
+    const result = await refreshSetupConfig('/fixture', { allowUnwritableMetadata: true });
+
+    expect(state).toEqual(before);
+    expect(result.config).toEqual(before.config);
+    expect(result).toMatchObject({ configChanged: false, setupVersionChanged: false });
+    expect(configFile.writeConfig).not.toHaveBeenCalled();
+    expect(dataContext.prepareDataSyncContext).not.toHaveBeenCalled();
+  });
+
+  it('keeps the latest activated config when optional bookkeeping cannot acquire its lock', async () => {
+    state.config.tbd_version = '0.0.0';
+    vi.mocked(commonDirLayout.withSharedDataSyncLock).mockImplementation(() => {
+      state.config.tbd_format = 'f09';
+      state.config.tbd_fallback_version = '0.13.0';
+      layoutFormat = 'f09';
+      return Promise.reject(unwritableLock());
+    });
+
+    const result = await refreshSetupConfig('/fixture', { allowUnwritableMetadata: true });
+
+    expect(result.config).toEqual(state.config);
+    expect(result.config.tbd_format).toBe('f09');
+    expect(result.config.tbd_fallback_version).toBe('0.13.0');
+    expect(configFile.writeConfig).not.toHaveBeenCalled();
+  });
+
+  it.each(['migration', 'settings', 'ordinary setup', 'migration after preview'])(
+    'still requires a writable lock for %s',
+    async (reason) => {
+      state.config.tbd_version = '0.0.0';
+      state.migrated = reason === 'migration';
+      const denied = unwritableLock();
+      vi.mocked(commonDirLayout.withSharedDataSyncLock).mockImplementation(() => {
+        state.migrated ||= reason === 'migration after preview';
+        return Promise.reject(denied);
+      });
+
+      await expect(
+        refreshSetupConfig('/fixture', {
+          allowUnwritableMetadata: reason !== 'ordinary setup',
+          ...(reason === 'settings' ? { ghCli: false } : {}),
+        }),
+      ).rejects.toBe(denied);
+      expect(configFile.writeConfig).not.toHaveBeenCalled();
+    },
+  );
+
+  it('propagates unrelated lock failures during a checkout-only refresh', async () => {
+    state.config.tbd_version = '0.0.0';
+    const failure = new Error('lock ownership lost');
+    vi.mocked(commonDirLayout.withSharedDataSyncLock).mockRejectedValue(failure);
+
+    await expect(refreshSetupConfig('/fixture', { allowUnwritableMetadata: true })).rejects.toBe(
+      failure,
+    );
+    expect(configFile.writeConfig).not.toHaveBeenCalled();
+  });
+
+  it('does not suppress failures after the writer critical section starts', async () => {
+    state.config.tbd_version = '0.0.0';
+    const failure = unwritableLock();
+    vi.mocked(configFile.writeConfig).mockRejectedValue(failure);
+
+    await expect(refreshSetupConfig('/fixture', { allowUnwritableMetadata: true })).rejects.toBe(
+      failure,
+    );
   });
 
   it('preserves activation and concurrent settings when applying --no-gh-cli', async () => {
