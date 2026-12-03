@@ -150,4 +150,44 @@ describe('coherent lifecycle merge', () => {
       }
     }
   });
+
+  it('reblocks competing legacy edits that inherited the same review clock', () => {
+    const base = bead({ review_changed_at: early });
+    const redirected = bead({ ...base, duplicate_of: secondTarget, updated_at: early });
+    const canceled = bead({
+      ...base,
+      resolution: 'canceled',
+      duplicate_of: null,
+      updated_at: late,
+    });
+    for (const [local, remote] of [
+      [redirected, canceled],
+      [canceled, redirected],
+    ] as const) {
+      const { merged, conflicts } = mergeIssues(base, local, remote);
+      expect(IssueSchema.safeParse(merged).success).toBe(true);
+      expect(merged).toMatchObject({
+        status: 'open',
+        resolution: null,
+        duplicate_of: null,
+        review_changed_at: early,
+      });
+      expect(conflicts).toHaveLength(2);
+      expect(conflicts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            field: 'review_lifecycle',
+            lost_value: expect.objectContaining({
+              resolution: 'duplicate',
+              duplicate_of: secondTarget,
+            }),
+          }),
+          expect.objectContaining({
+            field: 'review_lifecycle',
+            lost_value: expect.objectContaining({ resolution: 'canceled' }),
+          }),
+        ]),
+      );
+    }
+  });
 });

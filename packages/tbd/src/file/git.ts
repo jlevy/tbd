@@ -1348,8 +1348,7 @@ export function mergeIssues(
     hasPendingReview ||
     reviewSides.some((issue) => issue.approval != null) ||
     (reviewClocks !== null &&
-      (new Set(reviewClocks).size > 1 ||
-        (approximateBase && reviewDisposition(local) !== reviewDisposition(remote))));
+      (new Set(reviewClocks).size > 1 || reviewDisposition(local) !== reviewDisposition(remote)));
   const decision = reconcilesReview
     ? reviewLifecycleWinner(base, local, remote, approximateBase)
     : ordinaryLifecycleWinner(base, local, remote, approximateBase);
