@@ -7,6 +7,9 @@
  * visible unsynced-changes hint. Already-open issues are a reported skip in the
  * bulk path only (single-ID keeps erroring for backward compatibility).
  *
+ * Reopening closed work blocks its dependents again, so the command names any reachable
+ * work that already moved on the closed outcome (`at_risk` in JSON, when present).
+ *
  * See: tbd-design.md §4.4 Reopen and
  * docs/project/specs/active/plan-2026-06-13-agent-cli-ergonomics.md
  */
@@ -18,7 +21,7 @@ import { requireInit, NotFoundError, CLIError } from '../lib/errors.js';
 import { writeIssue } from '../../file/storage.js';
 import { formatDisplayId, formatDebugId } from '../../lib/ids.js';
 import { now } from '../../utils/time-utils.js';
-import { recordReviewTransition } from '../../lib/issue-review.js';
+import { reblocksDependents, recordReviewTransition } from '../../lib/issue-review.js';
 import { withDataSyncContext } from '../lib/data-context.js';
 import {
   resolveAllIds,
@@ -30,6 +33,16 @@ import {
 } from '../lib/bulk.js';
 import { resolveBodyInput } from '../lib/body-input.js';
 import { issueNotFoundHint } from '../lib/id-suggestions.js';
+import {
+  impactJson,
+  impactReport,
+  loadDuplicateChains,
+  NO_IMPACT,
+  readImpactClosure,
+  renderImpact,
+  scanDuplicates,
+  type ImpactReport,
+} from '../lib/review-impact.js';
 
 interface ReopenOptions {
   reason?: string;
@@ -43,6 +56,7 @@ class ReopenHandler extends BaseCommand {
     const isBulk = ids.length > 1;
     const outcomes = new Map<string, BulkItemResult>();
     let results: BulkItemResult[] = [];
+    let impact: ImpactReport = NO_IMPACT;
     let wasDryRun = false;
 
     await this.execute(async () => {
@@ -112,6 +126,42 @@ class ReopenHandler extends BaseCommand {
             toMutate.push(item);
           }
 
+          // Closed work released its dependents (a duplicate only if its canonical bead
+          // did), and reopening blocks them again. The impact report is advisory: an
+          // unreadable dependent is named in it rather than stopping the reopen.
+          const display = (id: string) =>
+            this.ctx.debug
+              ? formatDebugId(id, mapping, config.display.id_prefix)
+              : formatDisplayId(id, mapping, config.display.id_prefix);
+          const known = new Map(toMutate.map(({ issue }) => [issue.id, issue]));
+          const chains = await loadDuplicateChains(
+            dataSyncDir,
+            toMutate.map(({ issue }) => issue),
+            known,
+          );
+          const reblocking = toMutate
+            .map(({ issue }) => issue)
+            .filter(
+              (issue) =>
+                chains.unresolved.has(issue.id) ||
+                reblocksDependents(
+                  issue,
+                  { ...issue, status: 'open', resolution: null, duplicate_of: null },
+                  known,
+                ),
+            )
+            .map((issue) => issue.id);
+          const impactClosure = await readImpactClosure(
+            dataSyncDir,
+            reblocking,
+            known,
+            reblocking.length > 0 ? await scanDuplicates(dataSyncDir) : new Map(),
+            display,
+            'advisory',
+          );
+          impactClosure.unreadable.push(...chains.unreadable);
+          const reblocked: string[] = [];
+
           // Dry-run stops here — after resolution, reads, and state checks —
           // so it previews exactly the writes a real run would perform. A lone
           // not-closed ID has already errored above, so every remaining shape
@@ -121,9 +171,10 @@ class ReopenHandler extends BaseCommand {
           const dryRunMessage = loneMutation
             ? 'Would reopen issue'
             : `Would reopen ${toMutate.length} issues`;
+          const preview = impactJson(impactReport(impactClosure, reblocking));
           const dryRunDetail = loneMutation
-            ? { id: toMutate[0]!.internalId, reason }
-            : { ids: toMutate.map((t) => t.internalId) };
+            ? { id: toMutate[0]!.internalId, reason, ...preview }
+            : { ids: toMutate.map((t) => t.internalId), ...preview };
           if (this.checkDryRun(dryRunMessage, dryRunDetail)) {
             wasDryRun = true;
             return;
@@ -170,8 +221,12 @@ class ReopenHandler extends BaseCommand {
               continue;
             }
             outcomes.set(input, { id: displayId, action: 'reopened', ok: true });
+            if (reblocking.includes(issue.id)) {
+              reblocked.push(issue.id);
+            }
           }
 
+          impact = impactReport(impactClosure, reblocked);
           results = orderedResults(orderedInputs, outcomes);
         },
       );
@@ -185,17 +240,30 @@ class ReopenHandler extends BaseCommand {
     // missing ID (only reachable with --ignore-missing, a new flag with no
     // legacy contract) falls through to the bulk summary so the skip is
     // reported instead of exiting silently.
+    // `at_risk` appears only when work moved on the closed outcome, so the legacy
+    // contract is unchanged for every reopen that blocks nothing that started.
+    const atRiskJson = impactJson(impact);
     if (ids.length === 1 && results[0]!.action !== 'missing') {
       const r = results[0]!;
-      this.output.data({ id: r.id, reopened: true }, () => {
+      this.output.data({ id: r.id, reopened: true, ...atRiskJson }, () => {
         this.output.success(`Reopened ${r.id}`);
+        renderImpact(this.output, impact, 'closed outcome');
       });
       return;
     }
 
     // Skips cover any non-closed status (open, in_progress, blocked, deferred);
     // per-item skippedReason carries the specific status.
-    emitBulkSummary(this.output, results, { verb: 'Reopened', skippedNote: 'not closed' });
+    emitBulkSummary(this.output, results, {
+      verb: 'Reopened',
+      skippedNote: 'not closed',
+      extra: {
+        json: atRiskJson,
+        render: () => {
+          renderImpact(this.output, impact, 'closed outcome');
+        },
+      },
+    });
 
     // Partial application is reported above; name every failed write on stderr
     // (visible under --quiet too) and exit non-zero.

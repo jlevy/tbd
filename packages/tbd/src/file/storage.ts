@@ -44,6 +44,9 @@ export interface InvalidIssueFile {
   reason: string;
 }
 
+/** A decision field failed validation; a partial store would lose its blocking edges. */
+export class InvalidDecisionDataError extends Error {}
+
 export interface ListIssuesOptions {
   /** When true, emit skipped-file warnings to stderr. */
   warnOnInvalid?: boolean;
@@ -51,6 +54,8 @@ export interface ListIssuesOptions {
   onInvalidIssue?: (invalidIssue: InvalidIssueFile) => void;
   /** When true, require each parsed issue to live in `<issue.id>.md`. */
   validateFileName?: boolean;
+  /** Apply strict regular-file and byte limits per candidate when configured. */
+  maxBytes?: number;
 }
 
 /**
@@ -147,6 +152,9 @@ export async function listIssues(
 
   let files: string[];
   try {
+    if (options.maxBytes !== undefined) {
+      await assertRealDirectories(baseDir, ['issues']);
+    }
     files = await readdir(issuesDir);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
@@ -167,13 +175,21 @@ export async function listIssues(
 
   const issues: Issue[] = [];
 
-  for (let i = 0; i < mdFiles.length; i += ISSUE_READ_BATCH_SIZE) {
-    const batch = mdFiles.slice(i, i + ISSUE_READ_BATCH_SIZE);
+  const maxBytes = options.maxBytes;
+  const batchSize = maxBytes === undefined ? ISSUE_READ_BATCH_SIZE : 8;
+  for (let i = 0; i < mdFiles.length; i += batchSize) {
+    const batch = mdFiles.slice(i, i + batchSize);
     const fileContents = await Promise.all(
       batch.map(async (file) => {
         const filePath = join(issuesDir, file);
         try {
-          const content = await readFile(filePath, 'utf-8');
+          const content =
+            maxBytes === undefined
+              ? await readFile(filePath, 'utf-8')
+              : decodeUtf8Fatal(
+                  (await readBoundedRegularFileSnapshot(filePath, maxBytes)).bytes,
+                  `Issue file ${file}`,
+                );
           return { file, content };
         } catch (error) {
           return { file, error: formatUnknownError(error) };
@@ -202,6 +218,15 @@ export async function listIssues(
         }
         issues.push(issue);
       } catch (error) {
+        if (
+          !options.onInvalidIssue &&
+          error instanceof ZodError &&
+          error.issues.some(({ path }) => path[0] === 'answer' || path[0] === 'approval')
+        ) {
+          throw new InvalidDecisionDataError(
+            `Cannot read a complete issue store: ${result.file}: ${formatZodError(error)}. Run tbd doctor to inspect it.`,
+          );
+        }
         reportInvalidIssueFile(
           { file: result.file, reason: formatUnknownError(error) },
           warnOnInvalid,

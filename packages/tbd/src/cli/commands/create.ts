@@ -17,13 +17,18 @@ import {
   addIdMapping,
   resolveToInternalId,
 } from '../../file/id-mapping.js';
-import { IssueKind } from '../../lib/schemas.js';
+import { KnownIssueKind } from '../../lib/schemas.js';
+import { kindAllowedOnFormat, kindFormatMessage } from '../../lib/tbd-format.js';
 import { KNOWN_KINDS_TEXT } from '../../lib/kinds.js';
 import { parsePriority } from '../../lib/priority.js';
 import { now } from '../../utils/time-utils.js';
 import { resolveSpecArg, getPathErrorMessage } from '../../lib/project-paths.js';
 import { parseDateOption, validateIssueTitle } from '../lib/issue-input-validation.js';
-import { withDataSyncContext, notifyWorktreeRepaired } from '../lib/data-context.js';
+import {
+  withDataSyncContext,
+  notifyWorktreeRepaired,
+  previewDataSyncContext,
+} from '../lib/data-context.js';
 import { resolveBodyInput } from '../lib/body-input.js';
 import { applyDependencyWrites, type DependencyWriteOutcome } from '../lib/bulk.js';
 import { issueNotFoundHint } from '../lib/id-suggestions.js';
@@ -86,6 +91,14 @@ class CreateHandler extends BaseCommand {
       }
     }
 
+    if (this.ctx.dryRun) {
+      const {
+        config: { tbd_format: format },
+      } = await previewDataSyncContext(tbdRoot);
+      if (!kindAllowedOnFormat(kind, format)) {
+        throw new ValidationError(kindFormatMessage(kind, format));
+      }
+    }
     if (
       this.checkDryRun('Would create issue', {
         title: validatedTitle,
@@ -115,6 +128,9 @@ class CreateHandler extends BaseCommand {
           // normally when the worktree had to be materialized first. #135
           notifyWorktreeRepaired(repairedWorktreeStatus);
           prefix = config.display.id_prefix;
+          if (!kindAllowedOnFormat(kind, config.tbd_format)) {
+            throw new ValidationError(kindFormatMessage(kind, config.tbd_format));
+          }
 
           shortId = generateUniqueShortId(mapping);
           addIdMapping(mapping, ulid, shortId);
@@ -263,7 +279,7 @@ class CreateHandler extends BaseCommand {
   }
 
   private parseKind(value: string): IssueKindType {
-    const result = IssueKind.safeParse(value);
+    const result = KnownIssueKind.safeParse(value);
     if (!result.success) {
       throw new ValidationError(`Invalid type: ${value}. Must be: ${KNOWN_KINDS_TEXT}`);
     }

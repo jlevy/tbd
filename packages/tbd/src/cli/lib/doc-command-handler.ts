@@ -367,7 +367,7 @@ export abstract class DocCommandHandler extends BaseCommand {
     // Use interactive formatting (colors, pagination) only for TTY
     if (shouldUseInteractiveOutput(this.ctx)) {
       // Render content with proper frontmatter handling (YAML gets syntax highlighting)
-      let output = renderMarkdownWithFrontmatter(content, this.ctx.color);
+      let output = await renderMarkdownWithFrontmatter(content, this.ctx.color);
 
       // Prepend header if present (after rendering so it doesn't interfere with frontmatter)
       if (header) {

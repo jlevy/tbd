@@ -26,8 +26,20 @@ import {
 } from '../../file/storage.js';
 import { formatDisplayId, formatDebugId } from '../../lib/ids.js';
 import { now } from '../../utils/time-utils.js';
-import { recordReviewTransition } from '../../lib/issue-review.js';
-import { stripControlCharacters } from '../../lib/format-utils.js';
+import {
+  approveDecisionRelease,
+  decisionUsesApproval,
+  recordReviewTransition,
+} from '../../lib/issue-review.js';
+import { identityFor } from '../lib/acting-identity.js';
+import { traitsFor } from '../../lib/kinds.js';
+import {
+  parseAnswerOption,
+  refusalFor,
+  requireOneIdForAnswer,
+  validateDecideTransition,
+} from '../lib/decision-answer.js';
+import { answerApproved } from '../../lib/issue-selection.js';
 import { IssueSchema } from '../../lib/schemas.js';
 import { serializeIssue } from '../../file/parser.js';
 import { formatZodError } from '../../utils/zod-error-utils.js';
@@ -42,15 +54,22 @@ import {
   type BulkItemResult,
 } from '../lib/bulk.js';
 import { issueNotFoundHint } from '../lib/id-suggestions.js';
-import { dependentsAtRisk } from '../../lib/issue-dependency-graph.js';
 import type { Issue } from '../../lib/types.js';
+import {
+  impactReport,
+  NO_IMPACT,
+  readImpactClosure,
+  renderImpact,
+  scanDuplicates,
+  type ImpactReport,
+} from '../lib/review-impact.js';
 
 type ReviewVerb = 'request' | 'accept' | 'reject';
 
-const REVIEW_READ_BATCH_SIZE = 8;
-
 interface ReviewOptions {
   reason?: string;
+  answer?: string;
+  decisionMode?: 'tentative';
   ignoreMissing?: boolean;
 }
 
@@ -121,13 +140,7 @@ const VERBS: Record<
   },
 };
 
-interface AtRiskEntry {
-  id: string;
-  title: string;
-  status: string;
-}
-
-class ReviewHandler extends BaseCommand {
+export class ReviewHandler extends BaseCommand {
   constructor(
     command: Command,
     private readonly verb: ReviewVerb,
@@ -140,7 +153,7 @@ class ReviewHandler extends BaseCommand {
     const spec = VERBS[this.verb];
     const outcomes = new Map<string, BulkItemResult>();
     let results: BulkItemResult[] = [];
-    let atRisk: AtRiskEntry[] = [];
+    let impact: ImpactReport = NO_IMPACT;
     let wasDryRun = false;
 
     await this.execute(async () => {
@@ -148,6 +161,12 @@ class ReviewHandler extends BaseCommand {
         throw new ValidationError(
           '--reason is required: a rejection without one leaves nothing to act on',
         );
+      }
+      // Only `request` takes an answer: it is the transition that puts one up for review.
+      let answer: string | undefined;
+      if (options.answer !== undefined) {
+        requireOneIdForAnswer(ids);
+        answer = parseAnswerOption(options.answer);
       }
 
       await withDataSyncContext(
@@ -191,7 +210,39 @@ class ReviewHandler extends BaseCommand {
 
           const toMutate: typeof loaded = [];
           for (const item of loaded) {
+            if (options.decisionMode !== undefined) {
+              validateDecideTransition(
+                item.issue,
+                options.decisionMode,
+                answer,
+                displayIds.get(item.internalId)!,
+              );
+            } else if (answer !== undefined && !traitsFor(item.issue.kind).answerable) {
+              throw refusalFor(displayIds.get(item.internalId)!, 'only a decision takes an answer');
+            }
+            if (
+              this.verb === 'request' &&
+              item.issue.review === 'pending' &&
+              decisionUsesApproval(item.issue) &&
+              !answerApproved(item.issue)
+            ) {
+              const id = displayIds.get(item.internalId)!;
+              throw new ValidationError(
+                `${id}: confirm the current answer with tbd update ${id} --review pending --answer "…"`,
+              );
+            }
             const skippedReason = spec.skip(item.issue);
+            // A skip would drop a new answer without a word: refuse instead.
+            if (
+              skippedReason !== null &&
+              answer !== undefined &&
+              (item.issue.answer ?? '').trim() !== answer
+            ) {
+              throw refusalFor(
+                displayIds.get(item.internalId)!,
+                `${skippedReason}; the answer was not recorded`,
+              );
+            }
             if (skippedReason !== null) {
               outcomes.set(item.input, {
                 id: displayIds.get(item.internalId)!,
@@ -204,12 +255,29 @@ class ReviewHandler extends BaseCommand {
             toMutate.push(item);
           }
 
+          const actor = (await identityFor(tbdRoot)).name;
           const prepared = toMutate.map((item) => {
             const issue = { ...item.issue };
             spec.apply(issue, options.reason);
+            if (answer !== undefined) {
+              issue.answer = answer;
+            }
             issue.version += 1;
             issue.updated_at = now();
             recordReviewTransition(item.issue, issue, issue.updated_at);
+            // Request and accept release a decision's dependents: they need its answer,
+            // and they record who approved which answer. Refused before any write.
+            const refusal = approveDecisionRelease(
+              item.issue,
+              issue,
+              actor,
+              issue.updated_at,
+              answer,
+              displayIds.get(item.internalId),
+            );
+            if (refusal !== null) {
+              throw new ValidationError(`${displayIds.get(item.internalId)!}: ${refusal}`);
+            }
             const result = IssueSchema.safeParse(issue);
             if (!result.success) {
               throw new ValidationError(formatZodError(result.error));
@@ -220,52 +288,18 @@ class ReviewHandler extends BaseCommand {
             return { ...item, issue: result.data, snapshot: snapshots.get(item.internalId)! };
           });
 
-          const impactSnapshot: Issue[] = [];
-          const impactEntries = new Map<string, AtRiskEntry>();
-          if (this.verb === 'reject') {
-            // A blocks edge lives on its blocker. Read only the reachable closure,
-            // requiring every referenced record before changing any selected bead.
-            const queue = toMutate.map(({ internalId }) => internalId);
-            const visited = new Set(queue);
-            for (let cursor = 0; cursor < queue.length; ) {
-              const batch = queue.slice(cursor, cursor + REVIEW_READ_BATCH_SIZE);
-              cursor += batch.length;
-              const read = await Promise.allSettled(
-                batch.map(
-                  async (id) =>
-                    snapshots.get(id) ??
-                    (await readIssueSnapshot(dataSyncDir, id, REVIEW_MAX_ISSUE_BYTES)),
-                ),
-              );
-              for (let index = 0; index < read.length; index += 1) {
-                const result = read[index]!;
-                if (result.status === 'rejected') {
-                  const reason =
-                    result.reason instanceof Error ? result.reason.message : String(result.reason);
-                  throw new ValidationError(
-                    `Cannot compute review impact from an incomplete issue snapshot: ${batch[index]}: ${stripControlCharacters(reason.replace(/\s+/gu, ' '))}`,
-                  );
-                }
-                const { issue } = result.value;
-                impactSnapshot.push({ ...issue });
-                // A selected dependent whose rejection fails can still be at risk
-                // from an upstream success. Prepare its row along with all others.
-                if (issue.status === 'in_progress' || issue.status === 'closed') {
-                  impactEntries.set(issue.id, {
-                    id: display(issue.id),
-                    title: issue.title,
-                    status: issue.status,
-                  });
-                }
-                for (const dependency of issue.dependencies) {
-                  if (dependency.type === 'blocks' && !visited.has(dependency.target)) {
-                    visited.add(dependency.target);
-                    queue.push(dependency.target);
-                  }
-                }
-              }
-            }
-          }
+          // Read the reachable closure before changing any selected bead.
+          const impactClosure =
+            this.verb === 'reject'
+              ? await readImpactClosure(
+                  dataSyncDir,
+                  toMutate.map(({ internalId }) => internalId),
+                  new Map([...snapshots].map(([id, snapshot]) => [id, snapshot.issue])),
+                  toMutate.length > 0 ? await scanDuplicates(dataSyncDir) : new Map(),
+                  display,
+                  'required',
+                )
+              : null;
 
           if (
             this.checkDryRun(`Would ${this.verb} review for ${toMutate.length} issue(s)`, {
@@ -294,10 +328,8 @@ class ReviewHandler extends BaseCommand {
             rejected.push(issue.id);
           }
 
-          if (this.verb === 'reject' && rejected.length > 0) {
-            atRisk = dependentsAtRisk(impactSnapshot, rejected).map(
-              (issue) => impactEntries.get(issue.id)!,
-            );
+          if (impactClosure !== null && rejected.length > 0) {
+            impact = impactReport(impactClosure, rejected);
           }
 
           results = orderedResults(orderedInputs, outcomes);
@@ -322,19 +354,9 @@ class ReviewHandler extends BaseCommand {
       extra:
         this.verb === 'reject'
           ? {
-              json: { at_risk: atRisk },
+              json: { at_risk: impact.atRisk },
               render: () => {
-                if (atRisk.length === 0 || this.output.isQuiet()) {
-                  return;
-                }
-                this.output.warn(
-                  `${atRisk.length} dependent(s) already moved on the rejected outcome; check them:`,
-                );
-                for (const entry of atRisk) {
-                  console.log(
-                    `  ${entry.id}  ${entry.status}  ${stripControlCharacters(entry.title.replace(/\s+/gu, ' '))}`,
-                  );
-                }
+                renderImpact(this.output, impact, 'rejected outcome');
               },
             }
           : undefined,
@@ -346,6 +368,7 @@ class ReviewHandler extends BaseCommand {
 const requestCommand = new Command('request')
   .description('Put work in review: its outcome awaits sign-off, and its dependents may proceed')
   .argument('<ids...>', 'Issue ID(s)')
+  .option('--answer <text>', "Record a decision's answer and put it up for review (one ID)")
   .option('--ignore-missing', 'Skip unknown IDs instead of failing')
   .action(async (ids, options, command) => {
     await new ReviewHandler(command, 'request').run(ids, options);

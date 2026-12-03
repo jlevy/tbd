@@ -1,10 +1,10 @@
 /** Pure browser-state orchestration. Owns no DOM and no global EventSource/fetch. */
 
 import { truncateMiddle } from '../lib/truncate.js';
-import type { KnownKind } from '../lib/kinds.js';
 
 export type IssueStatusView = 'open' | 'in_progress' | 'blocked' | 'deferred' | 'closed';
-export type IssueKindView = KnownKind;
+/** Any nonempty kind; the registry orders the known ones (lib/kinds.ts). */
+export type IssueKindView = string;
 export type ObservationPhaseView = 'starting' | 'watching' | 'error' | 'stopped';
 export type ObservationModeView = 'native+reconcile' | 'native' | 'reconcile' | 'unavailable';
 export type BoardSortKeyView =
@@ -27,12 +27,15 @@ export interface BoardControls {
   /** Presentation-only search used to discover labels beyond the bounded facet menu. */
   labelSearch: string;
   status: '' | 'any' | IssueStatusView;
-  kind: '' | IssueKindView;
+  /** A kind to keep, or the empty string for any kind. */
+  kind: IssueKindView;
   priority: '' | '0' | '1' | '2' | '3' | '4';
   labels: string[];
   spec: string;
   sorts: BoardSortView[];
   ready: boolean;
+  /** Keep only beads pending review (`tbd list --review pending`). */
+  review: boolean;
   pretty: boolean;
 }
 
@@ -50,6 +53,8 @@ export interface BoardRowView {
   ready: boolean;
   updated_at: string;
   prefix: string;
+  /** A decision's answer, shown after its title; null otherwise. */
+  answer: string | null;
 }
 
 export type AgeTierView = 'sec' | 'min' | 'hr' | 'day' | 'wk' | 'old';
@@ -90,6 +95,8 @@ export interface IssueStatsView {
   total: number;
   active: number;
   closed: number;
+  /** Beads with `review: pending`: outcomes awaiting sign-off. Always active. */
+  pendingReview: number;
   byStatus: Record<IssueStatusView, number>;
   byKindActive: Record<IssueKindView, number>;
   byKindClosed: Record<IssueKindView, number>;
@@ -156,6 +163,7 @@ export interface BoardResponse {
 export interface BeadBodyView {
   id: string;
   title?: string;
+  answer?: string | null;
   description?: string | null;
   notes?: string | null;
   spec_path?: string | null;
@@ -234,6 +242,7 @@ const DEFAULT_CONTROLS: BoardControls = {
   spec: '',
   sorts: [...DEFAULT_BOARD_SORTS],
   ready: false,
+  review: false,
   pretty: true,
 };
 const DEFAULT_RESUME_KEY = 'tbd.web.lastEventId';
@@ -920,6 +929,9 @@ export function buildQueryString(controls: BoardControls): string {
   }
   if (controls.ready) {
     params.set('ready', '1');
+  }
+  if (controls.review) {
+    params.set('review', 'pending');
   }
   if (controls.pretty) {
     params.set('pretty', '1');

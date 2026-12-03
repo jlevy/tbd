@@ -144,6 +144,7 @@ $ tbd stats --json
   "active": 1,
   "closed": 264,
   "pendingReview": 0,
+  "undecided": 0,
   "byStatus": {
     "open": 0,
     "in_progress": 1,
@@ -156,14 +157,16 @@ $ tbd stats --json
     "feature": 0,
     "task": 0,
     "epic": 1,
-    "chore": 0
+    "chore": 0,
+    "decision": 0
   },
   "byKindClosed": {
     "bug": 11,
     "feature": 4,
     "task": 219,
     "epic": 25,
-    "chore": 5
+    "chore": 5,
+    "decision": 0
   },
   "byPriorityActive": {
     "0": 1,

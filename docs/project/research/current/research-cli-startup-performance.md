@@ -1,6 +1,6 @@
 # Research Brief: CLI Startup Performance Optimization
 
-**Last Updated**: 2026-01-17
+**Last Updated**: 2026-12-02
 
 **Status**: Complete (Updated with bootstrap fix and parallel file reading)
 
@@ -15,7 +15,21 @@
 
 * * *
 
-## Executive Summary
+## December 2026 Benchmark Correction
+
+The January benchmark wrote 5,000 issue files to a directory the CLI did not read.
+The reported command averages of 80–93 ms therefore describe an empty repository.
+The harness also ignored command failures, including a failed `show`. The January
+startup measurements for `--version` and `--help` did not depend on the issue fixture.
+
+The corrected benchmark imports 5,000 issues through the CLI, checks the count, and
+stops on a command failure.
+On a Linux CI runner with Node 24, median wall times over 15 rounds were 73 ms for
+`--help`, 1,238 ms for `list --all`, 1,198 ms for `show`, and 1,470 ms for `doctor`. The
+benchmark reports timings without a pass/fail threshold.
+[Benchmark run on December 2](https://github.com/jlevy/tbd/actions/runs/46986946380/job/143843156032)
+
+## January 2026 Executive Summary
 
 This research investigates why the tbd CLI feels slower than native Rust/Go CLIs and
 identifies opportunities for startup performance optimization.
@@ -35,7 +49,7 @@ discovered and fixed three major bottlenecks:
 2. **Bootstrap fix** (load bin.mjs): 85ms → 66ms for --version (22% faster)
 3. **Parallel file reading** (Promise.all): list command ~90ms faster (35% faster)
 
-**Current state**: All benchmarks pass the 100ms target with significant margin.
+**January benchmark results** (see the fixture correction above):
 - Startup avg: **66-80ms** (was 128ms)
 - Command avg: **80-93ms** (was 145ms)
 

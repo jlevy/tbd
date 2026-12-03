@@ -19,6 +19,7 @@ import {
   workspaceExists,
   getUpdatedIssues,
 } from '../src/file/workspace.js';
+import { initConfig, readConfig, writeConfig } from '../src/file/config.js';
 import { writeIssue, listIssues } from '../src/file/storage.js';
 import {
   loadIdMapping,
@@ -74,6 +75,7 @@ describe('workspace operations', () => {
 
   beforeEach(async () => {
     tempDir = await mkdtemp(join(tmpdir(), 'tbd-workspace-test-'));
+    await initConfig(tempDir, '0.12.1', 'test');
     // Create data-sync directory structure
     dataSyncDir = join(tempDir, '.tbd', 'data-sync');
     await mkdir(join(dataSyncDir, 'issues'), { recursive: true });
@@ -556,6 +558,35 @@ describe('workspace operations', () => {
   });
 
   describe('importFromWorkspace', () => {
+    it('preserves the full outbox when any incoming kind needs f09', async () => {
+      const outbox = join(tempDir, '.tbd', 'workspaces', 'outbox');
+      await mkdir(join(outbox, 'issues'), { recursive: true });
+      const known = createTestIssue({ id: testId(TEST_ULIDS.ULID_1), title: 'Known' });
+      const unknown = createTestIssue({
+        id: testId(TEST_ULIDS.ULID_2),
+        title: 'Future blocker',
+        kind: 'question',
+        dependencies: [{ type: 'blocks', target: known.id }],
+      });
+      await writeIssue(outbox, known);
+      await writeIssue(outbox, unknown);
+      await expect(importFromWorkspace(tempDir, dataSyncDir, { outbox: true })).rejects.toThrow(
+        "Kind 'question' needs repository format f09",
+      );
+      expect(await listIssues(dataSyncDir)).toEqual([]);
+      expect(await listIssues(outbox)).toHaveLength(2);
+      const config = await readConfig(tempDir);
+      await writeConfig(tempDir, { ...config, tbd_format: 'f09' });
+      const imported = await importFromWorkspace(tempDir, dataSyncDir, { outbox: true });
+      expect(imported).toMatchObject({ imported: 2, cleared: true });
+      expect(await listIssues(dataSyncDir)).toContainEqual(
+        expect.objectContaining({
+          kind: 'question',
+          dependencies: unknown.dependencies,
+        }),
+      );
+    });
+
     it('imports issues from workspace to data-sync directory', async () => {
       // Create issues in workspace
       const workspaceDir = join(tempDir, '.tbd', 'workspaces', 'my-import');

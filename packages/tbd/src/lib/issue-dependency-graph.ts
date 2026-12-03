@@ -17,6 +17,11 @@ interface TraversalFrame {
  * A stored `blocks` edge points from a blocker to its blocked issue. Returned paths
  * reverse that storage direction so they read like the CLI: each issue depends on the
  * next issue, and the final repeated ID closes the cycle.
+ *
+ * A bead closed as a duplicate also depends on its `duplicate_of` bead, since it
+ * releases only through it (`blockerReleases`). A duplicate that blocks its own canonical
+ * bead, directly or through other work, therefore appears as a cycle: nothing in it can
+ * ever become ready.
  */
 export function findDependencyCycles(issues: readonly Issue[]): string[][] {
   const adjacency = buildDependsOnAdjacency(issues);
@@ -40,6 +45,14 @@ function buildDependsOnAdjacency(issues: readonly Issue[]): DependencyAdjacency 
         continue;
       }
       blockersByDependent.get(dependency.target)!.add(blocker.id);
+    }
+    if (
+      blocker.status === 'closed' &&
+      blocker.resolution === 'duplicate' &&
+      blocker.duplicate_of &&
+      issueIds.has(blocker.duplicate_of)
+    ) {
+      blockersByDependent.get(blocker.id)!.add(blocker.duplicate_of);
     }
   }
 
@@ -192,13 +205,41 @@ function findPath(
 }
 
 /**
+ * Whether a bead acted on an outcome it depended on: started, finished, or produced an
+ * outcome of its own that awaits review. Only such work is at risk when that outcome
+ * goes away, and only past such work can the outcome have travelled further.
+ */
+export function movedOnOutcome(issue: Issue): boolean {
+  return issue.status === 'in_progress' || issue.status === 'closed' || issue.review === 'pending';
+}
+
+/**
+ * Beads closed as duplicates, keyed by the bead they duplicate. A duplicate releases its
+ * dependents only through that bead (`blockerReleases`), so it stops releasing whenever
+ * that bead does.
+ */
+export function duplicatesByCanonical(issues: Iterable<Issue>): Map<string, Issue[]> {
+  const byCanonical = new Map<string, Issue[]>();
+  for (const issue of issues) {
+    if (issue.status === 'closed' && issue.resolution === 'duplicate' && issue.duplicate_of) {
+      const list = byCanonical.get(issue.duplicate_of) ?? [];
+      list.push(issue);
+      byCanonical.set(issue.duplicate_of, list);
+    }
+  }
+  return byCanonical;
+}
+
+/**
  * Work that may have been built on a blocker's outcome.
  *
- * When a review is rejected, everything the blocker released may have proceeded on an
- * answer that no longer stands. This walks `blocks` edges from `blockerIds`
- * transitively (a dependent of a dependent assumed the same answer) and returns the
- * reachable issues that are `in_progress` or `closed`: the ones that actually moved.
- * Unstarted work is not at risk; it simply blocks again.
+ * When a blocker stops releasing (a rejected review, a reopen), everything it released
+ * may have proceeded on an outcome that no longer stands. This walks `blocks` edges from
+ * `blockerIds` transitively (a dependent of a dependent assumed the same answer) and
+ * returns the reachable issues that moved on it ({@link movedOnOutcome}). Unmoved work is
+ * not at risk; it simply blocks again, and the walk does not continue past it, since
+ * anything beyond waited on it. A bead closed as a duplicate of a reached bead extends
+ * it: its dependents are reached too, and it is not itself reported.
  *
  * Computed from existing edges rather than a stored record of which answer each
  * dependent assumed, which the review spec defers until something needs that
@@ -208,12 +249,19 @@ function findPath(
  */
 export function dependentsAtRisk(issues: readonly Issue[], blockerIds: Iterable<string>): Issue[] {
   const issueById = new Map(issues.map((issue) => [issue.id, issue]));
+  const duplicates = duplicatesByCanonical(issues);
   const starts = new Set(blockerIds);
   const visited = new Set<string>(starts);
   const queue = [...starts];
   const reached: Issue[] = [];
 
   for (const id of queue) {
+    for (const duplicate of duplicates.get(id) ?? []) {
+      if (!visited.has(duplicate.id)) {
+        visited.add(duplicate.id);
+        queue.push(duplicate.id);
+      }
+    }
     const current = issueById.get(id);
     for (const dependency of current?.dependencies ?? []) {
       if (dependency.type !== 'blocks' || visited.has(dependency.target)) {
@@ -221,12 +269,9 @@ export function dependentsAtRisk(issues: readonly Issue[], blockerIds: Iterable<
       }
       visited.add(dependency.target);
       const target = issueById.get(dependency.target);
-      if (target === undefined) {
-        continue;
-      }
-      queue.push(target.id);
-      if (target.status === 'in_progress' || target.status === 'closed') {
+      if (target !== undefined && movedOnOutcome(target)) {
         reached.push(target);
+        queue.push(target.id);
       }
     }
   }

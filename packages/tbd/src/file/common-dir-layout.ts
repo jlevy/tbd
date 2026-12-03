@@ -15,7 +15,7 @@ import {
   type SharedTbdPaths,
 } from '../lib/paths.js';
 import {
-  CURRENT_FORMAT,
+  READABLE_FORMAT,
   formatUpgradeMessage,
   isCompatibleFormat,
   isFormatCompatibleWithSupported,
@@ -75,6 +75,33 @@ export function isLayoutUpgradeable(layout: CommonDirLayout, config: Config): bo
 }
 
 /**
+ * Whether the clone's layout is stamped with a newer format than this checkout's config,
+ * both readable here. The layout is per clone and the config per branch, so a branch
+ * that predates a format stamp keeps the older config while the clone's shared data has
+ * moved on. That is a consistent state to run in, and the layout must not be lowered:
+ * it is what fences older clients out of this clone.
+ */
+export function isLayoutAheadOfConfig(layout: CommonDirLayout, config: Config): boolean {
+  return (
+    layout.tbd_format !== config.tbd_format &&
+    isCompatibleFormat(layout.tbd_format) &&
+    config.tbd_format in FORMAT_HISTORY &&
+    isFormatCompatibleWithSupported(config.tbd_format, layout.tbd_format as FormatVersion) &&
+    layout.sync_storage === config.sync.storage
+  );
+}
+
+/** The format a launcher needs to read both this checkout and its shared data. */
+export async function readEffectiveFormat(layoutPath: string, config: Config): Promise<string> {
+  const layout = await readCommonDirLayout(layoutPath);
+  if (!layout || isLayoutUpgradeable(layout, config)) {
+    return config.tbd_format;
+  }
+  validateCommonDirLayout(layout, config);
+  return layout.tbd_format;
+}
+
+/**
  * Validate that common-dir layout metadata matches the checkout config.
  */
 export function validateCommonDirLayout(layout: CommonDirLayout, config: Config): void {
@@ -83,13 +110,13 @@ export function validateCommonDirLayout(layout: CommonDirLayout, config: Config)
       formatUpgradeMessage(
         'Common-dir layout',
         layout.tbd_format,
-        CURRENT_FORMAT,
+        READABLE_FORMAT,
         config.tbd_fallback_version,
       ),
     );
   }
 
-  if (layout.tbd_format !== config.tbd_format) {
+  if (layout.tbd_format !== config.tbd_format && !isLayoutAheadOfConfig(layout, config)) {
     throw new CommonDirLayoutError(
       `Common-dir layout format '${layout.tbd_format}' does not match config format ` +
         `'${config.tbd_format}'. This indicates a partial migration or manual edit. ` +

@@ -1,7 +1,7 @@
 /**
  * Native comment records are immutable, independently mergeable sync entities.
  *
- * These tests pin the format before any CLI writer exists. The later f09 activation
+ * These tests pin the format before any CLI writer exists. The later f10 activation
  * layer can therefore expose only a storage contract already exercised at its collision
  * and filesystem boundaries.
  */

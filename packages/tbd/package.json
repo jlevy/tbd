@@ -66,6 +66,7 @@
     "qa:linear-live": "pnpm build && tsx scripts/validate-linear-integration-live.ts",
     "bench": "tsx scripts/benchmark.ts",
     "generate:readme": "tsx scripts/generate-readme-tables.ts",
+    "generate:shard-weights": "tsx scripts/update-shard-weights.ts",
     "validate-import": "tsx scripts/validate-import.ts",
     "publint": "publint",
     "prepack": "pnpm build",

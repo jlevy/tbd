@@ -321,9 +321,43 @@ Record the candidate commit, baseline versions, downstream starting commit, comm
 and results in the release PR. Any candidate change after this evidence was collected
 invalidates it: rerun the applicable package and downstream proofs before tagging.
 
-**If the release bumps `tbd_format`** (`CURRENT_FORMAT` in
+**If the release changes a repository format** (`READABLE_FORMAT` or `CURRENT_FORMAT` in
 [`tbd-format.ts`](../packages/tbd/src/lib/tbd-format.ts) differs from the last release):
 
+A new format ships in two releases.
+The first raises only `READABLE_FORMAT`: it reads the format, but no repository migrates
+to it and none is created on it.
+A later release moves `CURRENT_FORMAT`, the migration target, and re-pins the fallback
+to the first.
+
+For either change:
+
+- Update and run `tests/cli-format-compatibility.tryscript.md`. Its goldens name the
+  readable ceiling, and it checks that a repository on a newer format fails closed.
+- State in the CHANGELOG section which repository formats the release reads and which
+  one it migrates repositories to.
+
+If `READABLE_FORMAT` changed:
+
+- Confirm the version stamp: the new format’s `introduced` in `FORMAT_HISTORY` must be
+  the version being released, and that version must read `READABLE_FORMAT`. Setup and
+  doctor derive the fallback pin from these stamps, so a wrong stamp makes setup record
+  a release that does not exist or cannot read the repository:
+
+  ```bash
+  pnpm exec tsx -e "import { supportedFormatForVersion, READABLE_FORMAT } from './packages/tbd/src/lib/tbd-format.ts'; console.log(supportedFormatForVersion('X.X.X'), READABLE_FORMAT);"
+  # Both values must match.
+  ```
+
+- There is no migration step.
+  Unless `CURRENT_FORMAT` changed too, nothing is stamped, and the steps below do not
+  apply.
+
+If `CURRENT_FORMAT` changed:
+
+- Confirm that `config.tbdFallbackVersion` names a published release past the 14-day
+  cool-off that reads the new format, normally the release that first read it
+  (`tests/tbd-format.test.ts` checks that it reads `CURRENT_FORMAT`).
 - Lead the CHANGELOG section with an upgrade note: every machine working in a repository
   must upgrade, because older clients fail closed once a repository is stamped.
 - **Do not commit a stamped `.tbd/config.yml` to this repository before the release is

@@ -28,20 +28,8 @@ import { formatDisplayId } from '../../lib/ids.js';
 import { now } from '../../utils/time-utils.js';
 import { withDataSyncContext } from '../lib/data-context.js';
 import { resolveIssueId } from '../lib/id-suggestions.js';
-import {
-  resolveAgentIdentity,
-  generateAgentId,
-  type AgentIdentity,
-} from '../../lib/agent-identity.js';
-
-/** Resolve identity for this invocation, reading whatever the session minted. */
-async function identityFor(tbdRoot: string, as?: string): Promise<AgentIdentity> {
-  const state = await readLocalState(tbdRoot);
-  return resolveAgentIdentity({
-    as,
-    session: { agent_id: state.agent_id, agent_name: state.agent_name },
-  });
-}
+import { generateAgentId } from '../../lib/agent-identity.js';
+import { identityFor } from '../lib/acting-identity.js';
 
 class WhoamiHandler extends BaseCommand {
   async run(options: { as?: string; ensureId?: boolean }): Promise<void> {

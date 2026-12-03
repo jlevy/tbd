@@ -166,6 +166,7 @@ describe('BoardState', () => {
       { value: 'task', count: 2 },
       { value: 'epic', count: 0 },
       { value: 'chore', count: 0 },
+      { value: 'decision', count: 0 },
     ]);
     expect(response.priorityFacets).toEqual([
       { value: 0, count: 1 },
@@ -181,6 +182,96 @@ describe('BoardState', () => {
     expect(response.rows[0]?.updated_at).toBe('2025-01-01T00:00:00Z');
     expect(response.rows[1]?.prefix).toBe('└── ');
     expect(response.state.stats.total).toBe(3);
+  });
+
+  it('filters to beads pending review with the exact tbd list command', async () => {
+    const { board, setIssues } = harness();
+    const [root, child, leaf] = fixtureIssues();
+    setIssues([
+      root!,
+      { ...child!, status: 'in_progress', review: 'pending', review_changed_at: child!.updated_at },
+      leaf!,
+    ]);
+    await board.reload();
+
+    const response = board.buildBoardResponse(
+      new URLSearchParams('review=pending'),
+      stateFor(board),
+    );
+    expect(response.rows.map((row) => row.id)).toEqual(['web-kid1']);
+    expect(response.command).toBe('tbd list --review pending');
+    expect(response.commandExact).toBe(true);
+    expect(stateFor(board).stats?.pendingReview).toBe(1);
+  });
+
+  it('offers and filters a kind outside the registry, after the known kinds', async () => {
+    const { board, setIssues } = harness();
+    const [root, child, leaf] = fixtureIssues();
+    setIssues([root!, child!, { ...leaf!, kind: 'question' }]);
+    await board.reload();
+
+    const all = board.buildBoardResponse(new URLSearchParams('all=1'), stateFor(board));
+    expect(all.kindFacets.map((facet) => facet.value)).toEqual([
+      'bug',
+      'feature',
+      'task',
+      'epic',
+      'chore',
+      'decision',
+      'question',
+    ]);
+    const filtered = board.buildBoardResponse(
+      new URLSearchParams('all=1&type=question'),
+      stateFor(board),
+    );
+    expect(filtered.rows.map((row) => row.id)).toEqual(['web-leaf']);
+    expect(filtered.command).toBe('tbd list --all --type question');
+  });
+
+  it('bounds decision row answers and exposes the full answer in the bead detail', async () => {
+    const { board, setIssues } = harness();
+    const [root, child, leaf] = fixtureIssues();
+    const fullAnswer = `B: glob-only. ${'x'.repeat(400)} End of answer.`;
+    setIssues([
+      root!,
+      { ...child!, answer: 'Ignored: not a decision' },
+      { ...leaf!, kind: 'decision', answer: fullAnswer },
+    ]);
+    await board.reload();
+
+    const rows = board.buildBoardResponse(new URLSearchParams('all=1'), stateFor(board)).rows;
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    expect(byId.get('web-root')!.answer).toBeNull();
+    expect(byId.get('web-kid1')!.answer).toBeNull();
+    const answer = byId.get('web-leaf')!.answer!;
+    expect(answer.startsWith('B: glob-only.')).toBe(true);
+    expect(answer).toHaveLength(200);
+    expect(answer.endsWith('…')).toBe(true);
+    expect(board.getBead('web-leaf')).toMatchObject({
+      kind: 'ok',
+      body: { answer: fullAnswer },
+    });
+    expect(board.getBead('web-kid1')).toMatchObject({ kind: 'ok', body: { answer: null } });
+  });
+
+  it('shell-quotes free-text values in the copyable command', async () => {
+    const { board, setIssues } = harness();
+    const [root, child, leaf] = fixtureIssues();
+    setIssues([root!, child!, { ...leaf!, kind: 'needs review', labels: ["it's"] }]);
+    await board.reload();
+
+    const listed = board.buildBoardResponse(
+      new URLSearchParams({ all: '1', type: 'needs review', label: "it's" }),
+      stateFor(board),
+    );
+    expect(listed.rows.map((row) => row.id)).toEqual(['web-leaf']);
+    expect(listed.command).toBe(`tbd list --all --type 'needs review' --label 'it'\\''s'`);
+    expect(listed.commandExact).toBe(true);
+    const ready = board.buildBoardResponse(
+      new URLSearchParams({ ready: '1', type: 'needs review' }),
+      stateFor(board),
+    );
+    expect(ready.command).toBe(`tbd ready --type 'needs review'`);
   });
 
   it('keeps closed parents out of the default Active pretty tree', async () => {
@@ -347,6 +438,7 @@ describe('BoardState', () => {
       { value: 'task', count: 1 },
       { value: 'epic', count: 0 },
       { value: 'chore', count: 0 },
+      { value: 'decision', count: 0 },
     ]);
     expect(response.priorityFacets).toEqual([
       { value: 0, count: 0 },

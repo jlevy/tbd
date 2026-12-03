@@ -18,11 +18,12 @@ import { renderMarkdown, paginateOutput } from '../lib/output.js';
 import { findTbdRoot, readConfig, hasSeenWelcome, markWelcomeSeen } from '../../file/config.js';
 import { stripFrontmatter } from '../../utils/markdown-utils.js';
 import { VERSION } from '../lib/version.js';
-import { listIssues } from '../../file/storage.js';
+import { InvalidDecisionDataError, listIssues } from '../../file/storage.js';
 import { DEFAULT_SHORTCUT_PATHS, DEFAULT_GUIDELINES_PATHS } from '../../lib/paths.js';
 import { getClaudePaths } from '../../lib/integration-paths.js';
 import type { Issue } from '../../lib/types.js';
 import { blockerReleases } from '../../lib/issue-selection.js';
+import { isUndecided } from '../../lib/issue-stats.js';
 import { DocCache, generateShortcutDirectory } from '../../file/doc-cache.js';
 import { loadDataContext } from '../lib/data-context.js';
 import {
@@ -399,7 +400,8 @@ class PrimeHandler extends BaseCommand {
       const statusInfo = `${stats.open} open (${stats.inProgress} in_progress)`;
       const blockedInfo = stats.blocked > 0 ? ` | ${stats.blocked} blocked` : '';
       const reviewInfo = stats.pendingReview > 0 ? ` | ${stats.pendingReview} pending review` : '';
-      console.log(`Issues: ${statusInfo}${blockedInfo}${reviewInfo}`);
+      const decisionInfo = stats.undecided > 0 ? ` | ${stats.undecided} undecided` : '';
+      console.log(`Issues: ${statusInfo}${blockedInfo}${reviewInfo}${decisionInfo}`);
     } else {
       console.log('Issues: (none)');
     }
@@ -462,7 +464,7 @@ class PrimeHandler extends BaseCommand {
 
     // Output with interactive formatting (colors, pagination) when appropriate
     if (shouldUseInteractiveOutput(this.ctx)) {
-      const rendered = renderMarkdown(markdownContent, this.ctx.color);
+      const rendered = await renderMarkdown(markdownContent, this.ctx.color);
       await paginateOutput(rendered, true);
     } else {
       console.log(markdownContent);
@@ -478,7 +480,7 @@ class PrimeHandler extends BaseCommand {
 
     // Abbreviated skill content with interactive formatting
     if (shouldUseInteractiveOutput(this.ctx)) {
-      console.log(renderMarkdown(BRIEF_SKILL_CONTENT, this.ctx.color));
+      console.log(await renderMarkdown(BRIEF_SKILL_CONTENT, this.ctx.color));
     } else {
       console.log(BRIEF_SKILL_CONTENT);
     }
@@ -498,7 +500,7 @@ class PrimeHandler extends BaseCommand {
 
     // Value proposition with interactive formatting
     if (shouldUseInteractiveOutput(this.ctx)) {
-      console.log(renderMarkdown(VALUE_PROPOSITION, this.ctx.color));
+      console.log(await renderMarkdown(VALUE_PROPOSITION, this.ctx.color));
     } else {
       console.log(VALUE_PROPOSITION);
     }
@@ -551,6 +553,7 @@ class PrimeHandler extends BaseCommand {
     inProgress: number;
     blocked: number;
     pendingReview: number;
+    undecided: number;
   } | null> {
     try {
       const { dataSyncDir } = await loadDataContext(tbdRoot);
@@ -559,6 +562,7 @@ class PrimeHandler extends BaseCommand {
       let open = 0;
       let inProgress = 0;
       let pendingReview = 0;
+      let undecided = 0;
       const issueById = new Map(issues.map((issue) => [issue.id, issue]));
       const blockedIds = new Set(
         issues.filter((issue) => issue.status === 'blocked').map((issue) => issue.id),
@@ -571,7 +575,7 @@ class PrimeHandler extends BaseCommand {
         for (const dep of issue.dependencies) {
           if (dep.type === 'blocks') {
             const target = issueById.get(dep.target);
-            if (target && target.status !== 'closed' && !blockerReleases(issue)) {
+            if (target && target.status !== 'closed' && !blockerReleases(issue, issueById)) {
               blockedIds.add(dep.target);
             }
           }
@@ -588,10 +592,16 @@ class PrimeHandler extends BaseCommand {
         if (issue.review === 'pending') {
           pendingReview++;
         }
+        if (isUndecided(issue)) {
+          undecided++;
+        }
       }
 
-      return { open, inProgress, blocked: blockedIds.size, pendingReview };
-    } catch {
+      return { open, inProgress, blocked: blockedIds.size, pendingReview, undecided };
+    } catch (error) {
+      if (error instanceof InvalidDecisionDataError) {
+        throw error;
+      }
       return null;
     }
   }

@@ -29,7 +29,7 @@ import {
 } from '../../lib/issue-query.js';
 import type { IssueQuery, IssueSort } from '../../lib/issue-query.js';
 import { readyIssueIds } from '../../lib/issue-selection.js';
-import { KNOWN_KINDS } from '../../lib/kinds.js';
+import { kindsInDisplayOrder, traitsFor } from '../../lib/kinds.js';
 import { computeIssueStats } from '../../lib/issue-stats.js';
 import type { IssueStats } from '../../lib/issue-stats.js';
 import { parsePriority } from '../../lib/priority.js';
@@ -46,6 +46,8 @@ export const MAX_LABEL_FACETS = 32;
 export const MAX_LOCAL_CHANGE_DETAILS = 100;
 export const MAX_LOCAL_CHANGE_DETAIL_BYTES = 256 * 1024;
 const MAX_LOCAL_CHANGE_VALUE_CHARS = 2_000;
+/** An answer may run to ANSWER_MAX_LENGTH; a row shows its start, the bead its whole. */
+const MAX_ROW_ANSWER_CHARS = 200;
 const MAX_LOCAL_HUNK_LINES = 80;
 const MAX_LOCAL_HUNK_LINE_CHARS = 500;
 
@@ -55,7 +57,6 @@ const PUBLIC_ID = /^[A-Za-z][A-Za-z0-9._]{0,19}-[0-9a-z._-]+$/u;
 const STATUS_VALUES = ['open', 'in_progress', 'blocked', 'deferred', 'closed'] as const;
 const PRIORITY_VALUES = [0, 1, 2, 3, 4] as const;
 const STATUSES = new Set<IssueStatusType>(STATUS_VALUES);
-const KINDS = new Set<IssueKindType>(KNOWN_KINDS);
 const SORTS = new Set<IssueSort>(['priority', 'created', 'updated']);
 const BOARD_SORT_KEYS = new Set<BoardSortKey>([
   'id',
@@ -86,6 +87,8 @@ export interface BoardRow {
   updated_at: string;
   /** Tree guide string, empty in flat mode. */
   prefix: string;
+  /** A decision's answer, shown after its title; null for other kinds and no answer. */
+  answer: string | null;
 }
 
 export type BoardSortKey = 'id' | 'priority' | 'status' | 'kind' | 'title' | 'updated' | 'labels';
@@ -113,6 +116,7 @@ export interface BeadBody {
   kind: IssueKindType;
   status: IssueStatusType;
   priority: number;
+  answer: string | null;
   description: string | null;
   notes: string | null;
   spec_path: string | null;
@@ -525,10 +529,8 @@ function parseBoardQuery(params: URLSearchParams, context: TbdDataContext): Pars
         ? (statusValue as IssueStatusType)
         : null,
     includeClosed: flag(params, 'all'),
-    kind:
-      kindValue !== null && KINDS.has(kindValue as IssueKindType)
-        ? (kindValue as IssueKindType)
-        : null,
+    // Kind is open-valued, so any kind is a filter, as with `tbd list --type`.
+    kind: kindValue,
     priority: priorityValue === null ? null : (parsePriority(priorityValue) ?? null),
     assignee: optional(params, 'assignee'),
     labels: params.getAll('label').filter(Boolean),
@@ -536,6 +538,7 @@ function parseBoardQuery(params: URLSearchParams, context: TbdDataContext): Pars
     spec: optional(params, 'spec'),
     deferred: flag(params, 'deferred'),
     ready: flag(params, 'ready'),
+    review: optional(params, 'review') === 'pending' ? 'pending' : null,
     sort:
       sortValue !== null && SORTS.has(sortValue as IssueSort)
         ? (sortValue as IssueSort)
@@ -773,7 +776,12 @@ export class BoardState {
       matched: limited.length,
       closedHidden,
       statusFacets: this.buildValueFacets(statusFacetPool, STATUS_VALUES, (issue) => issue.status),
-      kindFacets: this.buildValueFacets(kindFacetPool, KNOWN_KINDS, (issue) => issue.kind),
+      kindFacets: this.buildValueFacets(
+        kindFacetPool,
+        // Every kind in the repository, so an option does not vanish under a filter.
+        kindsInDisplayOrder(this.snapshot.issues.map((issue) => issue.kind)),
+        (issue) => issue.kind,
+      ),
       priorityFacets: this.buildValueFacets(
         priorityFacetPool,
         PRIORITY_VALUES,
@@ -806,6 +814,7 @@ export class BoardState {
         kind: issue.kind,
         status: issue.status,
         priority: issue.priority,
+        answer: traitsFor(issue.kind).answerable ? (issue.answer ?? null) : null,
         description: issue.description ?? null,
         notes: issue.notes ?? null,
         spec_path: issue.spec_path ?? null,
@@ -1122,6 +1131,12 @@ export class BoardState {
       ready: this.responseReadyIds.has(issue.id),
       updated_at: issue.updated_at,
       prefix,
+      answer:
+        traitsFor(issue.kind).answerable && issue.answer
+          ? issue.answer.length > MAX_ROW_ANSWER_CHARS
+            ? `${issue.answer.slice(0, MAX_ROW_ANSWER_CHARS - 1)}…`
+            : issue.answer
+          : null,
     };
   }
 

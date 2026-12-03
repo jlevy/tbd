@@ -46,7 +46,8 @@ import {
   slotVocabulariesAgree,
   type Slot,
 } from './slots.js';
-import { readyIssueIds } from '../../lib/issue-selection.js';
+import { traitsFor } from '../../lib/kinds.js';
+import { blockerReleases, readyIssueIds } from '../../lib/issue-selection.js';
 import {
   descriptionHash,
   listLinkRecords,
@@ -305,6 +306,7 @@ function pulledFieldsOf(issue: Issue) {
     hold_until: issue.hold_until ?? null,
     review: issue.review ?? null,
     review_changed_at: issue.review_changed_at ?? null,
+    approval: issue.approval ?? null,
   };
 }
 
@@ -1015,16 +1017,6 @@ export async function runSync(options: SyncEngineOptions): Promise<SyncRunReport
         // Keep the valid resolution-pointer pair together.
         result.beadPatch.resolution = 'duplicate';
         result.beadPatch.duplicate_of = bead.duplicate_of;
-      } else if (result.beadPatch.slot === 'duplicate') {
-        // The tracker carries the duplicate's target as a relation tbd does not read,
-        // and the write boundary rejects a duplicate without one. Canceled keeps the
-        // honest half; saying so beats narrowing it silently.
-        report.warnings.push({
-          externalId: remote.id,
-          ...(remote.key ? { externalKey: remote.key } : {}),
-          message:
-            'Marked a duplicate in the tracker; recorded as canceled because the duplicate target is not mirrored locally.',
-        });
       } else if (bead.duplicate_of != null) {
         // Moving away from Duplicate invalidates the pointer just as `tbd reopen` does.
         result.beadPatch.duplicate_of = null;
@@ -1076,20 +1068,36 @@ export async function runSync(options: SyncEngineOptions): Promise<SyncRunReport
       // Recording it as canceled keeps the honest half — this work was abandoned, not
       // delivered — and says so rather than dropping the distinction silently.
       const inbound = remote.resolution;
-      if (inbound === 'duplicate') {
-        result.beadPatch.resolution = 'canceled';
-        report.warnings.push({
-          externalId: remote.id,
-          ...(remote.key ? { externalKey: remote.key } : {}),
-          message:
-            'Marked a duplicate in the tracker; recorded as canceled because the duplicate target is not mirrored locally.',
-        });
-      } else {
-        result.beadPatch.resolution = inbound;
-      }
+      result.beadPatch.resolution =
+        inbound === 'duplicate' && bead.duplicate_of == null ? 'canceled' : inbound;
       // A hold only means anything on non-terminal work; pulling one onto a bead the
       // same patch is closing would be rejected at the write boundary.
       result.beadPatch.hold = result.beadPatch.status === 'closed' ? null : (remote.hold ?? null);
+    }
+
+    if (
+      result.beadPatch.status === 'closed' &&
+      traitsFor(bead.kind).answerable &&
+      !blockerReleases(bead, issuesById)
+    ) {
+      const { issue: pulled } = applyBeadPatch(bead, result.beadPatch, options.now());
+      if (blockerReleases(pulled, issuesById)) {
+        report.failures.push({
+          beadId: options.displayId(bead.id),
+          error:
+            'The tracker closure would release a blocked decision. Record its resolution in tbd before syncing.',
+        });
+        continue;
+      }
+    }
+
+    if (remote.resolution === 'duplicate' && result.beadPatch.resolution === 'canceled') {
+      report.warnings.push({
+        externalId: remote.id,
+        ...(remote.key ? { externalKey: remote.key } : {}),
+        message:
+          'Marked a duplicate in the tracker; recorded as canceled because the duplicate target is not mirrored locally.',
+      });
     }
 
     // Assert the origin labels only when the remote is actually missing one.

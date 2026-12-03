@@ -32,6 +32,8 @@ export interface IssueForDisplay {
   description?: string;
   labels?: string[];
   assignee?: string;
+  /** A decision's derived state, shown beside its kind; absent for other kinds. */
+  decision_state?: string;
 }
 
 /**
@@ -39,9 +41,10 @@ export interface IssueForDisplay {
  *
  * @example formatKind('bug') → "[bug]"
  * @example formatKind('feature') → "[feature]"
+ * @example formatKind('decision', 'proposed') → "[decision: proposed]"
  */
-export function formatKind(kind: IssueKindType): string {
-  return `[${kind}]`;
+export function formatKind(kind: IssueKindType, decisionState?: string): string {
+  return decisionState ? `[${kind}: ${decisionState}]` : `[${kind}]`;
 }
 
 /**
@@ -62,7 +65,7 @@ export function formatIssueLine(
   )(formatPriority(issue.priority).padEnd(ISSUE_COLUMNS.PRIORITY));
   const statusText = `${getStatusIcon(issue.status)} ${issue.status}`;
   const statusCol = getStatusColor(issue.status, colors)(statusText.padEnd(ISSUE_COLUMNS.STATUS));
-  const kindPrefix = colors.dim(formatKind(issue.kind));
+  const kindPrefix = colors.dim(formatKind(issue.kind, issue.decision_state));
 
   return `${idCol}${priCol}${statusCol}${kindPrefix} ${issue.title}`;
 }
@@ -85,7 +88,7 @@ export function formatIssueLineExtended(
   const statusCol = getStatusColor(issue.status, colors)(statusText.padEnd(ISSUE_COLUMNS.STATUS));
   const assigneeText = issue.assignee ? `@${issue.assignee}` : '-';
   const assigneeCol = assigneeText.padEnd(ISSUE_COLUMNS.ASSIGNEE);
-  const kindPrefix = colors.dim(formatKind(issue.kind));
+  const kindPrefix = colors.dim(formatKind(issue.kind, issue.decision_state));
 
   return `${idCol}${priCol}${statusCol}${assigneeCol}${kindPrefix} ${issue.title}`;
 }

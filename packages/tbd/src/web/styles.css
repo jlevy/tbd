@@ -1380,6 +1380,10 @@ tr.bodyrow > td.body-cell {
   -webkit-line-clamp: 4;
   line-clamp: 4;
 }
+.title-answer {
+  color: var(--muted);
+}
+
 tr.open .title-text {
   display: block;
   overflow: visible;

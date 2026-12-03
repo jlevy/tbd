@@ -13,6 +13,10 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    # 19 healthy runs 2026-07-12..2026-12-01 took at most 1.9 min. The job has no retry or
+    # backoff loops; the cap still leaves npm publish and the GitHub release room for slow
+    # network calls, since stopping a publish partway can leave half a release.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

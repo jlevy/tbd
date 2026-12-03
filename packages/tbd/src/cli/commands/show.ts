@@ -31,6 +31,7 @@ import { getStatusColor } from '../../lib/status.js';
 import { PARENT_CONTEXT_MAX_LINES } from '../../lib/settings.js';
 import type { createColors } from '../lib/output.js';
 import type { Issue, IssueStatusType } from '../../lib/types.js';
+import { DECISION_STATE_MEANING, decisionState } from '../../lib/issue-review.js';
 
 interface ShowOptions {
   showOrder?: boolean;
@@ -58,9 +59,17 @@ function renderIssueLines(
     ? formatDependencyDirectionComments(dependencyDirections)
     : [];
 
-  for (const line of serialized.split('\n')) {
+  const state = decisionState(issue);
+
+  let frontmatter = true;
+  for (const [index, line] of serialized.split('\n').entries()) {
     if (line === '---') {
+      frontmatter = index === 0;
       output.push(colors.dim(line));
+    } else if (frontmatter && line.startsWith('kind:') && state !== null) {
+      // Derived, so it is a comment rather than a field: nothing stores it.
+      output.push(line);
+      output.push(colors.dim(`# Decision: ${state} (${DECISION_STATE_MEANING[state]})`));
     } else if (line.startsWith('dependencies:')) {
       for (const comment of dependencyDirectionComments) {
         output.push(colors.dim(comment));
@@ -90,6 +99,12 @@ function renderIssueLines(
   }
 
   return output;
+}
+
+/** `decision_state` for a decision's JSON, and nothing for other kinds. */
+function decisionStateJson(issue: Issue): { decision_state?: string } {
+  const state = decisionState(issue);
+  return state === null ? {} : { decision_state: state };
 }
 
 /**
@@ -216,6 +231,7 @@ class ShowHandler extends BaseCommand {
     const displayIssue = {
       ...issue,
       displayId,
+      ...decisionStateJson(issue),
       ...(parentIssue
         ? {
             parent: {
@@ -298,7 +314,11 @@ class ShowHandler extends BaseCommand {
     const maxLines = options.maxLines ? parseInt(options.maxLines, 10) : undefined;
     const allIssues = ctx.cli.json ? undefined : await listIssues(ctx.dataSyncDir);
 
-    const jsonIssues = loaded.map(({ issue, displayId }) => ({ ...issue, displayId }));
+    const jsonIssues = loaded.map(({ issue, displayId }) => ({
+      ...issue,
+      displayId,
+      ...decisionStateJson(issue),
+    }));
     this.output.data(jsonIssues, () => {
       const colors = this.output.getColors();
       loaded.forEach(({ issue, displayId }, index) => {

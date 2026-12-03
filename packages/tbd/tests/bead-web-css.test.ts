@@ -476,7 +476,7 @@ describe('semantic color and component roles', () => {
     const client = await readFile(clientPath, 'utf8');
     expect(client).toContain("ready.className = 'ready-marker'");
     expect(client).toContain(
-      'Open, unheld, not delegated or deferred, and every blocker is closed or pending review',
+      'Open, unheld, not delegated, deferred, or pending review, and every blocker has released it (closed or pending review; a closed duplicate only once its canonical bead has)',
     );
     expect(client).not.toContain("ready.className = 'tag ready'");
     expect(client.indexOf('for (const label of row.labels)')).toBeLessThan(

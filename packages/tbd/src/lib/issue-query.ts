@@ -48,8 +48,9 @@ export interface IssueQuery {
   /** `--review`: keep only beads in this review state. Null means no filter. */
   review: IssueReviewType | null;
   /**
-   * `tbd ready` semantics per `readyIssueIds`: open, undelegated, unheld, unblocked,
-   * and not deferred into the future. `assignee` does not affect readiness.
+   * `tbd ready` semantics per `readyIssueIds`: open, undelegated, unheld, not pending
+   * review, unblocked, and not deferred into the future. `assignee` does not affect
+   * readiness.
    * Time-dependent, so the evaluation instant is passed in.
    */
   ready: boolean;
@@ -187,9 +188,22 @@ export function sortIssues(issues: readonly Issue[], sortField: IssueSort): Issu
   );
 }
 
+/** Characters a POSIX shell passes through unquoted (the set Python's shlex uses). */
+const SHELL_SAFE = /^[\w@%+=:,./-]+$/;
+
+/**
+ * `value` as one POSIX shell word: unchanged when every character is safe, otherwise
+ * single-quoted, with each `'` written as `'\''`. Kinds, labels, assignees, and specs are
+ * free text, so a printed command must quote them to stay exact.
+ */
+function shellWord(value: string): string {
+  return SHELL_SAFE.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
+}
+
 /**
  * The CLI invocation equivalent to a query, so a UI can teach the CLI instead of
- * replacing it.
+ * replacing it. String values are shell-quoted where needed, so the command can be
+ * pasted into a shell as is.
  *
  * `exact` is false when no single command reproduces the view: `tbd ready` is its own
  * command accepting only `--type` and `--limit`, so any other active filter (or a
@@ -206,7 +220,7 @@ export function describeQuery(
   if (query.ready) {
     const parts = ['tbd ready'];
     if (query.kind !== null) {
-      parts.push(`--type ${query.kind}`);
+      parts.push(`--type ${shellWord(query.kind)}`);
     }
     if (query.limit !== null) {
       parts.push(`--limit ${query.limit}`);
@@ -234,28 +248,28 @@ export function describeQuery(
     parts.push(`--status ${query.status}`);
   }
   if (query.kind !== null) {
-    parts.push(`--type ${query.kind}`);
+    parts.push(`--type ${shellWord(query.kind)}`);
   }
   if (query.priority !== null) {
     parts.push(`--priority ${query.priority}`);
   }
   if (query.assignee !== null) {
-    parts.push(`--assignee ${query.assignee}`);
+    parts.push(`--assignee ${shellWord(query.assignee)}`);
   }
   for (const label of query.labels) {
-    parts.push(`--label ${label}`);
+    parts.push(`--label ${shellWord(label)}`);
   }
   if (query.parentId !== null) {
-    parts.push(`--parent ${parentDisplayId ?? query.parentId}`);
+    parts.push(`--parent ${shellWord(parentDisplayId ?? query.parentId)}`);
   }
   if (query.spec !== null) {
-    parts.push(`--spec ${query.spec}`);
+    parts.push(`--spec ${shellWord(query.spec)}`);
   }
   if (query.deferred) {
     parts.push('--deferred');
   }
   if (query.deferBefore !== null) {
-    parts.push(`--defer-before ${query.deferBefore}`);
+    parts.push(`--defer-before ${shellWord(query.deferBefore)}`);
   }
   if (query.review !== null) {
     parts.push(`--review ${query.review}`);

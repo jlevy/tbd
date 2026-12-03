@@ -49,7 +49,7 @@ class CloseProtocolHandler extends BaseCommand {
       }
     }
 
-    console.log(renderMarkdown(content, this.ctx.color));
+    console.log(await renderMarkdown(content, this.ctx.color));
   }
 }
 

@@ -5,6 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   CURRENT_FORMAT,
+  READABLE_FORMAT,
   INITIAL_FORMAT,
   FORMAT_HISTORY,
   detectFormat,
@@ -15,6 +16,9 @@ import {
   formatUpgradeMessage,
   isFormatCompatibleWithSupported,
   supportedFormatForVersion,
+  compareVersions,
+  earliestVersionReading,
+  versionReadsFormat,
   type RawConfig,
 } from '../src/lib/tbd-format.js';
 import { AGENT_INTEGRATION_FORMAT } from '../src/lib/integration-paths.js';
@@ -371,6 +375,37 @@ describe('tbd-format', () => {
     });
   });
 
+  describe('f09 readable before it is the target (Release A)', () => {
+    // The published fallback pin must read CURRENT_FORMAT, so a release cannot both
+    // introduce f09 and move repositories to it. This one reads f09 and targets f08.
+    it('reads f09 while the migration target and fresh default stay f08', () => {
+      expect(READABLE_FORMAT).toBe('f09');
+      expect(CURRENT_FORMAT).toBe('f08');
+      expect(isCompatibleFormat('f09')).toBe(true);
+      expect(isCompatibleFormat('f10')).toBe(false);
+    });
+
+    it('never migrates or downgrades an f09 repository', () => {
+      const config: RawConfig = { tbd_format: 'f09', display: { id_prefix: 'test' } };
+      expect(needsMigration(config)).toBe(false);
+      const result = migrateToLatest(config);
+      expect(result.changed).toBe(false);
+      expect(result.config.tbd_format).toBe('f09');
+      expect(result.toFormat).toBe('f09');
+      expect(describeMigration('f09')).toEqual([]);
+    });
+
+    it('still migrates an older repository only as far as the target', () => {
+      expect(migrateToLatest({ tbd_format: 'f07' }).config.tbd_format).toBe('f08');
+    });
+
+    it('models f08 clients rejecting f09 repositories (the open-kind gate)', () => {
+      // An f08 client silently skips a bead whose kind it does not know, dropping its
+      // blocks edges; refusing the repository is the only safe behavior for it.
+      expect(isFormatCompatibleWithSupported('f09', 'f08')).toBe(false);
+    });
+  });
+
   describe('isFormatCompatibleWithSupported', () => {
     it('models old f03 clients rejecting f04 repositories', () => {
       expect(isFormatCompatibleWithSupported('f04', 'f03')).toBe(false);
@@ -681,6 +716,18 @@ describe('tbd-format', () => {
       const pinned = supportedFormatForVersion('0.6.3');
       expect(pinned).toBe('f07');
       expect(isFormatCompatibleWithSupported('f08', pinned!)).toBe(false);
+    });
+
+    it('names, for each format, the earliest release that reads it', () => {
+      // earliestVersionReading relies on the stamps never decreasing along the history;
+      // setup records its result as the fallback pin when no other pin reads the format.
+      const stamps = Object.values(FORMAT_HISTORY).map((entry) => entry.introduced);
+      expect([...stamps].sort(compareVersions)).toEqual(stamps);
+      for (const format of Object.keys(FORMAT_HISTORY)) {
+        expect(versionReadsFormat(earliestVersionReading(format)!, format)).toBe(true);
+      }
+      expect(versionReadsFormat('0.11.0', 'f09')).toBe(false);
+      expect(earliestVersionReading('f99')).toBeUndefined();
     });
   });
 });

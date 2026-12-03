@@ -63,14 +63,15 @@ Project-specific specifications, architecture, and research docs:
 
   - [Candidate native comment record architecture](project/architecture/current/arch-native-comments.md)
     documents the dormant internal record/storage and inventory/transition foundations
-    and a proposed future f09 activation boundary.
+    and a proposed future f10 activation boundary.
     Current and freshly initialized repositories remain on f08; no native-comment
     command, public package surface, active runtime caller, or activation path is
     available.
 
-  - [On-disk format versioning](tbd-format-versioning.md) defines the current f08
-    compatibility and migration contract, plus the explicit-activation rules that must
-    be implemented before a candidate f09 repository can create native comments.
+  - [On-disk format versioning](tbd-format-versioning.md) defines the compatibility and
+    migration contract: the f08 target, the f09 open-valued kind and its two-release
+    rollout, and the explicit-activation rules that must be implemented before a
+    candidate f10 repository can create native comments.
     It also defines the generated integration format (f100 and up) stamped into agent
     surfaces, which is versioned separately from the repository format.
 
