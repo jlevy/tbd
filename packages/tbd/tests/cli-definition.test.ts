@@ -227,15 +227,6 @@ describe('f09 artifact kinds', () => {
     },
   );
 
-  it('refuses to create a definition that the record size limit would hide', async () => {
-    const description = join(repo, 'oversized-description.md');
-    await writeFile(description, 'x'.repeat(8 * 1024 * 1024));
-    expect(
-      refuse(['create', 'Oversized artifact', '--definition', 'short', '--file', description]),
-    ).toContain('Serialized issue exceeds');
-    expect(tbd(['list', '--all'])).not.toContain('Oversized artifact');
-  });
-
   it('bounds raw native definitions and binds the selected embedded ID', async () => {
     const id = create('Native definition', ['--definition', 'small']);
     const selected = JSON.parse(tbd(['show', id, '--json'])) as { id: string };
