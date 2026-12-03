@@ -10,7 +10,7 @@ import { BaseCommand } from '../lib/base-command.js';
 import { requireInit, CLIError, ValidationError } from '../lib/errors.js';
 import type { Issue, IssueKindType, PriorityType } from '../../lib/types.js';
 import { generateInternalId, extractUlidFromInternalId, formatDisplayId } from '../../lib/ids.js';
-import { readIssue, writeIssue } from '../../file/storage.js';
+import { readIssue, writeIssue, REVIEW_MAX_ISSUE_BYTES } from '../../file/storage.js';
 import {
   saveIdMapping,
   generateUniqueShortId,
@@ -223,7 +223,11 @@ class CreateHandler extends BaseCommand {
           };
 
           // Write both the issue and the mapping
-          await writeIssue(dataSyncDir, issue);
+          await writeIssue(
+            dataSyncDir,
+            issue,
+            definition === undefined ? undefined : { maxBytes: REVIEW_MAX_ISSUE_BYTES },
+          );
           await saveIdMapping(dataSyncDir, mapping);
 
           // Wire blockers: each edge lives on the blocker's issue file. The

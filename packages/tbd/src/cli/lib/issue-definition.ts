@@ -75,6 +75,9 @@ function validateInlineSize(text: string): void {
   if (Buffer.byteLength(text) > MAX_DEFINITION_BYTES) {
     throw new ValidationError(`Definition exceeds ${MAX_DEFINITION_BYTES} bytes`);
   }
+  if (Buffer.from(text, 'utf8').toString('utf8') !== text) {
+    throw new ValidationError('Definition text must be well-formed Unicode');
+  }
 }
 
 /** Validate an edited YAML value while preserving additional keys on recognized modes. */

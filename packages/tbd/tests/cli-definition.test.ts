@@ -185,13 +185,19 @@ describe('f09 artifact kinds', () => {
     expect(showDefinition(id)).toBe('After');
     expect(tbd(['show', id, '--json'])).toContain('"status": "open"');
 
+    await writeFile(file, '---\ndefinition: { source: inline, text: "\\uD800" }\n---\n');
+    expect(refuse(['update', id, '--from-file', file])).toContain('well-formed Unicode');
+    await writeFile(file, Buffer.from([0xff]));
+    expect(refuse(['update', id, '--from-file', file])).toContain('not valid UTF-8');
+    expect(showDefinition(id)).toBe('After');
+
     await writeFile(file, '---\ndefinition: null\n---\n');
     tbd(['update', id, '--from-file', file]);
     expect(refuse(['show', id, '--definition'])).toContain('no definition');
   });
 
   it.skipIf(process.platform === 'win32')(
-    'keeps a literal backslash in a Git filename',
+    'keeps literal backslash and colon characters in Git paths',
     async () => {
       await put('team/paths/review.md', 'different file');
       const oid = execFileSync('git', ['hash-object', '-w', '--stdin'], {
@@ -210,13 +216,25 @@ describe('f09 artifact kinds', () => {
         cwd: repo,
         input: invalidPath,
       });
+      git('update-index', '--add', '--cacheinfo', `100644,${oid},a:notes/HANDOFF`);
       git('commit', '-qm', 'Add unusual Git paths');
       const id = create('Literal path', ['--definition-path', 'paths\\review.md']);
       expect(showDefinition(id)).toBe('literal filename');
+      const colon = create('Discovered colon path', ['--definition-path', 'HANDOFF']);
+      expect(showDefinition(colon)).toBe('literal filename');
       const discovered = create('Valid UTF-8 path', ['--definition-path', 'REVIEW']);
       expect(showDefinition(discovered)).toMatch(/committed report/u);
     },
   );
+
+  it('refuses to create a definition that the record size limit would hide', async () => {
+    const description = join(repo, 'oversized-description.md');
+    await writeFile(description, 'x'.repeat(8 * 1024 * 1024));
+    expect(
+      refuse(['create', 'Oversized artifact', '--definition', 'short', '--file', description]),
+    ).toContain('Serialized issue exceeds');
+    expect(tbd(['list', '--all'])).not.toContain('Oversized artifact');
+  });
 
   it('bounds raw native definitions and binds the selected embedded ID', async () => {
     const id = create('Native definition', ['--definition', 'small']);

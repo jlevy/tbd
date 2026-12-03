@@ -62,6 +62,7 @@ import {
   type ImpactReport,
 } from '../lib/review-impact.js';
 import { formatZodError } from '../../utils/zod-error-utils.js';
+import { decodeUtf8Fatal } from '../../file/bounded-file.js';
 import { resolveToInternalId, type IdMapping } from '../../file/id-mapping.js';
 import { resolveSpecArg, getPathErrorMessage } from '../../lib/project-paths.js';
 import { parseDateOption, validateIssueTitle } from '../lib/issue-input-validation.js';
@@ -960,14 +961,15 @@ export class UpdateHandler extends BaseCommand {
 
     // Handle --from-file: read all mutable fields from YAML+Markdown file
     if (options.fromFile) {
-      let content: string;
+      let bytes: Buffer;
       try {
-        content = await readFile(options.fromFile, 'utf-8');
+        bytes = await readFile(options.fromFile);
       } catch {
         throw new CLIError(`Failed to read file: ${options.fromFile}`);
       }
 
       try {
+        const content = decodeUtf8Fatal(bytes, 'Bead export');
         const { frontmatter, description, notes } = parseMarkdownWithFrontmatter(content);
 
         // Extract mutable fields from frontmatter

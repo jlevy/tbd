@@ -31,7 +31,7 @@ import {
  */
 const ISSUE_READ_BATCH_SIZE = 200;
 
-/** Raw input/output bound shared by mutations of the review field. */
+/** Raw record bound for guarded issue reads and writes. */
 export const REVIEW_MAX_ISSUE_BYTES = 8 * 1024 * 1024;
 
 /**
@@ -105,7 +105,7 @@ export async function readIssueSnapshot(
 export async function writeIssue(
   baseDir: string,
   issue: Issue,
-  expected?: IssueFileSnapshot,
+  guard?: IssueFileSnapshot | { readonly maxBytes: number },
 ): Promise<void> {
   // The write boundary is where cross-field invariants are enforced, so it is also
   // where an ordinary CLI mistake lands — `--hold` on closed work, a duplicate with no
@@ -122,17 +122,19 @@ export async function writeIssue(
   }
   const filePath = getIssuePath(baseDir, validIssue.id);
   const content = serializeIssue(validIssue);
-  if (expected !== undefined) {
-    if (validIssue.id !== expected.id) {
-      throw new Error('Cannot publish an issue under a different selected ID');
-    }
+  if (guard !== undefined) {
     const bytes = Buffer.from(content, 'utf-8');
-    if (bytes.length > expected.maxBytes) {
-      throw new Error(`Serialized issue exceeds ${expected.maxBytes} bytes`);
+    if (bytes.length > guard.maxBytes) {
+      throw new Error(`Serialized issue exceeds ${guard.maxBytes} bytes`);
     }
-    await assertRealDirectories(baseDir, ['issues']);
-    await replaceRegularFileBytes(filePath, bytes, expected.file);
-    return;
+    if ('file' in guard) {
+      if (validIssue.id !== guard.id) {
+        throw new Error('Cannot publish an issue under a different selected ID');
+      }
+      await assertRealDirectories(baseDir, ['issues']);
+      await replaceRegularFileBytes(filePath, bytes, guard.file);
+      return;
+    }
   }
   await writeFile(filePath, content);
 }

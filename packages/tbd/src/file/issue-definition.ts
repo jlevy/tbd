@@ -35,7 +35,7 @@ async function gitRead(repo: string, args: string[], maxBuffer = MAX_TREE_BYTES)
 
 function repositoryPath(path: string): string {
   if (
-    /^(?:\/|[a-z]:)/iu.test(path) ||
+    path.startsWith('/') ||
     path.includes('\0') ||
     path.split('/').some((part) => part === '' || part === '.' || part === '..')
   ) {
@@ -46,6 +46,9 @@ function repositoryPath(path: string): string {
 
 function authoringPath(input: string): string {
   const path = process.platform === 'win32' ? input.replaceAll('\\', '/') : input;
+  if (process.platform === 'win32' && /^[a-z]:\//iu.test(path)) {
+    throw new Error('Definition paths must be relative to the repository root');
+  }
   return repositoryPath(path.replace(/^(?:\.\/)+/u, ''));
 }
 
