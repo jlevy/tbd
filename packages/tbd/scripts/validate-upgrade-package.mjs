@@ -1616,7 +1616,8 @@ async function validateFlowmarkQuality(repo, root) {
   );
   console.log((await run('uv', ['run', 'pytest'], opts)).stdout);
 
-  // Install the exact tools from Flowmark CI in a scratch prefix and audit before running.
+  // Run Flowmark's transcripts with a Tryscript version that contains the Zod fix.
+  // Audit both pinned tools in an isolated prefix before invoking them.
   const npmTools = join(root, 'flowmark-npm-tools');
   await mkdir(npmTools);
   await writeFile(join(npmTools, 'package.json'), '{"private":true}\n');
@@ -1629,7 +1630,7 @@ async function validateFlowmarkQuality(repo, root) {
       '--ignore-scripts',
       '--save-exact',
       `--before=${npmCutoff}`,
-      'tryscript@0.1.7',
+      'tryscript@0.4.0',
       'skills-ref@0.1.5',
     ],
     npmOpts,
