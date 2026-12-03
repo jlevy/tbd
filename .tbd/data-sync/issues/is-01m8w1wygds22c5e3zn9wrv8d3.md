@@ -5,18 +5,20 @@ title: "PR #354 B5: a merge can build a schema-invalid bead and the next sync dr
 kind: bug
 status: in_progress
 priority: 1
-version: 3
+version: 4
 spec_path: docs/project/specs/active/plan-2026-11-30-decision-beads-and-review-state.md
 delegate: codex@spud10
 labels: []
 dependencies:
   - type: blocks
     target: is-01m8w1x1579m3wqbvj7mz7err3
+  - type: blocks
+    target: is-01m8x79r992nf9pt6xph21hxg4
 parent_id: is-01m8w1wqg7qyhypbhm43cmxxt5
 hold: null
 hold_until: null
 created_at: 2026-12-02T18:57:31.149Z
-updated_at: 2026-12-03T05:51:00.636Z
+updated_at: 2026-12-03T05:51:08.072Z
 started_at: 2026-12-03T05:51:00.635Z
 ---
 High, pre-existing, outside the diff. Closure fields of never-reviewed beads merge field by field (git.ts ~1288-1302, ~1379-1400): replica A reopens a closed duplicate, replica B re-closes it as duplicate of C2; merge yields open + duplicate_of, which IssueSchema rejects. First sync fails leaving MERGE_HEAD and UU; second sync exits 0, commits A's side (sync.ts ~903-921), and B's write is lost with an empty attic. Review: https://github.com/jlevy/tbd/pull/354#pullrequestreview-6156905183 (PR #354).
