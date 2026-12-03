@@ -12,7 +12,7 @@ import { join } from 'node:path';
 
 import { BaseCommand } from '../lib/base-command.js';
 import { requireInit, ValidationError, NotFoundError } from '../lib/errors.js';
-import { writeIssue, listIssues, REVIEW_MAX_ISSUE_BYTES } from '../../file/storage.js';
+import { writeIssue, listIssues } from '../../file/storage.js';
 import { decodeUtf8Fatal } from '../../file/bounded-file.js';
 import {
   generateInternalId,
@@ -820,7 +820,7 @@ class ImportHandler extends BaseCommand {
     return listIssues(this.dataSyncDir, {
       warnOnInvalid: false,
       validateFileName: true,
-      maxBytes: REVIEW_MAX_ISSUE_BYTES,
+      strictUtf8: true,
       onInvalidIssue: ({ file, reason }) => {
         throw new ValidationError(
           `Cannot import into an incomplete issue store: ${file}: ${reason}. Run tbd doctor to inspect it.`,

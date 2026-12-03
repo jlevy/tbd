@@ -54,6 +54,8 @@ export interface ListIssuesOptions {
   onInvalidIssue?: (invalidIssue: InvalidIssueFile) => void;
   /** When true, require each parsed issue to live in `<issue.id>.md`. */
   validateFileName?: boolean;
+  /** Reject malformed UTF-8 even when scanning without a per-file size bound. */
+  strictUtf8?: boolean;
   /** Apply strict regular-file and byte limits per candidate when configured. */
   maxBytes?: number;
 }
@@ -185,12 +187,14 @@ export async function listIssues(
         const filePath = join(issuesDir, file);
         try {
           const content =
-            maxBytes === undefined
-              ? await readFile(filePath, 'utf-8')
-              : decodeUtf8Fatal(
+            maxBytes !== undefined
+              ? decodeUtf8Fatal(
                   (await readBoundedRegularFileSnapshot(filePath, maxBytes)).bytes,
                   `Issue file ${file}`,
-                );
+                )
+              : options.strictUtf8 === true
+                ? decodeUtf8Fatal(await readFile(filePath), `Issue file ${file}`)
+                : await readFile(filePath, 'utf-8');
           return { file, content };
         } catch (error) {
           return { file, error: formatUnknownError(error) };

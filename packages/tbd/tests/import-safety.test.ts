@@ -143,7 +143,11 @@ describe('safe Beads reimport', { timeout: subprocessTestTimeout() }, () => {
     ]) {
       await writeFile(
         path,
-        Buffer.concat([Buffer.from(valid), Buffer.from(row), Buffer.from('\n')]),
+        Buffer.concat([
+          Buffer.from(valid),
+          typeof row === 'string' ? Buffer.from(row) : row,
+          Buffer.from('\n'),
+        ]),
       );
       const before = await snapshot();
       fails(['import', path]);
