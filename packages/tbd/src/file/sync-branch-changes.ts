@@ -37,17 +37,17 @@ export interface SyncBranchChangesDependencies {
 interface GitTreeEntry {
   objectId: string;
   path: string;
+  bytes: number;
 }
 
 const GIT_BATCH_MAX_BUFFER = 50 * 1024 * 1024;
-/**
- * Valid issue blobs are at most roughly 100 KB, so this keeps normal batch output well
- * below the 50 MB process cap while allowing repositories of any issue count.
- */
 const GIT_OBJECT_BATCH_SIZE = 128;
+// Allow for the object ID, type, size and two newlines in a cat-file --batch response.
+const GIT_BATCH_OBJECT_OVERHEAD = 96;
 
 export interface ReadGitObjectsDependencies {
   batchSize?: number;
+  objectSizes?: ReadonlyMap<string, number>;
   readBatch?: (
     repoDir: string,
     objectIds: readonly string[],
@@ -156,8 +156,20 @@ export async function readGitObjects(
   }
   const readBatch = dependencies.readBatch ?? readGitObjectBatch;
   const contents = new Map<string, string>();
-  for (let offset = 0; offset < objectIds.length; offset += batchSize) {
-    const batch = objectIds.slice(offset, offset + batchSize);
+  for (let offset = 0; offset < objectIds.length; ) {
+    const start = offset;
+    let responseBytes = 0;
+    while (offset < objectIds.length && offset - start < batchSize) {
+      const objectId = objectIds[offset]!;
+      const objectBytes =
+        (dependencies.objectSizes?.get(objectId) ?? 0) + GIT_BATCH_OBJECT_OVERHEAD;
+      if (offset > start && responseBytes + objectBytes > GIT_BATCH_MAX_BUFFER) {
+        break;
+      }
+      responseBytes += objectBytes;
+      offset += 1;
+    }
+    const batch = objectIds.slice(start, offset);
     const batchContents = await readBatch(repoDir, batch);
     for (const objectId of batch) {
       const content = batchContents.get(objectId);
@@ -176,13 +188,22 @@ function parseTreeEntries(listing: string, ref: string): GitTreeEntry[] {
     .filter((entry) => entry.length > 0)
     .map((entry) => {
       const separator = entry.indexOf('\t');
-      const metadata = separator < 0 ? [] : entry.slice(0, separator).split(' ');
+      const metadata = separator < 0 ? [] : entry.slice(0, separator).trimEnd().split(/\s+/u);
       const path = separator < 0 ? '' : entry.slice(separator + 1);
-      const objectId = metadata[2];
-      if (metadata[1] !== 'blob' || !objectId || !/^[0-9a-f]{40,64}$/.test(objectId) || !path) {
+      const [, type, objectId, size] = metadata;
+      const bytes = Number(size);
+      if (
+        type !== 'blob' ||
+        !objectId ||
+        !/^[0-9a-f]{40,64}$/.test(objectId) ||
+        !size ||
+        !/^[0-9]+$/u.test(size) ||
+        !Number.isSafeInteger(bytes) ||
+        !path
+      ) {
         throw new Error(`Invalid Git tree entry at ${ref}: ${entry}`);
       }
-      return { objectId, path };
+      return { objectId, path, bytes };
     });
 }
 
@@ -222,6 +243,7 @@ async function readSnapshot(
     repoDir,
     'ls-tree',
     '-r',
+    '-l',
     '-z',
     ref,
     '--',
@@ -233,10 +255,12 @@ async function readSnapshot(
     .filter(({ path }) => path.startsWith(issuePathPrefix) && path.endsWith('.md'))
     .sort((left, right) => left.path.localeCompare(right.path));
   const mappingEntry = entries.find(({ path }) => path === mappingPath);
-  const objectContents = await readObjects(repoDir, [
-    ...issueEntries.map(({ objectId }) => objectId),
-    ...(mappingEntry ? [mappingEntry.objectId] : []),
-  ]);
+  const selectedEntries = mappingEntry ? [...issueEntries, mappingEntry] : issueEntries;
+  const objectContents = await readObjects(
+    repoDir,
+    selectedEntries.map(({ objectId }) => objectId),
+    { objectSizes: new Map(selectedEntries.map(({ objectId, bytes }) => [objectId, bytes])) },
+  );
   const issues = new Map<string, ReturnType<typeof parseIssue>>();
 
   for (const { objectId, path } of issueEntries) {

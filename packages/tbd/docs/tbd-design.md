@@ -3094,14 +3094,17 @@ objects, never from a checkout:
 
 ```bash
 # One snapshot: issue blobs plus the ID mapping, resolved from a commit
-git ls-tree -r -z <commit> -- .tbd/data-sync/issues .tbd/data-sync/mappings/ids.yml
-git cat-file --batch   # 128 object IDs per invocation
+git ls-tree -r -l -z <commit> -- .tbd/data-sync/issues .tbd/data-sync/mappings/ids.yml
+git cat-file --batch
 ```
 
-Blob reads are batched (128 objects per `cat-file`) so peak memory tracks the batch, not
-the repository. Each snapshot is validated on read: file names must match the issue ID
-inside, issue files must not be nested, and every issue must have a row in `ids.yml`. An
-unparseable snapshot fails the command rather than silently reporting a partial diff.
+Each batch holds up to 128 object IDs.
+Git’s listed blob sizes and protocol overhead keep the temporary output buffer within 50
+MiB, including for issues with inline documents.
+The decoded snapshot still holds the selected commit’s issue data in memory.
+Each snapshot is validated on read: file names must match the issue ID inside, issue
+files must not be nested, and every issue must have a row in `ids.yml`. An unparseable
+snapshot fails the command rather than silently reporting a partial diff.
 
 For every selector except `--ready`, the baseline and tip commits fully determine report
 membership, and the same pair yields the same report.

@@ -502,6 +502,25 @@ describe('readGitObjects', () => {
     ]);
     expect(Array.from(contents.keys())).toEqual(objectIds);
   });
+
+  it('splits large inline definitions before the cat-file output cap', async () => {
+    const objectIds = Array.from({ length: 51 }, (_, index) =>
+      index.toString(16).padStart(40, '0'),
+    );
+    const objectSizes = new Map(objectIds.map((id) => [id, 1024 * 1024]));
+    const readBatch = vi.fn((_repoDir: string, batch: readonly string[]) =>
+      Promise.resolve(new Map(batch.map((objectId) => [objectId, 'body']))),
+    );
+
+    await expect(
+      readGitObjects('/unused', objectIds, { objectSizes, readBatch }),
+    ).resolves.toHaveProperty('size', 51);
+    // Fifty 1 MiB payloads would also exceed the cap once framed by cat-file.
+    expect(readBatch.mock.calls.map(([, batch]) => batch)).toEqual([
+      objectIds.slice(0, 49),
+      objectIds.slice(49),
+    ]);
+  });
 });
 
 describe('createChangesReportFromRefs', { timeout: subprocessTestTimeout() }, () => {
@@ -548,6 +567,10 @@ describe('createChangesReportFromRefs', { timeout: subprocessTestTimeout() }, ()
     );
     expect(batchReads).toHaveBeenCalledTimes(2);
     expect(batchReads.mock.calls.every(([, objectIds]) => objectIds.length === 2)).toBe(true);
+    const [, beforeObjectIds, beforeOptions] = batchReads.mock.calls[0]!;
+    expect(beforeOptions?.objectSizes?.get(beforeObjectIds[0]!)).toBe(
+      Buffer.byteLength(serializeIssue(before)),
+    );
 
     const identicalReads = vi.fn(readGitObjects);
     const identical = await createChangesReportFromRefs(
