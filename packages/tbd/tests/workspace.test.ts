@@ -791,12 +791,7 @@ describe('workspace operations', () => {
       expect(result.imported).toBe(1);
     });
 
-    it('uses field-level merge, not whole_issue conflicts, when importing same issue', async () => {
-      // This is the TDD test for the bug fix
-      // Bug: importFromWorkspace passes null as base to mergeIssues,
-      // triggering "independent creation" logic that creates whole_issue conflicts
-      // Expected: Should use field-by-field LWW merge with older version as base
-
+    it('merges an imported issue and archives its competing lifecycle without a Git base', async () => {
       // Step 1: Create an issue in worktree (simulating already synced state)
       const baseIssue = createTestIssue({
         id: testId(TEST_ULIDS.ULID_1),
@@ -829,34 +824,25 @@ describe('workspace operations', () => {
       // Step 3: Import from workspace (simulating tbd import --outbox)
       const result = await importFromWorkspace(tempDir, dataSyncDir, { workspace: 'outbox' });
 
-      // Expected results:
-      // - 1 issue imported
-      expect(result.imported).toBe(1);
-
-      // - NO conflicts (field-level merge, status uses LWW)
-      // This will FAIL with current code (creates 1 whole_issue conflict)
-      expect(result.conflicts).toBe(0);
-
-      // - Merged issue has newer status
+      expect(result).toMatchObject({ imported: 1, conflicts: 1 });
+      // The older snapshot is only an approximate base. Preserve the rival tuple.
       const mergedIssues = await listIssues(dataSyncDir);
       expect(mergedIssues.length).toBe(1);
       expect(mergedIssues[0]!.status).toBe('closed');
       expect(mergedIssues[0]!.close_reason).toBe('Completed');
 
-      // - No whole_issue attic entries
       const atticDir = join(dataSyncDir, 'attic');
-      try {
-        const atticFiles = await readdir(atticDir);
-        const wholeIssueConflicts = atticFiles.filter((f) => f.includes('whole_issue'));
-        expect(wholeIssueConflicts.length).toBe(0);
-      } catch {
-        // Attic directory doesn't exist - that's fine, no conflicts
-      }
+      const atticFiles = await readdir(atticDir);
+      expect(atticFiles).toHaveLength(1);
+      expect(parseYaml(await readFile(join(atticDir, atticFiles[0]!), 'utf8'))).toMatchObject({
+        entity_id: baseIssue.id,
+        field: 'lifecycle',
+        lost_value: expect.stringContaining('"status":"open"'),
+        winner_value: expect.stringContaining('"status":"closed"'),
+      });
     });
 
-    it('uses field-level merge in saveToWorkspace as well', async () => {
-      // Mirror test for saveToWorkspace - should also use field-level merge
-
+    it('archives the competing lifecycle when saving to a workspace too', async () => {
       // Step 1: Create workspace with base issue
       const workspaceDir = join(tempDir, '.tbd', 'workspaces', 'backup');
       await mkdir(join(workspaceDir, 'issues'), { recursive: true });
@@ -888,19 +874,20 @@ describe('workspace operations', () => {
       // Step 3: Save to workspace
       const result = await saveToWorkspace(tempDir, dataSyncDir, { workspace: 'backup' });
 
-      // Expected: NO conflicts
-      expect(result.saved).toBe(1);
-      expect(result.conflicts).toBe(0);
+      expect(result).toMatchObject({ saved: 1, conflicts: 1 });
+      expect(await listIssues(workspaceDir)).toEqual([
+        expect.objectContaining({ id: baseIssue.id, status: 'closed' }),
+      ]);
 
-      // Verify no whole_issue conflicts in workspace attic
       const atticDir = join(workspaceDir, 'attic');
-      try {
-        const atticFiles = await readdir(atticDir);
-        const wholeIssueConflicts = atticFiles.filter((f) => f.includes('whole_issue'));
-        expect(wholeIssueConflicts.length).toBe(0);
-      } catch {
-        // Attic doesn't exist - that's fine
-      }
+      const atticFiles = await readdir(atticDir);
+      expect(atticFiles).toHaveLength(1);
+      expect(parseYaml(await readFile(join(atticDir, atticFiles[0]!), 'utf8'))).toMatchObject({
+        entity_id: baseIssue.id,
+        field: 'lifecycle',
+        lost_value: expect.stringContaining('"status":"open"'),
+        winner_value: expect.stringContaining('"status":"closed"'),
+      });
     });
   });
 
