@@ -196,7 +196,7 @@ $ tbd close $(cat bd.txt) --reason hi --reason-file reason.txt 2>&1
 pre-existing read-back quirk), so the notes tests below establish a notes body first.
 `--description` round-trips on the first write.
 
-# Test: update --description - reads the description from stdin
+# Test: update --description - reads a redirected Markdown file
 
 ```console
 $ tbd create "Body F" --json | jq -r '.id' | tee bf.txt
@@ -205,7 +205,12 @@ test-[SHORTID]
 ```
 
 ```console
-$ printf '%s' 'desc $D `r` "s"' | tbd update $(cat bf.txt) --description - --quiet
+$ printf '%s' 'desc $D `r` "s"' > update-desc.txt
+? 0
+```
+
+```console
+$ tbd update $(cat bf.txt) --description - < update-desc.txt --quiet
 ? 0
 ```
 

@@ -167,6 +167,8 @@ describe('BoardState', () => {
       { value: 'epic', count: 0 },
       { value: 'chore', count: 0 },
       { value: 'decision', count: 0 },
+      { value: 'review', count: 0 },
+      { value: 'handoff', count: 0 },
     ]);
     expect(response.priorityFacets).toEqual([
       { value: 0, count: 1 },
@@ -218,6 +220,8 @@ describe('BoardState', () => {
       'epic',
       'chore',
       'decision',
+      'review',
+      'handoff',
       'question',
     ]);
     const filtered = board.buildBoardResponse(
@@ -439,6 +443,8 @@ describe('BoardState', () => {
       { value: 'epic', count: 0 },
       { value: 'chore', count: 0 },
       { value: 'decision', count: 0 },
+      { value: 'review', count: 0 },
+      { value: 'handoff', count: 0 },
     ]);
     expect(response.priorityFacets).toEqual([
       { value: 0, count: 0 },

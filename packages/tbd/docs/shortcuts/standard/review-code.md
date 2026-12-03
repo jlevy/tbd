@@ -35,6 +35,22 @@ That narrow diff is the correct review scope, not a sign the change is incomplet
 For **GitHub PR** reviews with follow-up actions (commenting, CI checks), use
 `tbd shortcut review-github-pr` instead—it wraps this shortcut and adds GitHub workflow.
 
+## Saving a Review Document
+
+When the user asks to keep the report, use their chosen destination.
+A standalone Markdown file works for any review.
+To include its contents in a review bead, use
+`tbd create "<title>" --type review --definition-file review.md`. Use `--definition -`
+for redirected input.
+To link an existing committed file, use `--definition-path <path>` instead.
+Use the supplied format if the user gives one.
+Preserve an existing document verbatim when the request is to store it.
+Read it later with `tbd show <id> --definition`.
+
+For a GitHub merge gate, use the trusted publication channel in
+`tbd shortcut review-github-pr`. See [Bead Documents](../../tbd-docs.md#bead-documents)
+for the three paths and the f09 rollout.
+
 ## Instructions
 
 Create a to-do list with the following items then perform all of them:
@@ -142,7 +158,7 @@ Create a to-do list with the following items then perform all of them:
 
 9. **Compile the review:**
 
-   Write a structured review following the review artifact format in
+   By default, write a structured review following the review artifact format in
    `tbd shortcut pr-review-workflows`, so a later agent can address it: for PR scope the
    review header and marker, then the verdict, findings with IDs lettered per review
    (`A1`, `A2` in review A; `B1` in review B) and a severity (Blocker/High/Medium/Low),

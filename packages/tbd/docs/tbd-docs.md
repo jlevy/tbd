@@ -255,8 +255,9 @@ tbd create "Q1 Goals" --type=epic                                  # Epic for gr
 # Link to a spec document
 tbd create "Add schema fields" --spec docs/project/specs/active/plan-2026-01-26-feature.md
 
-# With description
-tbd create "Add rate limiting" --description="Prevent API abuse with 100 req/min limit"
+# Copy a Markdown description from a file or stdin
+tbd create "Add rate limiting" --description-file rate-limits.md
+tbd create "Add rate limiting" --description - < rate-limits.md
 
 # With labels
 tbd create "Fix mobile layout" --label=frontend --label=urgent
@@ -266,17 +267,20 @@ tbd create "Security audit" --assignee=alice --due=2025-02-01
 
 # With separate accountable and acting identities
 tbd create "Review OAuth" --assignee=alice --delegate=review-agent
-
-# From YAML file
-tbd create --from-file=issue.yml
 ```
 
 Options:
-- `--type <type>` - Issue type: bug, feature, task, epic, chore (default: task)
+- `--type <type>` - Issue type (default: task).
+  The review and handoff types require f09.
 - `--priority <0-4>` - Priority: 0=critical, 1=high, 2=medium, 3=low, 4=backlog
   (default: 2)
-- `--description <text>` - Issue description
-- `--file <path>` - Read description from file
+- `--description <text>` - Issue description.
+  Use `-` for stdin.
+- `--description-file <path>` - Copy a file into the description.
+  Use `-` for stdin. `-f` and `--file` are aliases.
+- `--definition`, `--definition-file`, or `--definition-path` - Include or link a
+  [bead document](#bead-documents).
+  A link accepts `--definition-branch <branch>`.
 - `--assignee <name>` - Set who is accountable
 - `--delegate <name>` - Set who is acting; this administrative write bypasses the
   guarded claim behavior of `tbd start`
@@ -292,7 +296,9 @@ Options:
 - `--depends-on <id>` - Blocker this issue depends on (can repeat), so a bead is created
   fully wired instead of needing follow-up `dep add` calls
 - `--label <label>` - Add label (can repeat)
-- `--from-file <path>` - Create from YAML+Markdown file
+
+The help lists `create --from-file`, but YAML creation is unimplemented.
+Use `--description-file` or `--definition-file` for a Markdown draft.
 
 ### list
 
@@ -353,6 +359,7 @@ Display detailed information about one or more issues.
 ```bash
 tbd show proj-a7k2                            # YAML output
 tbd show proj-a7k2 --json                     # JSON output
+tbd show proj-a7k2 --definition               # Raw bead document
 tbd show proj-a7k2 --no-parent                # Suppress parent context
 tbd show proj-a7k2 proj-b3m9 proj-c1x8        # Several in one call (never a loop)
 tbd show proj-a7k2 proj-b3m9 --max-lines 40   # Cap output per issue
@@ -407,7 +414,8 @@ tbd update proj-a7k2 --status=in_progress    # Direct status edit; not a guarded
 tbd update proj-a7k2 --status=blocked        # Mark as blocked
 tbd update proj-a7k2 --priority=P0            # Escalate priority
 tbd update proj-a7k2 --assignee=bob          # Reassign
-tbd update proj-a7k2 --description="New description"
+tbd update proj-a7k2 --description-file description.md
+tbd update proj-a7k2 --description - < description.md
 tbd update proj-a7k2 --notes="Found root cause in auth.ts"
 tbd update proj-a7k2 --notes-file=notes.md   # Notes from file
 tbd update proj-a7k2 --due=2025-03-01        # Set due date
@@ -433,9 +441,15 @@ Options:
 - `--hold <state>` - Set `blocked`, `paused`, or `none`
 - `--review <state>` - Set `pending` or `none`. Sets only the field;
   `tbd review request` also moves the work to `in_progress`
-- `--description <text>` - Set description
-- `--notes <text>` - Set working notes
-- `--notes-file <path>` - Set notes from file
+- `--answer <text>` - Record a decision’s answer for one bead.
+- `--description <text>` - Set description.
+  Use `-` for stdin.
+- `--description-file <path>` - Copy a file into the description.
+  Use `-` for stdin.
+- `--notes <text>` - Set working notes.
+  Use `-` for stdin.
+- `--notes-file <path>` - Set notes from file.
+  Use `-` for stdin.
 - `--due <date>` - Set due date
 - `--defer <date>` - Set deferred until date
 - `--add-label <label>` - Add label
@@ -446,14 +460,17 @@ Options:
 - `--spec <path>` - Set or clear spec path (empty string clears; validated and
   normalized). When updating a parent issue’s spec, the new value propagates to children
   whose `spec_path` was null or matched the old value.
+- `--definition`, `--definition-file`, or `--definition-path` - Replace the
+  [bead document](#bead-documents).
+  A link accepts `--definition-branch <branch>`.
+- `--clear-definition` - Remove the bead document
 - `--ignore-missing` - Skip unknown IDs instead of failing the batch
 
 **Multiple IDs:** `tbd update A B C --priority 1 --add-label done` applies the same
 field updates to every issue under one lock.
-Per-ID-only flags (`--title`, `--description`, `--notes`/`--notes-file`, `--from-file`,
-`--parent`, `--spec`, `--child-order`) are rejected with two or more IDs, and `--status`
-is rejected in bulk — use `tbd close`/`tbd reopen` for lifecycle changes.
-`--description` and `--notes` also accept `-` to read stdin.
+Per-ID-only flags include `--title`, the description and notes options, `--from-file`,
+`--parent`, `--spec`, `--child-order`, and the document options.
+Use `tbd close` or `tbd reopen` for bulk lifecycle changes.
 
 **Notes replace, they do not append.** `--notes` sets the entire notes body, so read the
 current value first if you mean to add to it.
@@ -485,8 +502,9 @@ Closing clears `review`: closing is the sign-off.
 
 Closing as `duplicate` writes nothing to the `--duplicate-of` bead.
 The duplicate tracked the same question, so the work it blocks waits for that bead’s
-outcome: it stays blocked until the `duplicate_of` bead closes or is pending review,
-following a chain of duplicates.
+outcome.
+It follows the `duplicate_of` chain until the target releases its work under the
+[blocker rules](#ready).
 A missing `duplicate_of` bead, or a cycle of duplicates, keeps the work blocked.
 `close --as duplicate` refuses a close that would wait on itself: a bead named as its
 own duplicate, a target whose duplicate chain leads back to it, or a target the bead
@@ -552,7 +570,8 @@ tbd list --review=pending                            # The review queue
 
 - **request:** Sets `review: pending` and `status: in_progress`, and records
   `started_at` if it is unset.
-  A blocker in review releases its outgoing `blocks` edges.
+  An ordinary blocker in review releases its outgoing `blocks` edges.
+  A decision needs a current answer and matching approval before it releases.
   `tbd ready` offers each dependent when it meets the other readiness conditions.
   The bead itself joins the sign-off queue.
 - **accept:** Clears `review` and closes the bead as completed.
@@ -572,9 +591,10 @@ outgoing `blocks` edges.
 Repair missing or unreadable records on that path before retrying.
 A leaf rejection needs only the selected record.
 
-Record key decisions in task beads by default when operator input or further review is
-likely to matter, even when implementation is complete.
-A public interface or a costly migration may need that record.
+Record key decisions in beads when operator input or further review is likely to matter,
+even when implementation is complete.
+Use a `decision` bead on f09 or a task on f08. A public interface or a costly migration
+may need that record.
 Routine local choices can stay in the implementation bead’s notes.
 Record the question, what is at stake, the recommended or tentative answer, its
 rationale, and the reviewer when known.
@@ -639,11 +659,13 @@ The output is designed so agents never need `2>&1 | tail -1`:
   the error in `skippedReason`; the command still emits the full summary, names every
   failed ID with its error on stderr (visible under `--quiet` too), and exits non-zero.
 
-**Free-text bodies without quoting hazards.** Reasons, descriptions, and notes accept
-the text inline, from a file (`--reason-file`, `-f`/`--file`, `--notes-file`), or from
-stdin with the `-` convention (`--reason=-`, `-d -`, `--notes=-`), so shell-sensitive
-text (`$`, backticks, quotes) round-trips verbatim instead of being mangled by the
-shell.
+**Free-text input.** For `close` and `reopen`, use `--reason-file <path>` or
+`--reason - < reason.md` to keep shell-sensitive text out of command arguments.
+Create and update support the same pattern with `--description` and
+`--description-file`. Update also supports `--notes` and `--notes-file`. Use one text
+source per field and one stdin reader per command.
+Files are read from the calling directory, and description and notes use the usual bead
+Markdown parsing.
 
 **Sync is stage-then-publish.** Every write lands in the local `tbd-sync` worktree
 immediately; nothing reaches the remote until you run `tbd sync`. There is no
@@ -651,12 +673,16 @@ per-command auto-sync.
 
 ### ready
 
-List issues ready to work on: `status` is open, no `delegate` or `hold` is set, the bead
-is not itself pending review, any `deferred_until` has elapsed, and every blocker
-targeting the bead has released it.
-A blocker releases when it is closed or has `review: pending`; a blocker closed as a
-duplicate releases only when its `duplicate_of` bead does (see `close`). `assignee`
-records accountability and does not affect readiness.
+A ready bead has an eligible kind and an open status.
+Its delegate, hold, and pending review are clear, its deferral has elapsed, and every
+blocker has released it.
+Decisions appear in the decision views.
+`assignee` records accountability.
+
+Ordinary blockers release when closed or pending review.
+Pending and completed decisions also require approval of the current answer.
+Canceling a bead releases its dependents.
+Closing it as a duplicate uses the release state of its `duplicate_of` target.
 
 ```bash
 tbd ready                                   # All ready issues
@@ -922,10 +948,9 @@ Serve a live, read-only view of the bead graph in a local browser.
 The page uses the same local bead state, filter semantics, readiness rules, hierarchy,
 and statistics as the CLI, and displays the equivalent `tbd list` or `tbd ready` command
 for the current view.
-The Ready checkbox is the exact `tbd ready` predicate: open, without a delegate or hold,
-not itself pending review, every blocker released, and not deferred into the future.
-The In review checkbox is `tbd list --review pending`, and the stats panel shows the
-pending-review count when it is nonzero.
+The Ready checkbox uses the same [readiness rules](#ready) as `tbd ready`. The In review
+checkbox is `tbd list --review pending`, and the stats panel shows the pending-review
+count when it is nonzero.
 `assignee` records accountability and does not affect readiness.
 A quiet unboxed row marker exposes that derived state while scanning; it is
 intentionally distinct from user labels.
@@ -1121,11 +1146,9 @@ An unknown `--bead` ID is an error rather than a silent wait.
 Label, spec, and status selections report a bead that matched *before or after*, so both
 entering and leaving the set count.
 `--ready` is edge-triggered: it reports only beads that were not ready before and are
-now, using the same definition as `tbd ready` (open, without a delegate or hold, not
-itself pending review, every blocker released, and not deferred into the future).
-`assignee` does not affect readiness.
-A deferral that merely elapses does not wake the watcher: readiness is evaluated at one
-instant per comparison, so a bead becomes ready here only when an edit changes it.
+now, using the same [readiness rules](#ready) as `tbd ready`. A deferral that merely
+elapses does not wake the watcher: readiness is evaluated at one instant per comparison,
+so a bead becomes ready here only when an edit changes it.
 
 ### search
 
@@ -1932,6 +1955,55 @@ verify the totals and records before treating it as complete.
 It does not remove `.beads-hooks/`, Cursor rules, Claude settings, or Beads text in
 `AGENTS.md`; review those separately.
 The old positional `tbd setup beads` command does not exist.
+
+### Bead Documents
+
+A review or handoff can stay in an ordinary standalone document.
+When you want a bead ID for the record, choose how it carries the document.
+
+| Form | Command |
+| --- | --- |
+| Standalone | Save a Markdown file wherever it belongs and share its path. |
+| Linked review | `tbd create "Review checkout changes" --type review --definition-path reviews/checkout.md` |
+| Included handoff | `tbd create "Checkout handoff" --type handoff --definition-file handoff.md` |
+
+Use either bead-backed form for a review, a handoff, or any other bead kind.
+`--definition-file` copies a local draft into the bead.
+Use `--definition - < handoff.md` for redirected input or `--definition <text>` for
+inline text. Give the bead a short description when readers need a summary.
+Use `--spec` to link the work to a plan.
+Close a completed record and use `tbd list --type review --all` or
+`tbd list --type handoff --all` to find it later.
+
+```bash
+tbd show proj-a7k2 --definition > recovered.md
+tbd update proj-a7k2 --definition-path team/handoff.md --definition-branch team/topic
+tbd update proj-a7k2 --definition - < replacement.md
+tbd update proj-a7k2 --clear-definition
+```
+
+`show --definition` writes the complete document for one bead, with raw text on stdout.
+Ordinary show and JSON can display the stored definition without opening a linked file.
+To edit an exported bead, change its definition in the YAML frontmatter and use
+`tbd update <id> --from-file <file>`. Set the field to null to clear it or omit the
+field to keep the current document.
+
+A link can point to a regular UTF-8 file anywhere in the tracked tree.
+An exact repository-relative path wins.
+At authoring time a unique filename or path suffix also works.
+tbd saves the resolved path and reopens that exact path on later reads.
+It reads the invoking checkout’s committed `HEAD` by default.
+`--definition-branch` uses the named local branch or its local remote-tracking ref.
+Fetch separately when the local copy of a branch needs updating.
+Link targets and included text have a 1 MiB limit.
+
+The `review` and `handoff` kinds require f09. During the f08 rollout an ordinary bead
+can still carry a definition, and standalone documents work as usual.
+Included text syncs to collaborators with bead-store access.
+The definition and the linked bytes stay out of tracker descriptions.
+A review bead holds an artifact.
+The established trusted publication workflow still applies when a review needs to
+satisfy the PR merge gate.
 
 ## File Structure
 

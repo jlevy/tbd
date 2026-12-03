@@ -8,8 +8,10 @@
  * see docs/project/specs/active/plan-2026-06-13-agent-cli-ergonomics.md.
  */
 
+import { createReadStream } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 
+import { decodeUtf8Fatal } from '../../file/bounded-file.js';
 import { CLIError } from './errors.js';
 
 /** Tracks single-use of stdin across multiple body inputs in one command. */
@@ -26,19 +28,52 @@ export interface BodyInputSpec {
   fileName?: string;
   /** Path from the `*-file` flag; the `-` sentinel means stdin. */
   file?: string;
+  /** Preserve and validate UTF-8 against this byte limit for file and stdin input. */
+  maxBytes?: number;
 }
 
-async function readStdin(flagName: string): Promise<string> {
+/** Reject competing readers before a command begins consuming stdin. */
+export function validateBodyStdin(...names: (string | undefined)[]): void {
+  const readers = names.filter((name) => name !== undefined);
+  if (readers.length > 1) {
+    throw new CLIError(`Cannot read both ${readers[0]} and ${readers[1]} from stdin ('-').`);
+  }
+}
+
+async function readStdin(flagName: string, maxBytes?: number): Promise<string> {
   // Agents always pipe; a human typing `--reason -` interactively would
   // otherwise stare at a silent hang.
   if (process.stdin.isTTY) {
     process.stderr.write(`Reading ${flagName} from stdin — press Ctrl+D to finish.\n`);
   }
+  return readBodyStream(process.stdin, flagName, maxBytes);
+}
+
+async function readBodyStream(
+  stream: AsyncIterable<unknown>,
+  label: string,
+  maxBytes?: number,
+): Promise<string> {
   const chunks: Buffer[] = [];
-  for await (const chunk of process.stdin) {
-    chunks.push(chunk as Buffer);
+  let size = 0;
+  for await (const chunk of stream) {
+    const bytes = chunk as Buffer;
+    size += bytes.length;
+    if (maxBytes !== undefined && size > maxBytes) {
+      throw new CLIError(`${label} exceeds ${maxBytes} bytes`);
+    }
+    chunks.push(bytes);
   }
-  return Buffer.concat(chunks).toString('utf-8');
+  const data = Buffer.concat(chunks);
+  return maxBytes === undefined ? data.toString('utf-8') : decodeUtf8Fatal(data, label);
+}
+
+export function validateBodyInput(spec: BodyInputSpec): void {
+  if (spec.value !== undefined && spec.file !== undefined) {
+    throw new CLIError(
+      `Use either ${spec.name} or ${spec.fileName ?? `${spec.name}-file`}, not both.`,
+    );
+  }
 }
 
 /**
@@ -57,14 +92,7 @@ export async function resolveBodyInput(
   spec: BodyInputSpec,
   state: BodyInputState,
 ): Promise<string | undefined> {
-  const hasValue = spec.value !== undefined;
-  const hasFile = spec.file !== undefined;
-
-  if (hasValue && hasFile) {
-    throw new CLIError(
-      `Use either ${spec.name} or ${spec.fileName ?? `${spec.name}-file`}, not both.`,
-    );
-  }
+  validateBodyInput(spec);
 
   if (spec.value === '-' || spec.file === '-') {
     if (state.stdinUsedBy && state.stdinUsedBy !== spec.name) {
@@ -73,12 +101,16 @@ export async function resolveBodyInput(
       );
     }
     state.stdinUsedBy = spec.name;
-    return readStdin(spec.name);
+    return readStdin(spec.name, spec.maxBytes);
   }
 
-  if (hasFile) {
+  if (spec.file !== undefined) {
     try {
-      return await readFile(spec.file!, 'utf-8');
+      const path = spec.file;
+      if (spec.maxBytes === undefined) {
+        return await readFile(path, 'utf-8');
+      }
+      return await readBodyStream(createReadStream(path), 'Body', spec.maxBytes);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       throw new CLIError(`Failed to read ${spec.fileName ?? spec.name}: ${spec.file}: ${message}`);

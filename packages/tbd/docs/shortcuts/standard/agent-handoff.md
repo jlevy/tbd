@@ -38,6 +38,23 @@ also follow the handoff steps in `tbd shortcut coordinate-collaborators`.
 - Obvious next steps derivable from the spec
 - Boilerplate sections with no content
 
+## Saving or Passing the Handoff
+
+Use the format and location the user asked for.
+Save an ordinary Markdown file for a standalone handoff.
+To include a complete handoff in a bead, run
+`tbd create "<title>" --type handoff --definition-file handoff.md`. Use `--definition -`
+for redirected input.
+To link an existing committed file, use `--definition-path <path>` instead.
+Add `--definition-branch <branch>` if the document lives on that branch.
+The recipient can retrieve either bead-backed form with `tbd show <id> --definition`.
+
+Close a completed artifact when appropriate.
+If you are handing the bead to someone else, sync again after saving it and share its
+ID. For a link, make the referenced branch and file available to the recipient.
+Use the normal assignment and delegation commands if they should also take ownership of
+work. See [Bead Documents](../../tbd-docs.md#bead-documents).
+
 ## Example
 
 ```

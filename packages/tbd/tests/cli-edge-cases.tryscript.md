@@ -142,7 +142,7 @@ Error: Invalid priority: 10. Use P0-P4 or 0-4.
 
 ```console
 $ tbd create "Test" --type=invalid 2>&1
-Error: Invalid type: invalid. Must be: bug, feature, task, epic, chore, decision
+Error: Invalid type: invalid. Must be: bug, feature, task, epic, chore, decision, review, handoff
 ? 2
 ```
 

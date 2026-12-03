@@ -11,7 +11,7 @@
 
 import { execFile } from 'node:child_process';
 
-import { gitSafeEnv } from '../lib/git-env.js';
+import { gitLocalReadEnv, gitSafeEnv } from '../lib/git-env.js';
 import { stripControlCharacters } from '../lib/format-utils.js';
 import { clearInvalidApproval, reviewOutcome } from '../lib/issue-review.js';
 import { mkdir, mkdtemp } from 'node:fs/promises';
@@ -128,11 +128,17 @@ export async function git(...args: string[]): Promise<string> {
  * a space whenever the first entry is unstaged.
  */
 export async function gitUntrimmed(...args: string[]): Promise<string> {
+  return gitOutput(args, gitSafeEnv());
+}
+
+/** Read from local Git objects without allowing implicit network access. */
+export async function gitLocalRead(...args: string[]): Promise<string> {
+  return (await gitOutput(args, gitLocalReadEnv())).trim();
+}
+
+async function gitOutput(args: string[], env: NodeJS.ProcessEnv): Promise<string> {
   try {
-    const { stdout } = await execFileAsync('git', args, {
-      maxBuffer: GIT_MAX_BUFFER,
-      env: gitSafeEnv(),
-    });
+    const { stdout } = await execFileAsync('git', args, { maxBuffer: GIT_MAX_BUFFER, env });
     return stdout;
   } catch (err) {
     throw GitError.from(err, args);
@@ -500,6 +506,7 @@ const FIELD_STRATEGIES: Record<IssueFieldName, MergeStrategy> = {
   // the first start, and LWW would let a later touch erase the fact entirely.
   started_at: 'min_timestamp',
   spec_path: 'lww',
+  definition: 'lww',
 
   // Union - combine arrays, deduplicate
   labels: 'union',

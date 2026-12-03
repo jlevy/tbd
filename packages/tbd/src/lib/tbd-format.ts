@@ -260,7 +260,7 @@ export function kindFormatMessage(kind: string, format: string): string {
     `Kind '${kind}' needs repository format ${OPEN_KIND_FORMAT} or later; this repository is ` +
     `on ${format}, whose older clients silently drop beads with kinds they do not know. ` +
     `Until a tbd release moves repositories to ${OPEN_KIND_FORMAT}, track it with a known ` +
-    `kind (a decision as a task bead).`
+    `kind such as task.`
   );
 }
 

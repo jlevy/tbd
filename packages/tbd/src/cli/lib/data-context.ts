@@ -412,11 +412,14 @@ export async function loadDataContext(
  * @param command - The Commander command instance
  * @throws Error if tbd is not initialized or resources fail to load
  */
-export async function loadFullContext(command: Command): Promise<FullCommandContext> {
+export async function loadFullContext(
+  command: Command,
+  options?: LoadDataContextOptions,
+): Promise<FullCommandContext> {
   const tbdRoot = await requireInit();
 
   const cli = getCommandContext(command);
-  const dataCtx = await loadDataContext(tbdRoot);
+  const dataCtx = await loadDataContext(tbdRoot, options);
 
   return {
     ...dataCtx,

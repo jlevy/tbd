@@ -12,11 +12,13 @@ import { randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import { promisify } from 'node:util';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { gitLocalRead } from '../src/file/git.js';
 import { serializeIssue } from '../src/file/parser.js';
 import { createChangesReportFromRefs, readGitObjects } from '../src/file/sync-branch-changes.js';
 import {
@@ -172,6 +174,17 @@ describe('createIssueChangesReport', () => {
         },
       ],
     });
+  });
+
+  it('reports a definition-only edit', () => {
+    const before = { source: 'inline', text: 'Draft' };
+    const after = { source: 'file', path: 'review.md' };
+    const result = report(
+      snapshot([issue(ISSUE_A, 'Review', { definition: before })]),
+      snapshot([issue(ISSUE_A, 'Review', { definition: after })]),
+    );
+    expect(result.changes).toHaveLength(1);
+    expect(result.changes[0]?.fields).toEqual([{ field: 'definition', before, after }]);
   });
 
   it('returns no changes for metadata-only edits', () => {
@@ -491,6 +504,25 @@ describe('readGitObjects', () => {
     ]);
     expect(Array.from(contents.keys())).toEqual(objectIds);
   });
+
+  it('splits large inline definitions before the cat-file output cap', async () => {
+    const objectIds = Array.from({ length: 51 }, (_, index) =>
+      index.toString(16).padStart(40, '0'),
+    );
+    const objectSizes = new Map(objectIds.map((id) => [id, 1024 * 1024]));
+    const readBatch = vi.fn((_repoDir: string, batch: readonly string[]) =>
+      Promise.resolve(new Map(batch.map((objectId) => [objectId, 'body']))),
+    );
+
+    await expect(
+      readGitObjects('/unused', objectIds, { objectSizes, readBatch }),
+    ).resolves.toHaveProperty('size', 51);
+    // Fifty 1 MiB payloads would also exceed the cap once framed by cat-file.
+    expect(readBatch.mock.calls.map(([, batch]) => batch)).toEqual([
+      objectIds.slice(0, 49),
+      objectIds.slice(49),
+    ]);
+  });
 });
 
 describe('createChangesReportFromRefs', { timeout: subprocessTestTimeout() }, () => {
@@ -508,6 +540,9 @@ describe('createChangesReportFromRefs', { timeout: subprocessTestTimeout() }, ()
     await git(repoDir, 'add', '.tbd/data-sync');
     await git(repoDir, 'commit', '-m', 'base');
     const since = await git(repoDir, 'rev-parse', 'HEAD');
+    await expect(gitLocalRead('ls-remote', pathToFileURL(repoDir).href, 'HEAD')).rejects.toThrow(
+      "transport 'file' not allowed",
+    );
 
     const after = { ...before, notes: 'first\nsecond', version: 2 };
     await writeSnapshotFiles(repoDir, [after], { a1b2: TEST_ULIDS.ULID_1 });
@@ -537,6 +572,15 @@ describe('createChangesReportFromRefs', { timeout: subprocessTestTimeout() }, ()
     );
     expect(batchReads).toHaveBeenCalledTimes(2);
     expect(batchReads.mock.calls.every(([, objectIds]) => objectIds.length === 2)).toBe(true);
+    const observedIssueSizes = batchReads.mock.calls.map(([, [id], options]) =>
+      options?.objectSizes?.get(id!),
+    );
+    expect(observedIssueSizes).toEqual(
+      expect.arrayContaining([
+        Buffer.byteLength(serializeIssue(before)),
+        Buffer.byteLength(serializeIssue(after)),
+      ]),
+    );
 
     const identicalReads = vi.fn(readGitObjects);
     const identical = await createChangesReportFromRefs(

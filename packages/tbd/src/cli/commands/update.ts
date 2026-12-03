@@ -6,6 +6,7 @@
 
 import { Command } from 'commander';
 import { readFile } from 'node:fs/promises';
+import { isDeepStrictEqual } from 'node:util';
 
 import { BaseCommand } from '../lib/base-command.js';
 import { requireInit, NotFoundError, ValidationError, CLIError } from '../lib/errors.js';
@@ -61,6 +62,7 @@ import {
   type ImpactReport,
 } from '../lib/review-impact.js';
 import { formatZodError } from '../../utils/zod-error-utils.js';
+import { decodeUtf8Fatal } from '../../file/bounded-file.js';
 import { resolveToInternalId, type IdMapping } from '../../file/id-mapping.js';
 import { resolveSpecArg, getPathErrorMessage } from '../../lib/project-paths.js';
 import { parseDateOption, validateIssueTitle } from '../lib/issue-input-validation.js';
@@ -74,10 +76,21 @@ import {
   throwOnWriteFailures,
   type BulkItemResult,
 } from '../lib/bulk.js';
-import { resolveBodyInput, type BodyInputState } from '../lib/body-input.js';
+import {
+  resolveBodyInput,
+  validateBodyInput,
+  validateBodyStdin,
+  type BodyInputState,
+} from '../lib/body-input.js';
+import {
+  authorDefinition,
+  authorDefinitionFromFile,
+  hasDefinitionOptions,
+  type DefinitionOptions,
+} from '../lib/issue-definition.js';
 import { issueNotFoundHint } from '../lib/id-suggestions.js';
 
-interface UpdateOptions {
+interface UpdateOptions extends DefinitionOptions {
   fromFile?: string;
   title?: string;
   status?: string;
@@ -88,6 +101,7 @@ interface UpdateOptions {
   hold?: string;
   review?: string;
   description?: string;
+  descriptionFile?: string;
   notes?: string;
   notesFile?: string;
   due?: string;
@@ -169,7 +183,40 @@ export class UpdateHandler extends BaseCommand {
       // Resolve free-text bodies (description/notes) before the data context:
       // the context changes cwd, so relative file paths and stdin must be read
       // up front from the caller's working directory.
-      const resolvedOptions = await this.resolveBodyOptions(options);
+      if (options.fromFile && options.descriptionFile !== undefined) {
+        throw new ValidationError('Use either --description-file or --from-file');
+      }
+      const descriptionInput = {
+        name: '--description',
+        value: options.description,
+        fileName: '--description-file',
+        file: options.descriptionFile,
+      };
+      const notesInput = {
+        name: '--notes',
+        value: options.notes,
+        fileName: '--notes-file',
+        file: options.notesFile,
+      };
+      const bodyInputs = options.fromFile ? [] : [descriptionInput, notesInput];
+      for (const input of bodyInputs) {
+        validateBodyInput(input);
+      }
+      validateBodyStdin(
+        ...bodyInputs.map((input) =>
+          input.value === '-' || input.file === '-' ? input.name : undefined,
+        ),
+        options.definition === '-' || options.definitionFile === '-' ? '--definition' : undefined,
+      );
+      const bodyInput: BodyInputState = {};
+      const authoredDefinition = await authorDefinition(tbdRoot, options, bodyInput);
+      const resolvedOptions = options.fromFile
+        ? options
+        : {
+            ...options,
+            description: await resolveBodyInput(descriptionInput, bodyInput),
+            notes: await resolveBodyInput(notesInput, bodyInput),
+          };
       await withDataSyncContext(
         tbdRoot,
         { lock: true },
@@ -208,7 +255,12 @@ export class UpdateHandler extends BaseCommand {
           // error (same contract as loadAllIssues in the bulk paths).
           let issue;
           try {
-            if (parsedUpdates?.review !== undefined || options.decisionMode !== undefined) {
+            if (
+              parsedUpdates?.review !== undefined ||
+              parsedUpdates?.definition !== undefined ||
+              options.decisionMode !== undefined ||
+              authoredDefinition !== undefined
+            ) {
               snapshot = await readIssueSnapshot(dataSyncDir, internalId, REVIEW_MAX_ISSUE_BYTES);
             }
             issue = snapshot?.issue ?? (await readIssue(dataSyncDir, internalId));
@@ -224,10 +276,19 @@ export class UpdateHandler extends BaseCommand {
           }
 
           // Parse and validate options
-          const updates =
+          const parsed =
             parsedUpdates ?? (await this.parseUpdates(resolvedOptions, mapping, tbdRoot));
-          if (updates === null) {
+          if (parsed === null) {
             return;
+          }
+          const { definition: fileDefinition, ...updates } = parsed;
+          let definition = authoredDefinition;
+          if (
+            definition === undefined &&
+            fileDefinition !== undefined &&
+            !isDeepStrictEqual(fileDefinition, issue.definition)
+          ) {
+            definition = await authorDefinitionFromFile(tbdRoot, fileDefinition);
           }
 
           const changesReviewedOutcome =
@@ -326,6 +387,7 @@ export class UpdateHandler extends BaseCommand {
             this.checkDryRun('Would update issue', {
               id: internalId,
               ...updates,
+              ...(definition === undefined ? {} : { definition: definition?.source ?? null }),
               ...(impactClosure ? impactJson(impactReport(impactClosure, [internalId])) : {}),
             })
           ) {
@@ -336,6 +398,9 @@ export class UpdateHandler extends BaseCommand {
           const oldSpecPath = issue.spec_path;
 
           // Apply updates
+          if (definition !== undefined) {
+            issue.definition = definition;
+          }
           if (updates.title !== undefined) {
             issue.title = updates.title;
           }
@@ -557,6 +622,9 @@ export class UpdateHandler extends BaseCommand {
     if (options.description !== undefined) {
       perIdOnly.push('--description');
     }
+    if (options.descriptionFile !== undefined) {
+      perIdOnly.push('--description-file');
+    }
     if (options.notes !== undefined) {
       perIdOnly.push('--notes');
     }
@@ -577,6 +645,9 @@ export class UpdateHandler extends BaseCommand {
     }
     if (options.answer !== undefined) {
       perIdOnly.push('--answer');
+    }
+    if (hasDefinitionOptions(options)) {
+      perIdOnly.push('definition options');
     }
     if (perIdOnly.length > 0) {
       throw new ValidationError(
@@ -838,52 +909,6 @@ export class UpdateHandler extends BaseCommand {
     throwOnWriteFailures(results, 'update');
   }
 
-  /**
-   * Resolve free-text body flags (--description, --notes, --notes-file) to plain
-   * strings before entering the data context, so relative file paths resolve
-   * against the caller's cwd and stdin ('-') is consumed exactly once.
-   * `--from-file` carries its own body and is left untouched.
-   */
-  private async resolveBodyOptions(options: UpdateOptions): Promise<UpdateOptions> {
-    if (options.fromFile) {
-      return options;
-    }
-    // Prevalidate: reject two '-' sentinels before reading anything, so an
-    // interactive user is not left typing the first body only to have the
-    // second one fail afterward.
-    const stdinWanters = [
-      options.description === '-' ? '--description' : undefined,
-      options.notes === '-' ? '--notes' : undefined,
-      options.notesFile === '-' ? '--notes-file' : undefined,
-    ].filter((n): n is string => n !== undefined);
-    if (stdinWanters.length > 1) {
-      throw new CLIError(
-        `Cannot read both ${stdinWanters[0]} and ${stdinWanters[1]} from stdin ('-').`,
-      );
-    }
-    const bodyState: BodyInputState = {};
-    const resolved: UpdateOptions = { ...options };
-    if (options.description !== undefined) {
-      resolved.description = await resolveBodyInput(
-        { name: '--description', value: options.description },
-        bodyState,
-      );
-    }
-    if (options.notes !== undefined || options.notesFile) {
-      resolved.notes = await resolveBodyInput(
-        {
-          name: '--notes',
-          value: options.notes,
-          fileName: '--notes-file',
-          file: options.notesFile,
-        },
-        bodyState,
-      );
-      resolved.notesFile = undefined;
-    }
-    return resolved;
-  }
-
   private async parseUpdates(
     options: UpdateOptions,
     mapping: IdMapping,
@@ -908,6 +933,7 @@ export class UpdateHandler extends BaseCommand {
     removeLabels?: string[];
     labels?: string[];
     answer?: string | null;
+    definition?: unknown;
   } | null> {
     const updates: {
       title?: string;
@@ -929,18 +955,20 @@ export class UpdateHandler extends BaseCommand {
       removeLabels?: string[];
       labels?: string[];
       answer?: string | null;
+      definition?: unknown;
     } = {};
 
     // Handle --from-file: read all mutable fields from YAML+Markdown file
     if (options.fromFile) {
-      let content: string;
+      let bytes: Buffer;
       try {
-        content = await readFile(options.fromFile, 'utf-8');
+        bytes = await readFile(options.fromFile);
       } catch {
         throw new CLIError(`Failed to read file: ${options.fromFile}`);
       }
 
       try {
+        const content = decodeUtf8Fatal(bytes, 'Bead export');
         const { frontmatter, description, notes } = parseMarkdownWithFrontmatter(content);
 
         // Extract mutable fields from frontmatter
@@ -981,6 +1009,7 @@ export class UpdateHandler extends BaseCommand {
           }
           updates.answer = answer === null ? null : parseAnswerOption(answer);
         }
+        updates.definition = frontmatter.definition;
         if (frontmatter.review !== undefined) {
           const result = IssueReview.nullable().safeParse(frontmatter.review);
           if (!result.success) {
@@ -1195,6 +1224,7 @@ export const updateCommand = new Command('update')
   .option('--review <state>', 'Set review: pending or none')
   .option('--answer <text>', "Set a decision's answer")
   .option('--description <text>', 'Set description ("-" reads stdin)')
+  .option('--description-file <path>', 'Set description from file ("-" reads stdin)')
   .option('--notes <text>', 'Set working notes ("-" reads stdin)')
   .option('--notes-file <path>', 'Set notes from file ("-" reads stdin)')
   .option('--due <date>', 'Set due date')
@@ -1209,6 +1239,11 @@ export const updateCommand = new Command('update')
   ])
   .option('--parent <id>', 'Set parent')
   .option('--spec <path>', 'Set or clear spec path (empty string clears)')
+  .option('--definition <text>', 'Include Markdown in the issue ("-" reads stdin)')
+  .option('--definition-file <path>', 'Include a Markdown file in the issue ("-" reads stdin)')
+  .option('--definition-path <path>', 'Link a committed repository document')
+  .option('--definition-branch <branch>', 'Read the linked document from a named branch')
+  .option('--clear-definition', 'Remove the issue’s included or linked document')
   .option('--child-order <ids>', 'Set child ordering hints (comma-separated IDs)')
   .option('--ignore-missing', 'Skip unknown IDs instead of failing (bulk)')
   .action(async (ids, options, command) => {
