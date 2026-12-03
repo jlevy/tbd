@@ -24,6 +24,7 @@ import {
   POLICY_BEGIN_MARKER,
   POLICY_BLOCK_PROSE,
   POLICY_END_MARKER,
+  POLICY_NAMES,
   parsePolicyBlock,
   resolvePolicyStatuses,
   withPolicyBlock,
@@ -112,7 +113,7 @@ describe('policyGrantFindings', () => {
       {
         name: 'Policy grants',
         status: 'ok',
-        message: '2 of 8 policies answered, matching origin/main',
+        message: `2 of ${POLICY_NAMES.length} policies answered, matching origin/main`,
         path: 'AGENTS.md',
       },
     ]);
@@ -138,7 +139,7 @@ describe('policyGrantFindings', () => {
     expect(policyGrantFindings(effectiveFrom(active), workingTreeFrom(active))).toEqual([
       expect.objectContaining({
         status: 'ok',
-        message: '2 of 8 policies answered, matching origin/main',
+        message: `2 of ${POLICY_NAMES.length} policies answered, matching origin/main`,
       }),
     ]);
   });
@@ -341,7 +342,7 @@ describe('policyGrantFindings', () => {
       {
         name: 'Policy grants',
         status: 'ok',
-        message: '1 of 8 policies answered, matching origin/main',
+        message: `1 of ${POLICY_NAMES.length} policies answered, matching origin/main`,
         path: 'AGENTS.md',
       },
       {
@@ -484,7 +485,7 @@ describe('tbd doctor policy grants', { timeout: subprocessTestTimeout(180_000) }
       {
         name: 'Policy grants',
         status: 'ok',
-        message: '1 of 8 policies answered, matching main',
+        message: `1 of ${POLICY_NAMES.length} policies answered, matching main`,
         path: 'AGENTS.md',
       },
     ]);
