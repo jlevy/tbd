@@ -226,7 +226,8 @@ class CreateHandler extends BaseCommand {
           await writeIssue(
             dataSyncDir,
             issue,
-            definition === undefined ? undefined : { maxBytes: REVIEW_MAX_ISSUE_BYTES },
+            undefined,
+            definition === undefined ? undefined : REVIEW_MAX_ISSUE_BYTES,
           );
           await saveIdMapping(dataSyncDir, mapping);
 

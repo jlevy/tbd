@@ -173,11 +173,11 @@ describe('writeIssue and readIssue', () => {
 
   it('enforces the byte limit before publishing a new guarded issue', async () => {
     const issue = makeIssue({ definition: { source: 'inline', text: 'Review' } });
-    await expect(writeIssue(tempDir, issue, { maxBytes: 80 })).rejects.toThrow(
+    await expect(writeIssue(tempDir, issue, undefined, 80)).rejects.toThrow(
       'Serialized issue exceeds 80 bytes',
     );
     await expect(readIssue(tempDir, issue.id)).rejects.toMatchObject({ code: 'ENOENT' });
-    await writeIssue(tempDir, issue, { maxBytes: 4096 });
+    await writeIssue(tempDir, issue, undefined, 4096);
     await expect(readIssue(tempDir, issue.id)).resolves.toMatchObject({
       definition: issue.definition,
     });
