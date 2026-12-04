@@ -3,7 +3,7 @@
  * Tests fresh setup, beads migration, already initialized, and outside git repo scenarios.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtemp, rm, mkdir, writeFile, readFile, access, realpath, chmod } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -12,6 +12,12 @@ import { subprocessTestTimeout } from './test-helpers.js';
 import { CURRENT_FORMAT } from '../src/lib/tbd-format.js';
 import { AGENT_INTEGRATION_FORMAT } from '../src/lib/integration-paths.js';
 import { TBD_INSTALL_COMMAND } from '../src/lib/install-advice.js';
+import { refreshSetupConfig } from '../src/cli/commands/setup.js';
+import { PINNED_NPM_VERSION, VERSION } from '../src/cli/lib/version.js';
+import * as dataContext from '../src/cli/lib/data-context.js';
+import * as configFile from '../src/file/config.js';
+import * as commonDirLayout from '../src/file/common-dir-layout.js';
+import * as paths from '../src/lib/paths.js';
 
 const itUnix = process.platform === 'win32' ? it.skip : it;
 
@@ -159,7 +165,7 @@ describe('setup flows', { timeout: subprocessTestTimeout() }, () => {
         'Agent: run `tbd shortcut setup-tbd` to finish setting up tbd with the user.',
       );
       expect(result.stdout).toContain(
-        '8 policies are unanswered; setup-tbd asks the user about them.',
+        '9 policies are unanswered; setup-tbd asks the user about them.',
       );
 
       const setupShortcut = runTbd(['shortcut', 'setup-tbd']);
@@ -526,7 +532,7 @@ describe('setup flows', { timeout: subprocessTestTimeout() }, () => {
           "WHAT'S NEXT",
           '',
           '  Agent: run `tbd shortcut setup-tbd` to review this upgrade with the user.',
-          '  8 policies are unanswered; setup-tbd asks the user about them.',
+          '  9 policies are unanswered; setup-tbd asks the user about them.',
         ].join('\n'),
       );
 
@@ -629,6 +635,89 @@ describe('setup flows', { timeout: subprocessTestTimeout() }, () => {
       const { readConfig } = await import('../src/file/config.js');
       const config = await readConfig(tempDir);
       expect(config.display.id_prefix).toBe('mylegacy');
+    });
+
+    it.each([
+      ['missing', undefined],
+      ['malformed', '{not json}'],
+      [
+        'unsupported kind',
+        JSON.stringify({ id: 'oldproj-deci', title: 'Decision', type: 'decision' }),
+      ],
+      ['oversized title', JSON.stringify({ id: 'oldproj-work', title: 'x'.repeat(501) })],
+      [
+        'oversized body',
+        JSON.stringify({ id: 'oldproj-work', title: 'Work', description: 'x'.repeat(50_001) }),
+      ],
+    ])(
+      'keeps Beads active and avoids initialization for a %s export',
+      async (_problem, contents) => {
+        initGitRepo();
+        const beadsDir = join(tempDir, '.beads');
+        await mkdir(beadsDir);
+        await writeFile(join(beadsDir, 'config.yaml'), 'display:\n  id_prefix: oldproj\n');
+        if (contents !== undefined) {
+          await writeFile(join(beadsDir, 'issues.jsonl'), contents + '\n');
+        }
+        const result = runTbd(['setup', '--from-beads']);
+        expect(result.status).not.toBe(0);
+        expect(result.stdout).not.toContain('Setup complete');
+        await expect(access(beadsDir)).resolves.toBeUndefined();
+        await expect(access(join(tempDir, '.beads-disabled'))).rejects.toThrow();
+        await expect(access(join(tempDir, '.tbd/config.yml'))).rejects.toThrow();
+      },
+    );
+
+    it('keeps Beads active after a required setup write fails and resumes on retry', async () => {
+      initGitRepo();
+      const beadsDir = join(tempDir, '.beads');
+      await mkdir(beadsDir);
+      await writeFile(join(beadsDir, 'config.yaml'), 'display:\n  id_prefix: oldproj\n');
+      await writeFile(
+        join(beadsDir, 'issues.jsonl'),
+        JSON.stringify({
+          id: 'oldproj-work',
+          title: 'Survives the failed migration',
+          status: 'open',
+          created_at: '2026-01-01T00:00:00Z',
+          updated_at: '2026-01-01T00:00:00Z',
+        }) + '\n',
+      );
+      // Portable skill installation cannot create directories through this file.
+      await writeFile(join(tempDir, '.agents'), 'occupied');
+      const failed = runTbd(['setup', '--from-beads', '--surfaces=portable']);
+      expect(failed.status).not.toBe(0);
+      expect(failed.stdout).not.toContain('Setup complete');
+      await expect(access(beadsDir)).resolves.toBeUndefined();
+      await expect(access(join(tempDir, '.beads-disabled'))).rejects.toThrow();
+      const before = runTbd(['list', '--all', '--json']);
+      expect(before.status).toBe(0);
+      expect(JSON.parse(before.stdout)).toHaveLength(1);
+
+      await rm(join(tempDir, '.agents'));
+      const retried = runTbd(['setup', '--from-beads', '--surfaces=portable']);
+      expect(retried.status).toBe(0);
+      await expect(access(beadsDir)).rejects.toThrow();
+      await expect(access(join(tempDir, '.beads-disabled'))).resolves.toBeUndefined();
+      const after = runTbd(['list', '--all', '--json']);
+      expect(after.status).toBe(0);
+      expect(JSON.parse(after.stdout)).toEqual(JSON.parse(before.stdout));
+    });
+
+    it('does not replace an existing Beads archive or report successful migration', async () => {
+      initGitRepo();
+      await mkdir(join(tempDir, '.beads'));
+      await writeFile(join(tempDir, '.beads/config.yaml'), 'display:\n  id_prefix: oldproj\n');
+      await writeFile(join(tempDir, '.beads/issues.jsonl'), '');
+      await mkdir(join(tempDir, '.beads-disabled'));
+      await writeFile(join(tempDir, '.beads-disabled/prior'), 'previous export');
+      const result = runTbd(['setup', '--from-beads', '--surfaces=agents-md']);
+      expect(result.status).not.toBe(0);
+      expect(result.stdout).not.toContain('Setup complete');
+      await expect(access(join(tempDir, '.beads'))).resolves.toBeUndefined();
+      expect(await readFile(join(tempDir, '.beads-disabled/prior'), 'utf8')).toBe(
+        'previous export',
+      );
     });
 
     itUnix('keeps import and dashboard commands on the running CLI version', async () => {
@@ -1146,5 +1235,240 @@ describe('setup flows', { timeout: subprocessTestTimeout() }, () => {
         ),
       );
     });
+  });
+});
+
+describe('setup config writer serialization', () => {
+  let state: Awaited<ReturnType<typeof configFile.readConfigWithMigration>>;
+  let layoutFormat: string;
+  let locked: boolean;
+  let onAcquire: () => void;
+
+  beforeEach(() => {
+    state = {
+      config: {
+        tbd_format: 'f08',
+        tbd_version: VERSION,
+        tbd_fallback_version: PINNED_NPM_VERSION,
+        tbd_upgrades: [{ version: VERSION }],
+        sync: { branch: 'tbd-sync', remote: 'origin', storage: 'git-common-dir-v1' },
+        display: { id_prefix: 'test' },
+        settings: { auto_sync: false, doc_auto_sync_hours: 24, use_gh_cli: true },
+      },
+      migrated: false,
+      changes: [],
+      fromFormat: 'f08',
+    };
+    layoutFormat = 'f08';
+    locked = false;
+    onAcquire = () => undefined;
+    vi.spyOn(configFile, 'readConfigWithMigration').mockImplementation(() =>
+      Promise.resolve(structuredClone(state)),
+    );
+    vi.spyOn(paths, 'resolveSharedTbdPaths').mockResolvedValue({
+      sharedLayoutPath: '/fixture/common/tbd/layout.yml',
+    } as Awaited<ReturnType<typeof paths.resolveSharedTbdPaths>>);
+    vi.spyOn(commonDirLayout, 'readEffectiveFormat').mockImplementation(() =>
+      Promise.resolve(layoutFormat),
+    );
+    vi.spyOn(commonDirLayout, 'withSharedDataSyncLock').mockImplementation(async (_root, fn) => {
+      expect(locked).toBe(false);
+      onAcquire();
+      locked = true;
+      try {
+        return await fn();
+      } finally {
+        locked = false;
+      }
+    });
+    vi.spyOn(configFile, 'writeConfig').mockImplementation((_root, config) => {
+      expect(locked).toBe(true);
+      state.config = structuredClone(config);
+      return Promise.resolve();
+    });
+    vi.spyOn(dataContext, 'prepareDataSyncContext').mockImplementation(() => {
+      expect(locked).toBe(true);
+      state.migrated = false;
+      state.changes = [];
+      return Promise.resolve({} as dataContext.TbdDataContext);
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function unwritableLock(): commonDirLayout.SharedLockUnwritableError {
+    return new commonDirLayout.SharedLockUnwritableError(
+      'EACCES',
+      {
+        gitCommonDir: '/fixture/.git',
+        sharedTbdDir: '/fixture/.git/tbd',
+        sharedLockPath: '/fixture/.git/tbd/locks/data-sync.lock',
+      } as Awaited<ReturnType<typeof paths.resolveSharedTbdPaths>>,
+      '/fixture',
+    );
+  }
+
+  it('skips only optional metadata for an agents-md-only refresh with an unwritable lock', async () => {
+    state.config.tbd_version = '0.0.0';
+    const before = structuredClone(state);
+    vi.mocked(commonDirLayout.withSharedDataSyncLock).mockRejectedValue(unwritableLock());
+
+    const result = await refreshSetupConfig('/fixture', { allowUnwritableMetadata: true });
+
+    expect(state).toEqual(before);
+    expect(result.config).toEqual(before.config);
+    expect(result).toMatchObject({ configChanged: false, setupVersionChanged: false });
+    expect(configFile.writeConfig).not.toHaveBeenCalled();
+    expect(dataContext.prepareDataSyncContext).not.toHaveBeenCalled();
+  });
+
+  it('keeps the latest activated config when optional bookkeeping cannot acquire its lock', async () => {
+    state.config.tbd_version = '0.0.0';
+    vi.mocked(commonDirLayout.withSharedDataSyncLock).mockImplementation(() => {
+      state.config.tbd_format = 'f09';
+      state.config.tbd_fallback_version = '0.13.0';
+      layoutFormat = 'f09';
+      return Promise.reject(unwritableLock());
+    });
+
+    const result = await refreshSetupConfig('/fixture', { allowUnwritableMetadata: true });
+
+    expect(result.config).toEqual(state.config);
+    expect(result.config.tbd_format).toBe('f09');
+    expect(result.config.tbd_fallback_version).toBe('0.13.0');
+    expect(configFile.writeConfig).not.toHaveBeenCalled();
+  });
+
+  it.each(['migration', 'settings', 'ordinary setup', 'migration after preview'])(
+    'still requires a writable lock for %s',
+    async (reason) => {
+      state.config.tbd_version = '0.0.0';
+      state.migrated = reason === 'migration';
+      const denied = unwritableLock();
+      vi.mocked(commonDirLayout.withSharedDataSyncLock).mockImplementation(() => {
+        state.migrated ||= reason === 'migration after preview';
+        return Promise.reject(denied);
+      });
+
+      await expect(
+        refreshSetupConfig('/fixture', {
+          allowUnwritableMetadata: reason !== 'ordinary setup',
+          ...(reason === 'settings' ? { ghCli: false } : {}),
+        }),
+      ).rejects.toBe(denied);
+      expect(configFile.writeConfig).not.toHaveBeenCalled();
+    },
+  );
+
+  it('propagates unrelated lock failures during a checkout-only refresh', async () => {
+    state.config.tbd_version = '0.0.0';
+    const failure = new Error('lock ownership lost');
+    vi.mocked(commonDirLayout.withSharedDataSyncLock).mockRejectedValue(failure);
+
+    await expect(refreshSetupConfig('/fixture', { allowUnwritableMetadata: true })).rejects.toBe(
+      failure,
+    );
+    expect(configFile.writeConfig).not.toHaveBeenCalled();
+  });
+
+  it('does not suppress failures after the writer critical section starts', async () => {
+    state.config.tbd_version = '0.0.0';
+    const failure = unwritableLock();
+    vi.mocked(configFile.writeConfig).mockRejectedValue(failure);
+
+    await expect(refreshSetupConfig('/fixture', { allowUnwritableMetadata: true })).rejects.toBe(
+      failure,
+    );
+  });
+
+  it('preserves activation and concurrent settings when applying --no-gh-cli', async () => {
+    // Only the flag needs a write at the probe; activation wins the lock first.
+    onAcquire = () => {
+      state.config.tbd_format = 'f09';
+      state.config.tbd_fallback_version = '0.13.0';
+      state.config.display.id_prefix = 'latest';
+      state.config.settings.doc_auto_sync_hours = 72;
+      layoutFormat = 'f09';
+    };
+
+    const result = await refreshSetupConfig('/fixture', { ghCli: false });
+
+    expect(configFile.writeConfig).toHaveBeenCalledOnce();
+    expect(result.config).toMatchObject({
+      tbd_format: 'f09',
+      tbd_fallback_version: '0.13.0',
+      display: { id_prefix: 'latest' },
+      settings: { doc_auto_sync_hours: 72, use_gh_cli: false },
+    });
+    expect(commonDirLayout.readEffectiveFormat).toHaveBeenCalledTimes(2);
+    expect(dataContext.prepareDataSyncContext).not.toHaveBeenCalled();
+  });
+
+  it('rechecks an advanced shared layout without activating an older checkout config', async () => {
+    state.config.tbd_version = '0.0.0';
+    onAcquire = () => {
+      layoutFormat = 'f09';
+    };
+
+    const result = await refreshSetupConfig('/fixture');
+
+    expect(result.config.tbd_format).toBe('f08');
+    expect(result.config.tbd_fallback_version).toBe('0.13.0');
+    expect(state.config.tbd_fallback_version).toBe('0.13.0');
+    expect(result.setupVersionChanged).toBe(true);
+  });
+
+  it('does not rewrite or report a version upgrade completed by another setup', async () => {
+    state.config.tbd_version = '0.0.0';
+    onAcquire = () => {
+      state.config.tbd_version = VERSION;
+    };
+
+    const result = await refreshSetupConfig('/fixture');
+
+    expect(result.configChanged).toBe(false);
+    expect(result.setupVersionChanged).toBe(false);
+    expect(configFile.writeConfig).not.toHaveBeenCalled();
+  });
+
+  it('leaves a no-op setup lock-free', async () => {
+    const result = await refreshSetupConfig('/fixture');
+
+    expect(result.configChanged).toBe(false);
+    expect(commonDirLayout.withSharedDataSyncLock).not.toHaveBeenCalled();
+    expect(configFile.writeConfig).not.toHaveBeenCalled();
+  });
+
+  it('previews migration, version and flag changes without a lock or write', async () => {
+    state.config.tbd_version = '0.0.0';
+    state.migrated = true;
+    state.changes = ['Updated tbd_format: f08'];
+    const before = structuredClone(state);
+
+    const result = await refreshSetupConfig('/fixture', { dryRun: true, ghCli: false });
+
+    expect(result).toMatchObject({ migrated: true, configChanged: true, ghCliChanged: true });
+    expect(state).toEqual(before);
+    expect(commonDirLayout.withSharedDataSyncLock).not.toHaveBeenCalled();
+    expect(dataContext.prepareDataSyncContext).not.toHaveBeenCalled();
+    expect(configFile.writeConfig).not.toHaveBeenCalled();
+  });
+
+  it('prepares migration inside the existing lock and retains its notices', async () => {
+    state.config.tbd_version = '0.0.0';
+    state.migrated = true;
+    state.changes = ['Updated tbd_format: f08'];
+
+    const result = await refreshSetupConfig('/fixture');
+
+    expect(commonDirLayout.withSharedDataSyncLock).toHaveBeenCalledOnce();
+    expect(dataContext.prepareDataSyncContext).toHaveBeenCalledOnce();
+    expect(configFile.writeConfig).toHaveBeenCalledOnce();
+    expect(result.migrated).toBe(true);
+    expect(result.changes).toEqual(['Updated tbd_format: f08']);
+    expect(result.config.tbd_version).toBe(VERSION);
+    expect(locked).toBe(false);
   });
 });

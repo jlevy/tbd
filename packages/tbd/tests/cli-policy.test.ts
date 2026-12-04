@@ -397,6 +397,11 @@ describe('tbd policy grant, revoke, and set', () => {
       } else if (name === 'linear') {
         await record(['set', name, 'epics+specs'], 'epics + specs');
         await record(['set', name, 'custom'], 'custom');
+      } else if (name === 'decisions') {
+        await record(['set', name, 'final'], 'final');
+        const refused = runTbd(dir, ['policy', 'set', name, 'granted']);
+        expect(refused.status).not.toBe(0);
+        expect(refused.stderr).toContain('Unknown value for decisions: "granted"');
       } else if (name === 'pr-delivery') {
         await record(['set', name, 'ask'], 'ask');
         await record(['set', name, 'autonomous'], 'autonomous');

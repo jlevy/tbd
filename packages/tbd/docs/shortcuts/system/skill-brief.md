@@ -82,19 +82,22 @@ or standalone by those rules; without `github-editing`, ask before the first pus
 
 Use `--description-file <path>` or `--description - < draft.md` with create and update
 to write descriptions without shell quoting.
-For a review or handoff bead, include Markdown with `--definition-file <path>` or
-`--definition -`, or link a committed file with `--definition-path <path>`. Read it with
-`tbd show <id> --definition`. Follow the review or handoff shortcut for standalone
-documents and sharing.
+For a review or handoff bead, use the named kind on f09 or a task on f08. Include
+Markdown with `--definition-file <path>` or `--definition -`, or link a committed file
+with `--definition-path <path>`. Read it with `tbd show <id> --definition`. Follow the
+review or handoff shortcut for standalone documents and sharing.
 
 ## Session Protocol
 
 Record key decisions in beads by default when operator input or further review is likely
 to matter, even after implementation finishes.
 Keep each decision open when it needs an answer or approval before use.
-Use `tbd review request <id>` when the answer is ready for sign-off and the user has
-authorized provisional use by all dependents.
-See `review` in `tbd docs manual commands`.
+Use a task by default.
+On f09, use `--type decision` and `tbd decide <id> --answer "…" --propose` to keep
+dependents waiting. Check `tbd policy show`: `decisions` defaults to `ask`. Only approve
+provisional or final use within the user’s authorization, and leave final sign-off on an
+assigned decision to the assignee.
+See `decide` in `tbd docs manual commands`.
 
 **Before ending ANY session:**
 

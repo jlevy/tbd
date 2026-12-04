@@ -1,5 +1,45 @@
 # get-tbd
 
+## 0.13.0
+
+This release reads repository formats through `f09`. Fresh setup and automatic migration
+use `f08`. To use the dedicated `decision`, `review`, and `handoff` kinds, upgrade the
+clients that use the repository’s bead store and run `tbd config activate-format f09`.
+Commit and share the resulting `.tbd/config.yml` before publishing new-kind beads.
+Activation preserves existing bead files byte for byte.
+The launcher still applies the package-age rule when it needs to install a fallback.
+
+### Beads and documents
+
+- **Review and handoff documents.** Keep a standalone report, include complete Markdown
+  in a bead with `--definition-file` or redirected stdin, or link a committed repository
+  file with `--definition-path` and an optional branch.
+  Definitions work on ordinary f08 beads.
+  The bundled review and handoff shortcuts explain each form.
+- **File input.** Create and update accept `--description-file` and redirected
+  `--description -`. Create retains `-f` and `--file` as aliases.
+  YAML export edits use `update --from-file`. The advertised, unimplemented create
+  option has been retired.
+- **Decisions.** Record an answer as proposed, tentative, or final.
+  Release of work that needs a decision follows approval of the current answer.
+  The managed `decisions` policy records whether agents must ask, may approve tentative
+  use, or may give final approval within their authority.
+  Review and handoff records retain the ordinary bead lifecycle.
+
+### Fixes and validation
+
+- Concurrent duplicate closure and reopening preserve a valid bead and keep competing
+  outcomes recoverable.
+  Sync refuses to stage an interrupted merge.
+- Beads reimport preserves native document fields and refuses when existing identities
+  cannot be read. Setup leaves the original Beads store enabled when import fails.
+- Change reports and watches keep Git batches within the output limit when beads include
+  large documents. Local snapshot reads and linked-document reads use local Git objects.
+- CLI startup loads the Markdown renderer on demand.
+  The packed CLI includes the renderer and its runtime dependencies.
+- Hosted validation covers matching f08 writers, older-format upgrades, and the
+  supported Linux, macOS, and Windows builds.
+
 ## 0.12.1
 
 This patch updates the bundled CI, release, and pull-request review guidance.

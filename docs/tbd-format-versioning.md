@@ -33,26 +33,33 @@ is universal or explicitly activated.
 
 Generated session and closing launchers are content-managed artifacts, not additional
 on-disk format markers.
-They first run the installed CLI only if `tbd config get tbd_format` succeeds.
-If that compatibility probe fails, they read the single exact `tbd_fallback_version`
-from `.tbd/config.yml`, validate it as SemVer, and invoke that package.
-As a result:
+They run the installed CLI after probing its ability to read the checkout and any newer
+shared layout. If that probe fails, they read the single exact `tbd_fallback_version`
+from `.tbd/config.yml` and validate it as SemVer.
+A fallback must also be able to read a shared layout ahead of the checkout.
+Bring that branch up to date or install a compatible CLI if its pinned release is too
+old. As a result:
 
 - compatible patch and minor releases update one central config pin without rewriting
   every launcher;
 - launcher files change only when their actual behavior changes;
 - a real format boundary still fails closed and uses the exact reviewed fallback.
 
-The fallback pin comes from `config.tbdFallbackVersion` in `packages/tbd/package.json`.
-It identifies a compatible published release that has already passed the 14-day
-cool-off. Setup records the running version separately in `tbd_version`, so a newly
-published release can immediately bootstrap through a mature fallback.
-The package-age gate checks the fallback pin against the registry and fails if its age
-cannot be verified. The format tests require that it can read `CURRENT_FORMAT`. Update
-the pin when the current one no longer covers the runtime contract, and complete these
-checks before releasing.
-A fallback older than 0.12.0 supplies safe brief orientation, which avoids its mutating
-docs refresh. Existing custom `PRIME.md` content is preserved.
+Ordinary f08 setup uses the default fallback pin from `config.tbdFallbackVersion` in
+`packages/tbd/package.json`. It identifies a compatible published release that has
+passed the 14-day cool-off.
+Setup records the running version separately in `tbd_version`. The format tests require
+the default pin to read `CURRENT_FORMAT`. Update it when it no longer covers the runtime
+contract.
+
+Explicit f09 activation records the first compatible stable release or keeps a later
+compatible stable pin already recorded in the checkout.
+The package-age gate applies when the launcher needs to fetch the pin and fails if its
+age cannot be verified.
+An installed compatible CLI works immediately, even if the registry fallback has yet to
+pass the cool-off. A fallback older than 0.12.0 supplies safe brief orientation, which
+avoids its mutating docs refresh.
+Existing custom `PRIME.md` content is preserved.
 Full orientation and review operations need a review-aware CLI. Validate legacy session
 and closing paths against tracked configuration and review state when changing the
 fallback pin.
@@ -167,11 +174,11 @@ Tests generate f101 surfaces in isolated repositories during preparation.
 f09 changes a bead’s `kind` from a closed enum to any nonempty string, so a new kind
 label can be added without another bump
 ([decision beads plan](project/specs/active/plan-2026-11-30-decision-beads-and-review-state.md)).
-It is a universal format: every repository moves to it through ordinary setup, with no
-enable step. The bump is a stamp; no bead file is rewritten.
-A client that reads f09 reads and merges any nonempty kind on every format; the format
-gates only writing. A kind outside the f08 set is written only to an f09 repository
-(`kindAllowedOnFormat`), and typed CLI input is validated against `KNOWN_KINDS`.
+tbd v0.13.0 reads f09 and lets an initialized repository activate it explicitly.
+Fresh setup and automatic migration target f08. Activation stamps repository metadata
+and preserves existing bead files byte for byte.
+Clients that support f09 read and merge any nonempty kind.
+Writing a kind outside the f08 set requires f09, and typed CLI input uses `KNOWN_KINDS`.
 
 It is required because an f08 client reads `kind` as a closed enum and silently skips a
 bead whose kind it does not know: one warning, exit status zero, and the bead disappears
@@ -187,37 +194,60 @@ It is not fenced on a clone whose layout was never stamped, while that clone has
 branch checked out whose config predates the stamp: on another machine, or in a fresh
 clone of an old branch.
 There it reads `tbd-sync` and can skip beads of kinds it does not know.
-So upgrade every machine that writes beads to a release that reads f09 before decision
-beads are created, and treat the stamp as a guard for each clone, not a lock over the
-repository.
+So upgrade every machine that writes beads to a release that reads f09 before
+`decision`, `review`, or `handoff` beads are created, and treat the stamp as a guard for
+each clone, not a lock over the repository.
 
-**A clone ahead of its branch.** Within one clone, the layout can be ahead of a branch’s
-config: the clone was stamped f09 while a branch checked out later still says f08. That
-state is consistent, because the clone’s shared data has moved on, so a client that
-reads both formats runs in it without error (`isLayoutAheadOfConfig`). Neither a write
-nor `tbd doctor --fix` lowers the layout, which would remove the clone’s fence.
-Setup does not lower a recorded fallback pin that reads the format either, since it may
-name the only release that does.
-A pin that cannot read the format is replaced: with the running release’s built-in pin
-(`tbdFallbackVersion`) when that one reads it, and otherwise with the earliest release
-that does, its `introduced` stamp in `FORMAT_HISTORY` (`stampSetupVersion` in
-`packages/tbd/src/file/config.ts`). The second case is a repository that a write-path
-migration stamped f09, which does not refresh the pin, set up again by Release A.
-Doctor’s launcher check reads the same stamps, so `tbd setup --auto` clears its warning.
+### Activate f09
 
-The readable ceiling and the migration target are separate constants in
-`packages/tbd/src/lib/tbd-format.ts`, and f09 ships in two releases:
+Before publishing a new-kind bead, upgrade every client that uses the repository’s bead
+store, including agents, CI and other worktrees or clones.
+Use a published f09-capable tbd, starting with v0.13.0. An installed compatible binary
+works immediately. The launcher’s registry fallback uses the package-age rule, so each
+client needs an eligible version or a user-approved exception if it must install a newly
+published release.
 
-1. **Release A** raises `READABLE_FORMAT` to f09 while `CURRENT_FORMAT`, the migration
-   target and fresh-repository default, stays f08. It opens and preserves an f09
-   repository and never migrates one down, but no repository moves to f09 and none is
-   created on it. A decision bead cannot be created below f09.
-2. **Release B**, once Release A has been published for at least 14 days, moves
-   `CURRENT_FORMAT` to f09 and pins `tbdFallbackVersion` to Release A.
+```sh
+tbd --dry-run config activate-format f09
+tbd config activate-format f09
+git add .tbd/config.yml
+git commit -m "Activate f09 bead kinds"
+```
 
-The split is forced by the fallback pin: `tests/tbd-format.test.ts` requires the pinned
-release to read `CURRENT_FORMAT`, and the pin must be published and past the cool-off.
-The same two-release pattern applies to any later universal format.
+Publish the config commit through the repository’s normal Git workflow before sharing
+new-kind data on `tbd-sync`. Update other active branches with the commit.
+`tbd config get tbd_format --effective` checks the checkout and the clone’s shared
+layout. An older client that sees the f09 marker stops with an upgrade error.
+A client in a separate, unstamped clone still needs the coordinated upgrade described
+above.
+
+Activation writes the shared local layout first, then the checkout config with a
+compatible fallback pin.
+Running it again completes an interrupted activation.
+A shared layout can also be ahead of the config when a different branch still says f08.
+In that state, the clone retains its guard against older clients, and the older checkout
+still uses the f08 authoring rules.
+Activate that checkout explicitly or bring its branch up to date.
+Once any f09-only data exists, safely convert or remove it from all copies before
+removing the format stamps for a downgrade.
+
+### Add Future Kinds Without a Format Bump
+
+Treat `kind` as an open label on disk.
+A new kind can use f09 when the ordinary lifecycle and default traits are safe for
+clients that do not recognize the label.
+Keep CLI authoring on the known-kind registry so typos are reported.
+The merge and read paths should keep unrecognized values intact.
+Keep new descriptive fields optional and verify that the oldest supported writer
+round-trips them through an ordinary edit, merge, workspace import, and sync.
+
+Specify consequential behavior separately from presentation.
+If ignoring a new field or behavior can release a blocker, discard data, or bypass an
+approval, require a compatibility guard that already-released clients enforce.
+An unknown field that an older client preserves can still be ignored by its logic.
+Use an explicit format boundary when a safe guard is unavailable.
+Add a mixed-version test showing that an older client either operates safely or stops
+with upgrade advice.
 
 ## Explicit Activation for Additive Data Collections
 
@@ -334,17 +364,18 @@ It MUST:
 
 ## Mismatch Recovery: Route Through `tbd doctor --fix`
 
-If the two markers disagree (partial migration, manual edit, half-applied upgrade),
-normal mutating commands fail closed and point the user at `tbd doctor --fix`. The
-contract:
+A valid shared layout ahead of a checkout can be normal.
+The clone retains the higher compatibility floor and the checkout keeps its authoring
+rules. If explicit f09 activation was interrupted after writing the layout, rerun
+`tbd config activate-format f09`.
 
-- `tbd doctor` diagnoses the mismatch (`checkCommonDirLayout`).
-- `tbd doctor --fix` acquires the shared lock and rewrites `layout.yml` from config via
-  `writeCommonDirLayout` when the format is compatible, or surfaces the future-format
-  upgrade message when it is not.
-- Error messages from `validateCommonDirLayout` name `tbd doctor --fix` as the primary
-  remediation; the manual `rm "$(git rev-parse --git-common-dir)/tbd/layout.yml"` hint
-  is a secondary fallback.
+Use `tbd doctor --fix` when layout metadata is invalid or inconsistent.
+Doctor rereads the config and layout under the shared lock.
+A recoverable, recognized format marker sets a minimum for the repair, even if other
+layout fields are damaged.
+For an unsupported marker, use a compatible client.
+For an unreadable marker, restore the stamp from a trusted source before repairing.
+Deleting it from an older checkout can expose newer data to an incompatible reader.
 
 ## Required Pieces When Adding a New Format
 
@@ -374,8 +405,9 @@ the new format. Instead, add tests that prove:
 3. The explicit activation path publishes local layout state before the config stamp.
 4. A writer rechecks the active format under the shared lock.
 5. A prior client fails closed after it observes the activation commit.
-6. The preservation-floor client carries the new collection unchanged before activation,
-   including through every broad Git and recovery path.
+6. Existing records survive activation byte for byte.
+   For a new collection, also test the preservation-floor client through broad Git and
+   recovery paths.
 
 ### Bumping the Generated Integration Format
 

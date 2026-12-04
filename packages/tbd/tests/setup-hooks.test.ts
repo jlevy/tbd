@@ -20,6 +20,7 @@ import {
   realpath,
   stat,
   chmod,
+  symlink,
 } from 'node:fs/promises';
 import { tmpdir, platform } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -253,6 +254,64 @@ describeUnix('setup hooks (project-local)', { timeout: subprocessTestTimeout(60_
           expect(result.stderr).toContain('cannot read this repository format');
         } else {
           expect(result.stderr).not.toContain('cannot read this repository format');
+        }
+      }
+    });
+
+    it('only dispatches a compatible fallback for prime and closing on an activated clone', async () => {
+      const projectDir = join(tempDir, 'project');
+      await mkdir(projectDir);
+      initGitRepo(projectDir);
+      expect(runTbd(['setup', '--auto', '--prefix=test'], projectDir).status).toBe(0);
+
+      const configPath = join(projectDir, '.tbd', 'config.yml');
+      const config = await readFile(configPath, 'utf8');
+      const layoutPath = join(projectDir, '.git', 'tbd', 'layout.yml');
+      const layout = await readFile(layoutPath, 'utf8');
+      // A custom orientation lets older prime return success without reading any beads.
+      await writeFile(join(projectDir, '.tbd', 'PRIME.md'), 'Custom orientation\n');
+      const bin = join(tempDir, 'fallback-only');
+      await mkdir(bin);
+      await symlink(process.execPath, join(bin, 'node'));
+      const npx = join(bin, 'npx');
+      await writeFile(npx, '#!/bin/bash\nprintf "invoked npx %s\\n" "$*"\n');
+      await chmod(npx, 0o755);
+
+      for (const [format, version, refusal] of [
+        ['f09', '0.11.0', 'Shared format f09 requires get-tbd 0.13.0 or newer'],
+        ['f09', '0.13.0', null],
+        ['f10', '0.13.0', 'cannot verify fallback support for shared format f10'],
+      ] as const) {
+        await writeFile(layoutPath, layout.replace('tbd_format: f08', 'tbd_format: ' + format));
+        await writeFile(
+          configPath,
+          config.replace(/^tbd_fallback_version:.*$/mu, `tbd_fallback_version: ${version}`),
+        );
+        for (const script of ['.codex/tbd-session.sh', '.codex/tbd-closing-reminder.sh']) {
+          const result = spawnSync('/bin/bash', [join(projectDir, script)], {
+            cwd: projectDir,
+            env: {
+              ...process.env,
+              PATH: bin,
+              HOME: fakeHome,
+              TBD_HOOK_PATH_PREFIX: '',
+              XDG_CACHE_HOME: '',
+            },
+            input: JSON.stringify({ tool_input: { command: 'git push' } }),
+            encoding: 'utf8',
+          });
+          if (refusal !== null) {
+            expect(result.status, result.stderr).toBe(1);
+            expect(result.stderr).toContain(refusal);
+            expect(result.stderr).toContain('bring this branch up to date');
+            expect(result.stdout).not.toContain('invoked npx');
+          } else {
+            expect(result.status, result.stderr).toBe(0);
+            expect(result.stdout).toContain('invoked npx --yes --before=');
+            expect(result.stdout).toContain(
+              `get-tbd@0.13.0 ${script.endsWith('session.sh') ? 'prime' : 'closing'}`,
+            );
+          }
         }
       }
     });

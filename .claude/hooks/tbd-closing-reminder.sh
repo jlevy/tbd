@@ -218,6 +218,17 @@ tbd_require_node() {
 	})(process.versions.node, "22.12.0")) {console.error('\''[tbd] tbd requires Node.js 22.12.0 or newer; current runtime is '\'' + process.versions.node + '\''. Upgrade Node.js before running tbd.'\''); process.exit(1);}'
 }
 
+tbd_version_at_least() {
+  node -e 'process.exit((function supportsVersion(version, minimumVersion) {
+		const match = /^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/u.exec(version);
+		if (match === null) return false;
+		const current = match.slice(1, 4).map(Number);
+		const minimum = minimumVersion.split(".").map(Number);
+		for (let index = 0; index < minimum.length; index += 1) if (current[index] !== minimum[index]) return current[index] > minimum[index];
+		return !match[4]?.startsWith("-");
+	})(process.argv[1], process.argv[2]) ? 0 : 1)' "$1" "$2"
+}
+
 # Older full prime refreshes the doc cache and can rewrite tracked configuration.
 # Its brief path and custom PRIME.md override are safe reads. Keep custom orientation
 # unless the caller explicitly requests exported defaults or a brief view.
@@ -234,14 +245,7 @@ tbd_prime_requires_brief() {
   if [ "$export_requested" -eq 0 ] && [ -f .tbd/PRIME.md ]; then
     return 1
   fi
-  if node -e 'process.exit((function supportsVersion(version, minimumVersion) {
-		const match = /^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/u.exec(version);
-		if (match === null) return false;
-		const current = match.slice(1, 4).map(Number);
-		const minimum = minimumVersion.split(".").map(Number);
-		for (let index = 0; index < minimum.length; index += 1) if (current[index] !== minimum[index]) return current[index] > minimum[index];
-		return !match[4]?.startsWith("-");
-	})(process.argv[1], "0.12.0") ? 0 : 1)' "$version"; then
+  if tbd_version_at_least "$version" 0.12.0; then
     return 1
   fi
   echo "[tbd] get-tbd@$version uses brief orientation to preserve tracked configuration. Full orientation and review operations require tbd 0.12.0 or newer." >&2
@@ -266,23 +270,41 @@ tbd_configured_fallback_version() {
   return 1
 }
 
-tbd_local_can_read_repository() {
-  local checkout_format common_dir line
-  command -v tbd &> /dev/null || return 1
-  checkout_format=$(tbd config get tbd_format 2>/dev/null) || return 1
-  common_dir=.git
+tbd_shared_layout_format() {
+  local common_dir=.git line
   if [ -f .git ]; then
-    common_dir=$(git rev-parse --git-common-dir 2>/dev/null) || return 1
+    if ! common_dir=$(git rev-parse --git-common-dir 2>/dev/null); then
+      echo "[tbd] Cannot locate this worktree's shared format; check Git and bring this branch up to date." >&2
+      return 1
+    fi
   fi
   if [ -f "$common_dir/tbd/layout.yml" ]; then
-    while IFS= read -r line; do
+    while IFS= read -r line || [ -n "$line" ]; do
       if [[ $line =~ ^tbd_format:[[:space:]]*(f[0-9]+)[[:space:]]*$ ]]; then
-        if [[ ${BASH_REMATCH[1]} > $checkout_format ]]; then
-          tbd config get tbd_format --effective >/dev/null 2>&1 || return 1
-        fi
-        break
+        printf '%s\n' "${BASH_REMATCH[1]}"
+        return 0
       fi
     done < "$common_dir/tbd/layout.yml"
+    echo "[tbd] Cannot read the format stamp in $common_dir/tbd/layout.yml; inspect it with a compatible tbd." >&2
+    return 1
+  fi
+  return 0
+}
+
+tbd_launcher_recognizes_layout() {
+  case "$1" in
+    ""|f01|f02|f03|f04|f05|f06|f07|f08|f09) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+tbd_local_can_read_repository() {
+  local checkout_format shared_format
+  command -v tbd &> /dev/null || return 1
+  checkout_format=$(tbd config get tbd_format 2>/dev/null) || return 1
+  if ! shared_format=$(tbd_shared_layout_format 2>/dev/null) ||
+    ! tbd_launcher_recognizes_layout "$shared_format" || [[ $shared_format > $checkout_format ]]; then
+    tbd config get tbd_format --effective >/dev/null 2>&1 || return 1
   fi
   return 0
 }
@@ -307,11 +329,25 @@ tbd_fallback_cutoff() {
 # exit status. Read and validate the exact pin first, so a malformed or hand-edited config
 # value never becomes an executable package spec.
 tbd_run_configured_fallback() {
-  local configured_fallback_version cutoff status
+  local configured_fallback_version cutoff status shared_format minimum_version
   if ! configured_fallback_version=$(tbd_configured_fallback_version ".tbd/config.yml"); then
     echo "[tbd] .tbd/config.yml does not contain a valid exact tbd_fallback_version." >&2
     echo "[tbd] Run a current 'tbd setup --auto' to repair the managed launcher." >&2
     return 1
+  fi
+  shared_format=$(tbd_shared_layout_format) || return 1
+  if ! tbd_launcher_recognizes_layout "$shared_format"; then
+    echo "[tbd] This launcher cannot verify fallback support for shared format $shared_format." >&2
+    echo "[tbd] Install a tbd that reads $shared_format or bring this branch up to date with its activation commit." >&2
+    return 1
+  fi
+  if [ "$shared_format" = "f09" ]; then
+    minimum_version=0.13.0
+    if ! tbd_version_at_least "$configured_fallback_version" "$minimum_version"; then
+      echo "[tbd] Shared format $shared_format requires get-tbd $minimum_version or newer; this checkout pins get-tbd@$configured_fallback_version." >&2
+      echo "[tbd] Install a compatible tbd locally or bring this branch up to date with the activation commit." >&2
+      return 1
+    fi
   fi
   if ! command -v npx &> /dev/null; then
     if command -v tbd &> /dev/null; then

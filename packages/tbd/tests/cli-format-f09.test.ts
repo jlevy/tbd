@@ -1,5 +1,5 @@
 /**
- * Release A reads f09 without moving repositories to it (docs/tbd-format-versioning.md).
+ * v0.13 reads f09 while ordinary setup keeps f08 (docs/tbd-format-versioning.md).
  * An f09 repository is used as is, and neither ordinary writes nor setup rewrite it to
  * the f08 migration target. Kind is open-valued on read but validated on input.
  * Driven through the built CLI.
@@ -51,7 +51,7 @@ beforeAll(async () => {
   execFileSync('git', ['commit', '-q', '--allow-empty', '-m', 'init'], { cwd: repo });
   tbd(['init', '--prefix=nine']);
   expect(await configFormat()).toBe('f08');
-  // Stamp f09 the way Release B will: the config, with the layout marker kept equal.
+  // Model an already activated f09 repository with matching config and layout markers.
   const configPath = join(repo, '.tbd', 'config.yml');
   const layoutPath = join(repo, '.git', 'tbd', 'layout.yml');
   await writeFile(

@@ -70,6 +70,7 @@ or working-tree copy is a proposal, and \`tbd policy show\` reports the effectiv
 - \`pr-review-requirements\`: standard
 - \`linear\`: not-granted
 - \`pr-delivery\`: ask
+- \`decisions\`: tentative
 
 Recorded 2026-09-16.
 <!-- END TBD POLICY GRANTS -->
@@ -84,6 +85,7 @@ const GUIDELINE_GRANTS = [
   { name: 'pr-review-requirements', value: 'standard' },
   { name: 'linear', value: 'not-granted' },
   { name: 'pr-delivery', value: 'ask' },
+  { name: 'decisions', value: 'tentative' },
 ];
 
 /** A minimal AGENTS.md whose tbd block holds the given inner text (or nothing). */
@@ -122,7 +124,7 @@ afterEach(async () => {
 });
 
 describe('policy schema', () => {
-  it('lists the eight policies in the order of the guideline table', () => {
+  it('lists the policies in the order of the guideline table', () => {
     expect(POLICY_NAMES).toEqual([
       'github-workflows',
       'github-editing',
@@ -132,6 +134,7 @@ describe('policy schema', () => {
       'pr-review-requirements',
       'linear',
       'pr-delivery',
+      'decisions',
     ]);
   });
 
@@ -166,6 +169,13 @@ describe('policy schema', () => {
       recommended: null,
       unansweredValue: 'ask',
     });
+    expect(POLICIES.decisions).toMatchObject({
+      values: ['ask', 'tentative', 'final'],
+      recommended: 'tentative',
+      grantValue: 'tentative',
+      unansweredValue: 'ask',
+      revokeValue: 'ask',
+    });
     expect(POLICIES.linear).toMatchObject({
       grantValue: 'epics',
       revokeValue: 'not-granted',
@@ -186,16 +196,15 @@ describe('policy schema', () => {
     }
   });
 
-  it('defines the recommended set as the six policies other than pr-delivery and linear', () => {
+  it('defines the recommended set as the policies other than pr-delivery and linear', () => {
     expect(RECOMMENDED_GRANTS).toEqual(
       GUIDELINE_GRANTS.filter((g) => g.name !== 'linear' && g.name !== 'pr-delivery'),
     );
-    expect(RECOMMENDED_GRANTS).toHaveLength(6);
   });
 
-  it('writes the same grant order as a tbd that predates pr-delivery', () => {
-    // tbd 0.11.0 knows these seven, in this order, and writes any other name after them.
-    const before011 = [
+  it('appends decisions so an older client preserves its position in a rendered block', () => {
+    // v0.12.1 writes unknown policies after the names it recognizes.
+    const beforeDecisions = [
       'github-workflows',
       'github-editing',
       'github-merge',
@@ -203,16 +212,21 @@ describe('policy schema', () => {
       'subagents',
       'pr-review-requirements',
       'linear',
+      'pr-delivery',
     ];
-    const asWrittenBy011 = (grants: { name: string; value: string }[]) => [
-      ...before011.flatMap((name) => grants.filter((grant) => grant.name === name)),
-      ...grants.filter((grant) => !before011.includes(grant.name)),
-    ];
-    const grants = [...GUIDELINE_GRANTS].reverse();
-    const parsed = parsePolicyBlock(agentsMdWith(renderPolicyBlock(grants, '2026-09-16')));
+    // v0.11.0 predates pr-delivery as well. Both older readers retain the order
+    // of unrecognized lines when rewriting a block produced by the current client.
+    const rendered = renderPolicyBlock([...GUIDELINE_GRANTS].reverse(), '2026-09-16');
+    const parsed = parsePolicyBlock(agentsMdWith(rendered));
     expect(parsed.status).toBe('ok');
     if (parsed.status === 'ok') {
-      expect(parsed.grants).toEqual(asWrittenBy011(grants));
+      for (const known of [beforeDecisions, beforeDecisions.slice(0, -1)]) {
+        const priorOrder = [
+          ...known.flatMap((name) => parsed.grants.filter((grant) => grant.name === name)),
+          ...parsed.grants.filter((grant) => !known.includes(grant.name)),
+        ];
+        expect(priorOrder).toEqual(GUIDELINE_GRANTS);
+      }
     }
   });
 
@@ -1223,6 +1237,11 @@ describe('resolvePolicyStatuses', () => {
       ),
     );
     expect(statuses.map((s) => s.name)).toEqual(POLICY_NAMES);
+    expect(statuses.find((s) => s.name === 'decisions')).toMatchObject({
+      answered: false,
+      effective: 'ask',
+      recommended: 'tentative',
+    });
     expect(statuses.find((s) => s.name === 'subagents')).toEqual({
       name: 'subagents',
       known: true,
@@ -1267,6 +1286,7 @@ describe('resolvePolicyStatuses', () => {
           renderPolicyBlock(
             [
               { name: 'github-merge', value: 'always' },
+              { name: 'decisions', value: 'approved' },
               { name: 'future-policy', value: 'on' },
             ],
             '2026-09-17',
@@ -1279,6 +1299,11 @@ describe('resolvePolicyStatuses', () => {
       value: 'always',
       valid: false,
       effective: 'confirm-every',
+    });
+    expect(statuses.find((s) => s.name === 'decisions')).toMatchObject({
+      answered: true,
+      valid: false,
+      effective: 'ask',
     });
     expect(statuses.find((s) => s.name === 'future-policy')).toEqual({
       name: 'future-policy',

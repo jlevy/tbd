@@ -45,6 +45,7 @@ Save an ordinary Markdown file for a standalone handoff.
 To include a complete handoff in a bead, run
 `tbd create "<title>" --type handoff --definition-file handoff.md`. Use `--definition -`
 for redirected input.
+On f08, omit `--type` to use a task with the same document options.
 To link an existing committed file, use `--definition-path <path>` instead.
 Add `--definition-branch <branch>` if the document lives on that branch.
 The recipient can retrieve either bead-backed form with `tbd show <id> --definition`.

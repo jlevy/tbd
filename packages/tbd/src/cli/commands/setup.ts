@@ -24,7 +24,14 @@ import { writeFile } from 'atomically';
 import { BaseCommand } from '../lib/base-command.js';
 import { CLIError } from '../lib/errors.js';
 import { loadSkillContent, runPrime } from './prime.js';
-import { runImport } from './import.js';
+import { readBeadsImportFile, runImport } from './import.js';
+import {
+  CURRENT_FORMAT,
+  FORMAT_HISTORY,
+  OPEN_KIND_FORMAT,
+  isCompatibleFormat,
+} from '../../lib/tbd-format.js';
+import type { Config } from '../../lib/types.js';
 import { insertAfterFrontmatter, normalizeLineEndings } from '../../utils/markdown-utils.js';
 import { pathExists } from '../../utils/file-utils.js';
 import { ensureGitignorePatterns } from '../../utils/gitignore-utils.js';
@@ -85,9 +92,10 @@ import { DocCache, generateShortcutDirectory } from '../../file/doc-cache.js';
 import {
   ensureCommonDirLayout,
   readEffectiveFormat,
+  SharedLockUnwritableError,
   withSharedDataSyncLock,
 } from '../../file/common-dir-layout.js';
-import { withDataSyncContext } from '../lib/data-context.js';
+import { prepareDataSyncContext, previewDataSyncContext } from '../lib/data-context.js';
 import {
   ManagedArtifactTargetError,
   SetupHardStopError,
@@ -515,6 +523,10 @@ const TBD_REPOSITORY_RUNNER_FUNCTIONS = `tbd_require_node() {
   node -e '${NODE_RUNTIME_GUARD_JS.replaceAll("'", "'\\''")}'
 }
 
+tbd_version_at_least() {
+  node -e 'process.exit((${VERSION_COMPARISON_JS.replaceAll("'", "'\\''")})(process.argv[1], process.argv[2]) ? 0 : 1)' "$1" "$2"
+}
+
 # Older full prime refreshes the doc cache and can rewrite tracked configuration.
 # Its brief path and custom PRIME.md override are safe reads. Keep custom orientation
 # unless the caller explicitly requests exported defaults or a brief view.
@@ -531,7 +543,7 @@ tbd_prime_requires_brief() {
   if [ "$export_requested" -eq 0 ] && [ -f .tbd/PRIME.md ]; then
     return 1
   fi
-  if node -e 'process.exit((${VERSION_COMPARISON_JS.replaceAll("'", "'\\''")})(process.argv[1], "0.12.0") ? 0 : 1)' "$version"; then
+  if tbd_version_at_least "$version" 0.12.0; then
     return 1
   fi
   echo "[tbd] get-tbd@$version uses brief orientation to preserve tracked configuration. Full orientation and review operations require tbd 0.12.0 or newer." >&2
@@ -556,23 +568,41 @@ tbd_configured_fallback_version() {
   return 1
 }
 
-tbd_local_can_read_repository() {
-  local checkout_format common_dir line
-  command -v tbd &> /dev/null || return 1
-  checkout_format=$(tbd config get tbd_format 2>/dev/null) || return 1
-  common_dir=.git
+tbd_shared_layout_format() {
+  local common_dir=.git line
   if [ -f .git ]; then
-    common_dir=$(git rev-parse --git-common-dir 2>/dev/null) || return 1
+    if ! common_dir=$(git rev-parse --git-common-dir 2>/dev/null); then
+      echo "[tbd] Cannot locate this worktree's shared format; check Git and bring this branch up to date." >&2
+      return 1
+    fi
   fi
   if [ -f "$common_dir/tbd/layout.yml" ]; then
-    while IFS= read -r line; do
+    while IFS= read -r line || [ -n "$line" ]; do
       if [[ $line =~ ^tbd_format:[[:space:]]*(f[0-9]+)[[:space:]]*$ ]]; then
-        if [[ \${BASH_REMATCH[1]} > $checkout_format ]]; then
-          tbd config get tbd_format --effective >/dev/null 2>&1 || return 1
-        fi
-        break
+        printf '%s\\n' "\${BASH_REMATCH[1]}"
+        return 0
       fi
     done < "$common_dir/tbd/layout.yml"
+    echo "[tbd] Cannot read the format stamp in $common_dir/tbd/layout.yml; inspect it with a compatible tbd." >&2
+    return 1
+  fi
+  return 0
+}
+
+tbd_launcher_recognizes_layout() {
+  case "$1" in
+    ""|${Object.keys(FORMAT_HISTORY).filter(isCompatibleFormat).join('|')}) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+tbd_local_can_read_repository() {
+  local checkout_format shared_format
+  command -v tbd &> /dev/null || return 1
+  checkout_format=$(tbd config get tbd_format 2>/dev/null) || return 1
+  if ! shared_format=$(tbd_shared_layout_format 2>/dev/null) ||
+    ! tbd_launcher_recognizes_layout "$shared_format" || [[ $shared_format > $checkout_format ]]; then
+    tbd config get tbd_format --effective >/dev/null 2>&1 || return 1
   fi
   return 0
 }
@@ -597,11 +627,25 @@ tbd_fallback_cutoff() {
 # exit status. Read and validate the exact pin first, so a malformed or hand-edited config
 # value never becomes an executable package spec.
 tbd_run_configured_fallback() {
-  local configured_fallback_version cutoff status
+  local configured_fallback_version cutoff status shared_format minimum_version
   if ! configured_fallback_version=$(tbd_configured_fallback_version ".tbd/config.yml"); then
     echo "[tbd] .tbd/config.yml does not contain a valid exact tbd_fallback_version." >&2
     echo "[tbd] Run a current 'tbd setup --auto' to repair the managed launcher." >&2
     return 1
+  fi
+  shared_format=$(tbd_shared_layout_format) || return 1
+  if ! tbd_launcher_recognizes_layout "$shared_format"; then
+    echo "[tbd] This launcher cannot verify fallback support for shared format $shared_format." >&2
+    echo "[tbd] Install a tbd that reads $shared_format or bring this branch up to date with its activation commit." >&2
+    return 1
+  fi
+  if [ "$shared_format" = "${OPEN_KIND_FORMAT}" ]; then
+    minimum_version=${FORMAT_HISTORY[OPEN_KIND_FORMAT].introduced}
+    if ! tbd_version_at_least "$configured_fallback_version" "$minimum_version"; then
+      echo "[tbd] Shared format $shared_format requires get-tbd $minimum_version or newer; this checkout pins get-tbd@$configured_fallback_version." >&2
+      echo "[tbd] Install a compatible tbd locally or bring this branch up to date with the activation commit." >&2
+      return 1
+    fi
   fi
   if ! command -v npx &> /dev/null; then
     if command -v tbd &> /dev/null; then
@@ -2310,6 +2354,103 @@ interface SetupDefaultOptions {
   policies?: string;
 }
 
+interface SetupConfigUpdate {
+  config: Config;
+  migrated: boolean;
+  changes: string[];
+  previousVersion: string;
+  setupVersionChanged: boolean;
+  fallbackVersionChanged: boolean;
+  ghCliChanged: boolean;
+  configChanged: boolean;
+}
+
+/**
+ * Refresh setup metadata without overwriting a concurrent config or format update.
+ * Dry runs and unchanged configs only inspect; every write re-reads config and the
+ * effective shared layout while holding the same writer lock as format activation.
+ */
+export async function refreshSetupConfig(
+  tbdRoot: string,
+  options: { dryRun?: boolean; ghCli?: boolean; allowUnwritableMetadata?: boolean } = {},
+): Promise<SetupConfigUpdate> {
+  const inspect = async () => {
+    const { config, migrated, changes } = await readConfigWithMigration(tbdRoot);
+    const { sharedLayoutPath } = await resolveSharedTbdPaths(tbdRoot);
+    const stamped = stampSetupVersion(config, {
+      effectiveFormat: await readEffectiveFormat(sharedLayoutPath, config),
+      version: VERSION,
+      fallbackVersion: PINNED_NPM_VERSION,
+    });
+    const ghCliChanged = options.ghCli === false && config.settings.use_gh_cli;
+    return {
+      config: ghCliChanged
+        ? { ...stamped, settings: { ...stamped.settings, use_gh_cli: false } }
+        : stamped,
+      migrated,
+      changes,
+      previousVersion: config.tbd_version ?? 'unknown',
+      setupVersionChanged:
+        config.tbd_version !== VERSION || config.tbd_upgrades.at(-1)?.version !== VERSION,
+      fallbackVersionChanged: stamped.tbd_fallback_version !== config.tbd_fallback_version,
+      ghCliChanged,
+      configChanged: stamped !== config || ghCliChanged,
+    };
+  };
+
+  const preview = await inspect();
+  if (options.dryRun || (!preview.migrated && !preview.configChanged)) {
+    return preview;
+  }
+
+  let enteredWriter = false;
+  try {
+    return await withSharedDataSyncLock(tbdRoot, async () => {
+      enteredWriter = true;
+      let update = await inspect();
+      if (update.migrated) {
+        // The lock is already held: prepare directly instead of nesting a context lock.
+        // This preserves migration, shared-layout preparation, and migration notices.
+        await prepareDataSyncContext(tbdRoot);
+        update = { ...(await inspect()), migrated: true, changes: update.changes };
+      }
+      if (update.configChanged) {
+        await writeConfig(tbdRoot, update.config);
+      }
+      return update;
+    });
+  } catch (error) {
+    if (
+      !(error instanceof SharedLockUnwritableError) ||
+      enteredWriter ||
+      !options.allowUnwritableMetadata ||
+      preview.migrated ||
+      options.ghCli === false
+    ) {
+      throw error;
+    }
+    // An explicit AGENTS.md-only refresh can update its checkout-local surface
+    // without optional setup-version/fallback bookkeeping. Never write unlocked,
+    // report skipped metadata as updated, or ignore a pending config migration.
+    const latest = await readConfigWithMigration(tbdRoot);
+    if (latest.migrated) {
+      throw error;
+    }
+    const { sharedLayoutPath } = await resolveSharedTbdPaths(tbdRoot);
+    await readEffectiveFormat(sharedLayoutPath, latest.config);
+    return {
+      config: latest.config,
+      migrated: false,
+      changes: [],
+      previousVersion: latest.config.tbd_version ?? 'unknown',
+      setupVersionChanged: false,
+      fallbackVersionChanged: false,
+      ghCliChanged: false,
+      configChanged: false,
+    };
+  }
+}
+
 /**
  * Default handler for `tbd setup --auto`.
  *
@@ -2343,7 +2484,7 @@ class SetupDefaultHandler extends BaseCommand {
     console.log('');
 
     // Reject flag combinations before anything is initialized or written.
-    resolveSetupRequest(options);
+    const { surfaces } = resolveSetupRequest(options);
 
     // Check if in git repo and resolve to git root
     const inGitRepo = await isInGitRepo(cwd);
@@ -2375,41 +2516,25 @@ class SetupDefaultHandler extends BaseCommand {
     console.log('Checking repository...');
     console.log(`  ${colors.success('✓')} Git repository detected`);
 
-    if (hasTbd) {
-      // Already initialized flow - check for migrations
-      const { config, migrated, changes } = await readConfigWithMigration(projectDir);
-      const previousVersion = config.tbd_version ?? 'unknown';
+    if (hasTbd && options.fromBeads) {
+      // A failed migration may already have initialized tbd or written some records.
+      // Explicit migration retries the import before retiring the still-active source.
+      await this.handleBeadsMigration(projectDir, isAutoMode, options, true);
+    } else if (hasTbd) {
+      const update = await refreshSetupConfig(projectDir, {
+        dryRun: this.ctx.dryRun,
+        ghCli: options.ghCli,
+        allowUnwritableMetadata: surfaces.size === 1 && surfaces.has('agents-md'),
+      });
+      const { config, migrated, changes, setupVersionChanged, ghCliChanged } = update;
       console.log(`  ${colors.success('✓')} tbd initialized (prefix: ${config.display.id_prefix})`);
 
-      // Apply --no-gh-cli flag to config if specified
-      let ghCliChanged = false;
-      if (options.ghCli === false && config.settings.use_gh_cli) {
-        config.settings.use_gh_cli = false;
-        ghCliChanged = true;
-      }
-
-      // Stamp the version that ran this setup: refresh tbd_version and append to the
-      // upgrade history when the version changed (dedupe keeps re-runs quiet). Runs on
-      // every setup, including same-format upgrades where no migration fires.
-      const setupVersionChanged =
-        config.tbd_version !== VERSION || config.tbd_upgrades.at(-1)?.version !== VERSION;
-      const { sharedLayoutPath } = await resolveSharedTbdPaths(projectDir);
-      const stamped = stampSetupVersion(config, {
-        effectiveFormat: await readEffectiveFormat(sharedLayoutPath, config),
-        version: VERSION,
-        fallbackVersion: PINNED_NPM_VERSION,
-      });
-      // The stamp may keep the recorded pin or record one that reads the repository's
-      // format rather than this build's, so compare against what it wrote.
-      const fallbackVersionChanged = stamped.tbd_fallback_version !== config.tbd_fallback_version;
-      const configStamped = stamped !== config;
-
       if (this.ctx.dryRun) {
-        if (migrated || configStamped || ghCliChanged) {
+        if (migrated || update.configChanged) {
           this.output.dryRun('Would update .tbd/config.yml', {
             migrated,
             version: VERSION,
-            fallbackVersion: stamped.tbd_fallback_version,
+            fallbackVersion: config.tbd_fallback_version,
             ghCliChanged,
           });
         }
@@ -2418,35 +2543,28 @@ class SetupDefaultHandler extends BaseCommand {
             console.log(`      ${colors.dim(change)}`);
           }
         }
-      } else if (migrated) {
-        // Initialize the shared common-dir layout under the data-sync lock.
-        // prepareDataSyncContext also persists the migrated config to disk, so
-        // we don't need a separate writeConfig() for the migration itself.
-        await withDataSyncContext(projectDir, { lock: true }, async () => undefined);
-        console.log(`  ${colors.success('✓')} Config migrated to latest format`);
-        for (const change of changes) {
-          console.log(`      ${colors.dim(change)}`);
+      } else {
+        if (migrated) {
+          console.log(`  ${colors.success('✓')} Config migrated to latest format`);
+          for (const change of changes) {
+            console.log(`      ${colors.dim(change)}`);
+          }
         }
-      }
-
-      // Persist the version stamp and any flag changes (e.g., --no-gh-cli) as a single
-      // explicit write. When migrated, this supersedes the data-context write above with
-      // the stamped config (the migration notice has already fired).
-      if (!this.ctx.dryRun && (configStamped || ghCliChanged)) {
-        await writeConfig(projectDir, stamped);
-        if (setupVersionChanged) {
-          console.log(
-            `  ${colors.success('✓')} Recorded tbd setup version ${previousVersion} → ${VERSION}`,
-          );
-          console.log(colors.dim('      Review and commit the generated repository changes.'));
-        } else if (fallbackVersionChanged) {
-          console.log(
-            `  ${colors.success('✓')} Configured exact tbd fallback ${stamped.tbd_fallback_version}`,
-          );
-          console.log(colors.dim('      Review and commit the generated repository changes.'));
-        }
-        if (ghCliChanged) {
-          console.log(`  ${colors.success('✓')} Disabled gh CLI auto-setup`);
+        if (update.configChanged) {
+          if (setupVersionChanged) {
+            console.log(
+              `  ${colors.success('✓')} Recorded tbd setup version ${update.previousVersion} → ${VERSION}`,
+            );
+            console.log(colors.dim('      Review and commit the generated repository changes.'));
+          } else if (update.fallbackVersionChanged) {
+            console.log(
+              `  ${colors.success('✓')} Configured exact tbd fallback ${config.tbd_fallback_version}`,
+            );
+            console.log(colors.dim('      Review and commit the generated repository changes.'));
+          }
+          if (ghCliChanged) {
+            console.log(`  ${colors.success('✓')} Disabled gh CLI auto-setup`);
+          }
         }
       }
 
@@ -2571,6 +2689,7 @@ class SetupDefaultHandler extends BaseCommand {
     cwd: string,
     isAutoMode: boolean,
     options: SetupDefaultOptions,
+    initialized = false,
   ): Promise<void> {
     const colors = this.output.getColors();
 
@@ -2618,7 +2737,14 @@ class SetupDefaultHandler extends BaseCommand {
       );
     }
 
-    // Initialize tbd first
+    const jsonlPath = join(cwd, '.beads', 'issues.jsonl');
+    const format = initialized
+      ? (await previewDataSyncContext(cwd)).config.tbd_format
+      : CURRENT_FORMAT;
+    // Missing is not an empty export. Invalid rows or unsupported kinds must leave
+    // Beads active, without creating a misleading partial tbd installation.
+    const exportSnapshot = await readBeadsImportFile(jsonlPath, format);
+
     if (this.ctx.dryRun) {
       this.output.dryRun('Would initialize tbd', { prefix });
       this.output.dryRun('Would import Beads issues');
@@ -2628,35 +2754,19 @@ class SetupDefaultHandler extends BaseCommand {
       return;
     }
 
-    await this.initializeTbd(cwd, prefix);
+    if (!initialized) {
+      await this.initializeTbd(cwd, prefix);
+    }
 
     // Apply --no-gh-cli flag to newly created config
     if (options.ghCli === false) {
-      const config = await readConfig(cwd);
-      config.settings.use_gh_cli = false;
-      await writeConfig(cwd, config);
+      await refreshSetupConfig(cwd, { ghCli: false });
       console.log(`  ${colors.success('✓')} Disabled gh CLI auto-setup`);
     }
 
     // Import beads issues from the JSONL file
     console.log('Importing from Beads...');
-    const beadsDir = join(cwd, '.beads');
-    const jsonlPath = join(beadsDir, 'issues.jsonl');
-
-    try {
-      await access(jsonlPath);
-      // Import directly from the JSONL file (tbd is already initialized)
-      try {
-        await runImport(this.cmd, jsonlPath, { verbose: true });
-      } catch {
-        console.log(colors.warn('Warning: Some issues may not have imported correctly'));
-      }
-    } catch {
-      console.log(colors.dim('  No issues.jsonl found - skipping import'));
-    }
-
-    // Disable beads
-    await this.disableBeads(cwd);
+    await runImport(this.cmd, jsonlPath, { verbose: true }, exportSnapshot);
 
     console.log('');
     console.log('Configuring integrations...');
@@ -2664,6 +2774,10 @@ class SetupDefaultHandler extends BaseCommand {
     // Configure integrations
     const autoHandler = new SetupAutoHandler(this.cmd);
     await autoHandler.run(cwd);
+
+    // Only retire the source after import, mappings, config, and selected integrations
+    // have all been written successfully. Any failure can be retried with --from-beads.
+    await this.disableBeads(cwd, exportSnapshot.bytes);
 
     console.log('');
     console.log(colors.success('Setup complete!'));
@@ -2745,9 +2859,7 @@ class SetupDefaultHandler extends BaseCommand {
 
     // Apply --no-gh-cli flag to newly created config
     if (options.ghCli === false) {
-      const config = await readConfig(cwd);
-      config.settings.use_gh_cli = false;
-      await writeConfig(cwd, config);
+      await refreshSetupConfig(cwd, { ghCli: false });
       console.log(`  ${colors.success('✓')} Disabled gh CLI auto-setup`);
     }
 
@@ -2900,19 +3012,25 @@ class SetupDefaultHandler extends BaseCommand {
     }
   }
 
-  private async disableBeads(cwd: string): Promise<void> {
+  private async disableBeads(cwd: string, importedContent: Buffer): Promise<void> {
     const colors = this.output.getColors();
 
     // Move .beads to .beads-disabled
     const beadsDir = join(cwd, '.beads');
     const disabledDir = join(cwd, '.beads-disabled');
 
-    try {
-      await rename(beadsDir, disabledDir);
-      console.log(`  ${colors.success('✓')} Disabled beads (moved to .beads-disabled/)`);
-    } catch {
-      console.log(`  ${colors.dim('○')} Could not move .beads directory`);
+    if (await pathExists(disabledDir)) {
+      throw new CLIError(
+        'Cannot disable Beads: .beads-disabled already exists. Preserve or move that archive, then retry setup --from-beads.',
+      );
     }
+    if (!(await readFile(join(beadsDir, 'issues.jsonl'))).equals(importedContent)) {
+      throw new CLIError(
+        'Beads changed during migration and is still active. Stop Beads writes and retry setup --from-beads.',
+      );
+    }
+    await rename(beadsDir, disabledDir);
+    console.log(`  ${colors.success('✓')} Disabled beads (moved to .beads-disabled/)`);
   }
 }
 

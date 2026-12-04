@@ -6,6 +6,7 @@ import { ulid } from 'ulid';
 import { createInterface } from 'node:readline/promises';
 
 import { readConfig, writeConfig } from '../../file/config.js';
+import { withSharedDataSyncLock } from '../../file/common-dir-layout.js';
 import { BaseCommand } from '../lib/base-command.js';
 import { CLIError, requireInit } from '../lib/errors.js';
 import { EXIT_OPERATIONAL_ERROR } from '../lib/exit-codes.js';
@@ -290,17 +291,18 @@ class SetupHandler extends BaseCommand {
     if (Object.keys(chosen).length === 0) {
       return;
     }
-    // Written into config so this is asked once, not once per run. The config is also
-    // the consent: a name recorded here is one tbd may bind and provision against.
-    const config = await readConfig(tbdRoot);
-    const linear = (config.integrations?.[provider] ?? {}) as Record<string, unknown>;
-    const identity = (linear.identity ?? {}) as Record<string, unknown>;
-    identity.state_map = { ...((identity.state_map ?? {}) as object), ...chosen };
-    linear.identity = identity;
-    await writeConfig(tbdRoot, {
-      ...config,
-      integrations: { ...config.integrations, [provider]: linear },
-    } as typeof config);
+    // The recorded name grants consent to provision against that state.
+    await withSharedDataSyncLock(tbdRoot, async () => {
+      const config = await readConfig(tbdRoot);
+      const linear = (config.integrations?.[provider] ?? {}) as Record<string, unknown>;
+      const identity = (linear.identity ?? {}) as Record<string, unknown>;
+      identity.state_map = { ...((identity.state_map ?? {}) as object), ...chosen };
+      linear.identity = identity;
+      await writeConfig(tbdRoot, {
+        ...config,
+        integrations: { ...config.integrations, [provider]: linear },
+      } as typeof config);
+    });
     console.log(`Recorded in integrations.${provider}.identity.state_map.`);
   }
 }

@@ -226,19 +226,69 @@ describeUnlessWindows('common-dir layout via CLI', { timeout: 30000 }, () => {
       expect(await readFile(layoutPath, 'utf-8')).toContain(`tbd_format: ${CURRENT_FORMAT}`);
     });
 
-    it('rewrites a corrupt layout.yml from config on --fix', async () => {
+    it('preserves malformed layout bytes when the format fence cannot be recovered', async () => {
       const layoutPath = join(dir, '.git', 'tbd', 'layout.yml');
-      await writeFile(layoutPath, 'this: is: not: valid: yaml: [\n');
+      const malformed = 'this: is: not: valid: yaml: [\n';
+      await writeFile(layoutPath, malformed);
 
-      // Plain doctor surfaces it as fixable with remediation (not a dead end).
-      const diagnose = runTbd(dir, ['doctor']);
-      expect(diagnose.status).toBe(1);
-      expect(diagnose.stdout + diagnose.stderr).toMatch(/doctor --fix|delete/i);
-
-      const fix = runTbd(dir, ['doctor', '--fix']);
-      expect(fix.status).toBe(0);
-      expect(await readFile(layoutPath, 'utf-8')).toContain(`tbd_format: ${CURRENT_FORMAT}`);
+      for (const args of [['doctor'], ['doctor', '--fix']]) {
+        const result = runTbd(dir, args);
+        expect(result.status).toBe(1);
+        expect(result.stdout + result.stderr).toContain('Cannot safely repair');
+        expect(result.stdout + result.stderr).toContain('Restore a known-good layout.yml backup');
+        expect(await readFile(layoutPath, 'utf-8')).toBe(malformed);
+      }
     });
+
+    it.each(['sync_storage', 'updated_at'])(
+      'repairs invalid %s from an f08 sibling without lowering the f09 fence',
+      async (field) => {
+        const configPath = join(dir, '.tbd', 'config.yml');
+        const oldConfig = await readFile(configPath, 'utf-8');
+        expect(oldConfig).toContain('tbd_format: f08');
+        await gitIn(dir, 'add', '.tbd/config.yml');
+        await gitIn(dir, 'commit', '--allow-empty', '-m', 'record f08 checkout');
+        const sibling = join(dir, 'older-checkout');
+        await gitIn(dir, 'worktree', 'add', '-b', 'older-checkout', sibling);
+
+        // The main checkout activates this clone; the sibling still has f08 config.
+        await writeFile(
+          configPath,
+          oldConfig
+            .replace('tbd_format: f08', 'tbd_format: f09')
+            .replace(/^tbd_fallback_version:.*$/m, 'tbd_fallback_version: 0.13.0'),
+        );
+        const layoutPath = join(dir, '.git', 'tbd', 'layout.yml');
+        const damaged = (await readFile(layoutPath, 'utf-8'))
+          .replace('tbd_format: f08', 'tbd_format: f09')
+          .replace(new RegExp(`^${field}:.*$`, 'm'), `${field}: broken`);
+        await writeFile(layoutPath, damaged);
+
+        const fix = runTbd(sibling, ['doctor', '--fix']);
+        expect(fix.stdout + fix.stderr).toContain('repaired (format f09)');
+        const repaired = await readFile(layoutPath, 'utf-8');
+        expect(repaired).toContain('tbd_format: f09');
+        expect(repaired).not.toContain(`${field}: broken`);
+        expect(await readFile(join(sibling, '.tbd', 'config.yml'), 'utf-8')).toBe(oldConfig);
+        expect(await readFile(configPath, 'utf-8')).toContain('tbd_format: f09');
+      },
+    );
+
+    it.each(['f99', 'unknown-format'])(
+      'preserves an invalid layout carrying the unsupported marker %s',
+      async (format) => {
+        const layoutPath = join(dir, '.git', 'tbd', 'layout.yml');
+        const damaged = (await readFile(layoutPath, 'utf-8'))
+          .replace(`tbd_format: ${CURRENT_FORMAT}`, `tbd_format: ${format}`)
+          .replace('sync_storage: git-common-dir-v1', 'sync_storage: broken');
+        await writeFile(layoutPath, damaged);
+
+        const fix = runTbd(dir, ['doctor', '--fix']);
+        expect(fix.status).toBe(1);
+        expect(fix.stdout + fix.stderr).toContain('Layout left unchanged');
+        expect(await readFile(layoutPath, 'utf-8')).toBe(damaged);
+      },
+    );
 
     it('surfaces future-format layout as needing a newer tbd (no fix attempted)', async () => {
       const layoutPath = join(dir, '.git', 'tbd', 'layout.yml');

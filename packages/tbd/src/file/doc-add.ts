@@ -13,6 +13,7 @@ import { writeFile } from 'atomically';
 import { readFile } from 'node:fs/promises';
 
 import { readConfig, writeConfig } from './config.js';
+import { withSharedDataSyncLock } from './common-dir-layout.js';
 import { verifyDocSource } from './doc-cache-source.js';
 import { fetchWithGhFallback, gitDocRefToRawUrl } from './github-fetch.js';
 import { TBD_DOCS_DIR } from '../lib/paths.js';
@@ -164,25 +165,24 @@ export async function addDoc(tbdRoot: string, options: AddDocOptions): Promise<A
   // Validate content
   validateDocContent(content, cleanName);
 
-  // Write file to .tbd/docs/{subdir}/{name}.md
-  const fullPath = join(tbdRoot, TBD_DOCS_DIR, destPath);
-  await mkdir(dirname(fullPath), { recursive: true });
-  await writeFile(fullPath, content);
-  await verifyDocSource(fullPath, source, content);
+  await withSharedDataSyncLock(tbdRoot, async () => {
+    const config = await readConfig(tbdRoot);
+    const fullPath = join(tbdRoot, TBD_DOCS_DIR, destPath);
+    await mkdir(dirname(fullPath), { recursive: true });
+    await writeFile(fullPath, content);
+    await verifyDocSource(fullPath, source, content);
 
-  // Atomically update config
-  const config = await readConfig(tbdRoot);
-  config.docs_cache ??= DocsCacheSchema.parse({});
-  config.docs_cache.files ??= {};
-  config.docs_cache.files[destPath] = source;
+    config.docs_cache ??= DocsCacheSchema.parse({});
+    config.docs_cache.files ??= {};
+    config.docs_cache.files[destPath] = source;
 
-  // Ensure the lookup_path includes the subdir
-  const lookupDir = `.tbd/docs/${subdir}`;
-  if (!config.docs_cache.lookup_path.includes(lookupDir)) {
-    config.docs_cache.lookup_path.push(lookupDir);
-  }
+    const lookupDir = `.tbd/docs/${subdir}`;
+    if (!config.docs_cache.lookup_path.includes(lookupDir)) {
+      config.docs_cache.lookup_path.push(lookupDir);
+    }
 
-  await writeConfig(tbdRoot, config);
+    await writeConfig(tbdRoot, config);
+  });
 
   return { destPath, source, rawUrl, usedGhCli };
 }

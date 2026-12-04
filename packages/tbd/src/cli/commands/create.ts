@@ -40,7 +40,6 @@ import { applyDependencyWrites, type DependencyWriteOutcome } from '../lib/bulk.
 import { issueNotFoundHint } from '../lib/id-suggestions.js';
 
 interface CreateOptions extends DefinitionOptions {
-  fromFile?: string;
   type?: string;
   priority?: string;
   description?: string;
@@ -60,17 +59,13 @@ class CreateHandler extends BaseCommand {
   async run(title: string | undefined, options: CreateOptions): Promise<void> {
     const tbdRoot = await requireInit();
 
-    // Validate title is provided (unless --from-file)
-    if (!title && !options.fromFile) {
+    if (!title) {
       throw new ValidationError('Title is required. Use: tbd create "Issue title"');
     }
-    const validatedTitle =
-      title === undefined
-        ? undefined
-        : validateIssueTitle(title, {
-            emptyMessage: 'Title is required. Use: tbd create "Issue title"',
-            rejectBlank: true,
-          });
+    const validatedTitle = validateIssueTitle(title, {
+      emptyMessage: 'Title is required. Use: tbd create "Issue title"',
+      rejectBlank: true,
+    });
 
     // Parse and validate options
     const kind = this.parseKind(options.type ?? 'task');
@@ -211,7 +206,7 @@ class CreateHandler extends BaseCommand {
             type: 'is',
             id,
             version: 1,
-            title: validatedTitle!,
+            title: validatedTitle,
             kind,
             status: 'open',
             priority,
@@ -322,7 +317,6 @@ class CreateHandler extends BaseCommand {
 export const createCommand = new Command('create')
   .description('Create a new issue')
   .argument('[title]', 'Issue title')
-  .option('--from-file <path>', 'Create from YAML+Markdown file')
   .option('-t, --type <type>', `Issue type: ${KNOWN_KINDS_TEXT}`, 'task')
   .option('-p, --priority <0-4>', 'Priority (0=critical, 4=lowest)', '2')
   .option('-d, --description <text>', 'Description ("-" reads stdin)')

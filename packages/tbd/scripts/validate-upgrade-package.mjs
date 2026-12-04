@@ -32,6 +32,9 @@
  * against itself and pass no matter what it produced.
  */
 const CANDIDATE_FORMAT = 'f08';
+// Keep the last f08-only client as a refusal baseline even after npm's latest can read f09.
+const LAST_F08_ONLY_RELEASE = '0.12.1';
+const FIRST_F09_RELEASE = '0.13.0';
 
 /**
  * The generated integration format a candidate build stamps into AGENTS.md and the
@@ -341,7 +344,7 @@ async function snapshotIssueData(repository) {
   for (const relativeDir of ['issues', 'mappings']) {
     const directory = join(dataDir, relativeDir);
     for (const filename of (await readdir(directory)).sort()) {
-      snapshot[`${relativeDir}/${filename}`] = await readFile(join(directory, filename), 'utf8');
+      snapshot[`${relativeDir}/${filename}`] = await readFile(join(directory, filename), 'base64');
     }
   }
   return snapshot;
@@ -1360,6 +1363,114 @@ async function validatePreSplitSurfaceRefusal({
   );
 }
 
+/** Exercise a committed opt-in with the published f08 CLI in a separate local clone. */
+async function validateF09Activation({ baseline, candidate, root }) {
+  const label = 'f09-activation';
+  const repository = join(root, label);
+  const clone = join(root, `${label}-clone`);
+  const home = join(root, `${label}-home`);
+  await initializeRepository(repository);
+  await mkdir(home);
+
+  const init = await invokeCli(candidate, repository, home, ['init', '--prefix=qa']);
+  invariant(init.code === 0, `${label}: candidate init failed\n${init.stdout}\n${init.stderr}`);
+  const configPath = join(repository, '.tbd', 'config.yml');
+  invariant(
+    parseYaml(await readFile(configPath, 'utf8')).tbd_format === 'f08',
+    `${label}: expected f08 before opt-in`,
+  );
+  const seed = parseCliJson(
+    await invokeCli(baseline, repository, home, ['create', 'Written on f08', '--json']),
+    `${label}: published f08 create`,
+  );
+  await git(repository, 'add', '--all');
+  await git(repository, 'commit', '-m', 'Record f08 configuration');
+  const f08Commit = await git(repository, 'rev-parse', 'HEAD');
+  const dataWorktree = await worktreeDirectory(repository);
+  await git(dataWorktree, 'add', '--force', '.tbd/data-sync');
+  await git(dataWorktree, 'commit', '-m', 'Record the f08 bead and its mapping');
+  const original = await snapshotIssueData(repository);
+  const seedFile = `issues/${seed.internalId}.md`;
+  invariant(original[seedFile], `${label}: missing published client's seed file`);
+
+  const activation = await invokeCli(candidate, repository, home, [
+    'config',
+    'activate-format',
+    'f09',
+  ]);
+  invariant(
+    activation.code === 0,
+    `${label}: activation failed\n${activation.stdout}\n${activation.stderr}`,
+  );
+  const config = parseYaml(await readFile(configPath, 'utf8'));
+  invariant(
+    config.tbd_format === 'f09' && config.tbd_fallback_version === FIRST_F09_RELEASE,
+    `${label}: activation did not record f09 and its compatible fallback`,
+  );
+  const layout = parseYaml(await readFile(join(dirname(dataWorktree), 'layout.yml'), 'utf8'));
+  invariant(layout.tbd_format === 'f09', `${label}: activation did not stamp the shared layout`);
+  invariant(
+    isDeepStrictEqual(await snapshotIssueData(repository), original),
+    `${label}: activation rewrote f08 data`,
+  );
+  await git(repository, 'commit', '-m', 'Activate f09', '--', '.tbd/config.yml');
+
+  // Give the published client a populated f08 layout, then check out only the committed
+  // activation. The guard must work before any candidate has run in this clone.
+  await run('git', ['clone', repository, clone]);
+  await git(clone, 'config', 'user.name', 'tbd upgrade QA');
+  await git(clone, 'config', 'user.email', 'tbd-upgrade-qa@example.invalid');
+  await git(clone, 'config', 'commit.gpgSign', 'false');
+  await git(clone, 'checkout', '--detach', f08Commit);
+  const pull = await invokeCli(baseline, clone, home, ['sync', '--issues', '--pull']);
+  invariant(pull.code === 0, `${label}: published f08 pull failed\n${pull.stdout}\n${pull.stderr}`);
+  const before = await snapshotIssueData(clone);
+  invariant(before[seedFile] === original[seedFile], `${label}: clone lost the f08 bead`);
+  await git(clone, 'checkout', 'main');
+  const refused = await invokeCli(baseline, clone, home, [
+    'update',
+    seed.id,
+    '--title',
+    'Stale writer',
+  ]);
+  const output = refused.stdout + refused.stderr;
+  invariant(
+    refused.code !== 0 &&
+      output.includes("format 'f09'") &&
+      output.includes(`get-tbd@>=${FIRST_F09_RELEASE}`),
+    `${label}: published writer did not refuse with the required format and upgrade command\n${output}`,
+  );
+  invariant(
+    isDeepStrictEqual(await snapshotIssueData(clone), before),
+    `${label}: refused writer changed issue or mapping bytes`,
+  );
+  invariant(
+    (await repositoryStatus(clone)) === '',
+    `${label}: refused writer changed the checkout`,
+  );
+
+  const decision = parseCliJson(
+    await invokeCli(candidate, clone, home, [
+      'create',
+      'An opted-in decision',
+      '--type=decision',
+      '--json',
+    ]),
+    `${label}: candidate decision create in activated clone`,
+  );
+  const { front } = await readIssueFile(
+    join(await dataSyncDirectory(clone), 'issues', `${decision.internalId}.md`),
+  );
+  invariant(front.kind === 'decision', `${label}: candidate did not persist the f09 kind`);
+  invariant(
+    (await snapshotIssueData(clone))[seedFile] === original[seedFile],
+    `${label}: creating a decision changed the f08 bead`,
+  );
+  console.log(
+    `Packed f09 opt-in passed: ${LAST_F08_ONLY_RELEASE} refused the committed activation`,
+  );
+}
+
 async function validateOldClientConfigRoundTrip({
   baseline,
   baselineVersion,
@@ -1501,6 +1612,169 @@ const BASELINE_DROPS_FROM_LINK_RECORD = ['refinement_state_id', 'refinement_slot
 const BASELINE_DROPS_FROM_BRIDGE_BASE = ['slot'];
 
 /**
+ * Exercise a real repository created by a published f08 client. The pinned source
+ * and sync commits are read from GitHub and never receive writes from this proof.
+ */
+async function validateDownstreamUpgrade(candidate, version, root, baseline) {
+  const { name, source, sync, oldVersion, tag } = baseline;
+  const repo = join(root, name);
+  const home = join(root, `${name}-home`);
+  const remote = `https://github.com/jlevy/${name}.git`;
+  await initializeRepository(repo);
+  await mkdir(home);
+
+  if (tag) {
+    // Flowmark derives its package version from reachable Git tags.
+    await git(
+      repo,
+      'fetch',
+      '--no-tags',
+      remote,
+      source,
+      `refs/tags/${tag.name}:refs/tags/${tag.name}`,
+    );
+    invariant(
+      (await git(repo, 'rev-parse', `${tag.name}^{commit}`)) === tag.sha,
+      `Unexpected ${name} tag`,
+    );
+  } else {
+    await git(repo, 'fetch', '--depth=1', '--no-tags', remote, source);
+  }
+  await git(repo, 'checkout', '--detach', source);
+  await git(repo, 'fetch', '--depth=1', '--no-tags', remote, `${sync}:refs/heads/tbd-sync`);
+  invariant(
+    (await git(repo, 'rev-parse', 'HEAD')) === source,
+    `Unexpected ${name} source revision`,
+  );
+  invariant(
+    (await git(repo, 'rev-parse', 'refs/heads/tbd-sync')) === sync,
+    `Unexpected ${name} sync revision`,
+  );
+
+  const configFile = join(repo, '.tbd', 'config.yml');
+  const before = parseYaml(await readFile(configFile, 'utf8'));
+  invariant(
+    before.tbd_version === oldVersion && before.tbd_format === 'f08',
+    `Unexpected ${name} baseline`,
+  );
+  const first = await invokeCli(candidate, repo, home, ['setup', '--auto']);
+  invariant(first.code === 0, `${name} setup failed\n${first.stdout}\n${first.stderr}`);
+  const after = parseYaml(await readFile(configFile, 'utf8'));
+  invariant(after.tbd_version === version, `${name} did not stamp the packed candidate version`);
+  invariant(after.tbd_format === CANDIDATE_FORMAT, `${name} used an unexpected repository format`);
+  invariant(after.display.id_prefix === before.display.id_prefix, `${name} lost its bead prefix`);
+
+  const list = await invokeCli(candidate, repo, home, ['list', '--all', '--json']);
+  invariant(list.code === 0, `${name} could not read its bead store\n${list.stderr}`);
+  invariant(JSON.parse(list.stdout).length > 0, `${name} bead store is unexpectedly empty`);
+
+  await git(repo, 'add', '-A');
+  const diff = await git(repo, 'diff', '--cached', '--no-ext-diff', '--binary');
+  invariant(diff.length > 0, `${name} setup did not refresh any tracked artifacts`);
+  const repeat = await invokeCli(candidate, repo, home, ['setup', '--auto']);
+  invariant(repeat.code === 0, `${name} repeat setup failed\n${repeat.stdout}\n${repeat.stderr}`);
+  await git(repo, 'add', '-A');
+  invariant(
+    (await git(repo, 'diff', '--cached', '--no-ext-diff', '--binary')) === diff,
+    `${name} repeat setup changed the upgraded tree`,
+  );
+
+  console.log(
+    `${name} ${source} upgraded from ${oldVersion} to packed ${version} (sync ${sync}); repeated setup matched`,
+  );
+  console.log(diff);
+  return repo;
+}
+
+async function validateFlowmarkQuality(repo, root) {
+  const flowmarkBinDir = join(repo, '.venv', 'bin');
+  const env = {
+    ...process.env,
+    UV_CONFIG_FILE: join(repo, 'uv.toml'),
+    UV_EXCLUDE_NEWER: '14 days',
+    UV_PYTHON: '3.12',
+    FLOWMARK_BIN_DIR: flowmarkBinDir,
+  };
+  const opts = { cwd: repo, env };
+  const requirements = join(root, 'flowmark-requirements.txt');
+  const locked = await run(
+    'uv',
+    [
+      'export',
+      '--frozen',
+      '--no-emit-project',
+      '--all-extras',
+      '--all-groups',
+      '--format',
+      'requirements-txt',
+    ],
+    opts,
+  );
+  await writeFile(requirements, locked.stdout);
+  console.log(
+    (
+      await run(
+        'uvx',
+        ['--from', 'pip-audit==2.10.0', 'pip-audit', '--disable-pip', '-r', requirements],
+        opts,
+      )
+    ).stdout,
+  );
+  await run('uv', ['sync', '--locked', '--all-extras', '--all-groups'], opts);
+  env.UV_LOCKED = 'true';
+  console.log(
+    (await run('make', ['lint-check', 'test-conformance', 'test-golden-coverage'], opts)).stdout,
+  );
+  console.log((await run('uv', ['run', 'pytest'], opts)).stdout);
+
+  // Run Flowmark's transcripts with a Tryscript version that contains the Zod fix.
+  // Audit both pinned tools in an isolated prefix before invoking them.
+  const npmTools = join(root, 'flowmark-npm-tools');
+  await mkdir(npmTools);
+  await writeFile(join(npmTools, 'package.json'), '{"private":true}\n');
+  const npmOpts = { cwd: npmTools, env: withoutAmbientNpmConfig() };
+  const npmCutoff = new Date(Date.now() - 14 * 86_400_000).toISOString();
+  await runPackageManager(
+    'npm',
+    [
+      'install',
+      '--ignore-scripts',
+      '--save-exact',
+      `--before=${npmCutoff}`,
+      'tryscript@0.4.0',
+      'skills-ref@0.1.5',
+    ],
+    npmOpts,
+  );
+  console.log(
+    (await runPackageManager('npm', ['audit', '--audit-level=moderate'], npmOpts)).stdout,
+  );
+  const tools = join(npmTools, 'node_modules', '.bin');
+  console.log(
+    (await run(join(tools, 'tryscript'), ['run', 'tests/tryscript/*.tryscript.md'], opts)).stdout,
+  );
+  console.log((await run(join(tools, 'skills-ref'), ['validate', 'skills/flowmark'], opts)).stdout);
+  console.log('Flowmark quality gate passed on the upgraded repository');
+}
+
+async function validateDownstreamReleases(candidate, version, root) {
+  await validateDownstreamUpgrade(candidate, version, root, {
+    name: 'tryscript',
+    source: '469a2b4bec8e3f0dbe17177f3eeeb762588cf606',
+    sync: 'cdd5aaff7f8d891d9ff10a58772d794ee965dc40',
+    oldVersion: '0.10.0',
+  });
+  const flowmark = await validateDownstreamUpgrade(candidate, version, root, {
+    name: 'flowmark',
+    source: '6f2cd16a1eeb23bc0c04fe2d1faedda7cdfb98c7',
+    sync: '3adb537955d2ef20bbf9a625d61eafcdff57eb70',
+    oldVersion: '0.8.1',
+    tag: { name: 'v0.8.0', sha: '7dfd0421d483a42dee29edef999f866b04294720' },
+  });
+  await validateFlowmarkQuality(flowmark, root);
+}
+
+/**
  * f08 contract T2: the published client's own parser and schemas read what we write.
  *
  * Every other scenario drives a published CLI as a process, which proves the commands
@@ -1529,6 +1803,7 @@ const BASELINE_DROPS_FROM_BRIDGE_BASE = ['slot'];
 async function validateOldParserRoundTrip({
   baseline,
   baselineVersion,
+  latestBaseline,
   candidate,
   candidateVersion,
   root,
@@ -1542,12 +1817,23 @@ async function validateOldParserRoundTrip({
   const setup = await invokeCli(candidate, repository, home, ['setup', '--auto', '--prefix=qat']);
   invariant(setup.code === 0, `${label}: candidate setup failed\n${setup.stdout}\n${setup.stderr}`);
 
+  const inlineLf = 'Report\n\n## Notes\n\n---\n\n';
+  const inlineCrlf = '\uFEFF# Review\r\n\r\n## Notes\r\n\r\n';
+  const linkedPath = 'report.md';
+  const linkedBranch = 'qa/report';
+  await writeFile(join(repository, linkedPath), '# Committed report\n');
+  await git(repository, 'add', '--', linkedPath);
+  await git(repository, 'commit', '--message', 'Commit a linked report');
+  await git(repository, 'branch', linkedBranch);
+
   // A description containing the very heading the format uses as a delimiter.
   const trickyCreate = await invokeCli(candidate, repository, home, [
     'create',
     'A description that contains the notes delimiter',
     '--description',
     'Prose before.\n\n## Notes\n\nProse after.',
+    '--definition',
+    inlineLf,
     '--json',
   ]);
   invariant(
@@ -1568,6 +1854,10 @@ async function validateOldParserRoundTrip({
     'A plain bead with no notes at all',
     '--description',
     'Just a description.',
+    '--definition-path',
+    linkedPath,
+    '--definition-branch',
+    linkedBranch,
     '--json',
   ]);
   invariant(plain.code === 0, `${label}: candidate create failed\n${plain.stderr}`);
@@ -1579,6 +1869,8 @@ async function validateOldParserRoundTrip({
     'A bead the candidate put on hold',
     '--description',
     'Body.',
+    '--definition',
+    inlineCrlf,
     '--json',
   ]);
   invariant(held.code === 0, `${label}: candidate create failed\n${held.stderr}`);
@@ -1592,6 +1884,15 @@ async function validateOldParserRoundTrip({
 
   const candidateExports = await import(pathToFileURL(candidate.indexPath).href);
   const baselineExports = await import(pathToFileURL(baseline.indexPath).href);
+  const latestExports = await import(pathToFileURL(latestBaseline.indexPath).href);
+  const expected = new Map([
+    [JSON.parse(trickyCreate.stdout).internalId, { source: 'inline', text: inlineLf }],
+    [
+      JSON.parse(plain.stdout).internalId,
+      { source: 'file', path: linkedPath, branch: linkedBranch },
+    ],
+    [JSON.parse(held.stdout).internalId, { source: 'inline', text: inlineCrlf }],
+  ]);
 
   const issuesDirectory = join(await dataSyncDirectory(repository), 'issues');
   const issueFiles = (await readdir(issuesDirectory)).filter((entry) => entry.endsWith('.md'));
@@ -1600,6 +1901,18 @@ async function validateOldParserRoundTrip({
   for (const file of issueFiles) {
     const text = await readFile(join(issuesDirectory, file), 'utf8');
     const fromCandidate = candidateExports.parseIssue(text);
+    const wantedDefinition = expected.get(fromCandidate.id);
+    invariant(
+      wantedDefinition !== undefined &&
+        isDeepStrictEqual(fromCandidate.definition, wantedDefinition),
+      `${label}: candidate lost or changed the definition on ${file}`,
+    );
+    const fromLatest = latestExports.parseIssue(text);
+    const latestRewrite = candidateExports.parseIssue(latestExports.serializeIssue(fromLatest));
+    invariant(
+      isDeepStrictEqual(latestRewrite.definition, wantedDefinition),
+      `${label}: published ${latestBaseline.manifest.version} changed the definition on ${file}`,
+    );
     const fromBaseline = baselineExports.parseIssue(text);
     invariant(
       isDeepStrictEqual(fromCandidate, fromBaseline),
@@ -1825,13 +2138,10 @@ try {
     candidate,
     candidateVersion,
     expectedBaselineFormat: 'f08',
-    // Releases through 0.11.0 predate the hardened launcher. Every newer same-format
-    // baseline must retain byte-identical scripts, so selecting a current baseline
-    // automatically restores the compatible-patch stability guard.
-    expectManagedScriptChange: releasedAtOrBefore(
-      sameFormatBaseline,
-      LAST_RELEASE_BELOW_CANDIDATE_INTEGRATION_FORMAT,
-    ),
+    // This release adds a guard for fallbacks when a shared layout is newer than
+    // the checkout. Once that guard ships, compatible patch releases should keep
+    // the generated scripts byte-identical again.
+    expectManagedScriptChange: releasedAtOrBefore(sameFormatBaseline, LAST_F08_ONLY_RELEASE),
     // The contract that distinguishes a same-format upgrade from a format bump: the
     // older client must still read a repository this candidate has written. That is
     // what makes an additive release additive, and it is only checkable once a
@@ -1908,6 +2218,25 @@ try {
     root: temporaryDir,
   });
 
+  let f08OnlyPackage = [configRoundTripPackage, sameFormatPackage].find(
+    (pkg) => pkg.manifest.version === LAST_F08_ONLY_RELEASE,
+  );
+  if (!f08OnlyPackage) {
+    const archiveDir = join(temporaryDir, 'f08-only-archive');
+    await mkdir(archiveDir);
+    await packPublished(archiveDir, LAST_F08_ONLY_RELEASE);
+    f08OnlyPackage = await extractPackage(
+      await findOnlyArchive(archiveDir),
+      join(temporaryDir, 'f08-only'),
+      dependencyTree,
+    );
+    invariant(
+      f08OnlyPackage.manifest.version === LAST_F08_ONLY_RELEASE,
+      'Unexpected f08-only baseline version',
+    );
+  }
+  await validateF09Activation({ baseline: f08OnlyPackage, candidate, root: temporaryDir });
+
   // The refusal proof runs against a pinned pre-split release. Reuse an already packed
   // baseline when one happens to be that version; while npm's `latest` is still pre-split
   // that is the config-round-trip package.
@@ -1943,6 +2272,7 @@ try {
   await validateOldParserRoundTrip({
     baseline: sameFormatPackage,
     baselineVersion: sameFormatBaseline,
+    latestBaseline: configRoundTripPackage,
     candidate,
     candidateVersion,
     root: temporaryDir,
@@ -1953,6 +2283,10 @@ try {
     candidate,
     candidateVersion,
   });
+
+  if (process.env.TBD_UPGRADE_DOWNSTREAM === 'true') {
+    await validateDownstreamReleases(candidate, candidateVersion, temporaryDir);
+  }
 
   const sourceStatusAfter = await repositoryStatus(sourceRepoDir);
   invariant(

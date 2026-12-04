@@ -34,8 +34,11 @@ Every session must end with tbd in a clean state:
   Record key decisions in beads by default when operator input or further review is
   likely to matter, even after implementation finishes.
   Keep each decision open when it needs an answer or approval before use.
-  Use `tbd review request <id>` when the answer is ready for sign-off and the user has
-  authorized provisional use by all dependents.
+  Use a task by default.
+  On f09, `tbd decide <id> --answer "…" --propose` records a structured decision’s
+  proposal. Before approving an answer or requesting review on a decision task, check
+  `decisions` in `tbd policy show`. Unanswered means `ask`. Assignment reserves final
+  sign-off for the assignee.
 - Run `tbd sync` and confirm it completed
 
 **Work is not done until pushed, CI passes, and tbd is synced.**
@@ -170,8 +173,9 @@ tbd dep add <tests-id> <feature-id>   # Tests depend on feature
 - `tbd setup --auto --prefix=<name>` - Initialize a fresh repository; never guess the
   prefix
 - `tbd setup --auto` - Refresh an existing tbd repository using its configured prefix
-- `tbd setup --from-beads` - In an uninitialized repository, import
-  `.beads/issues.jsonl` and rename `.beads/` to `.beads-disabled/`; verify the import
+- `tbd setup --from-beads` - Import `.beads/issues.jsonl` and archive `.beads/` only
+  after import succeeds.
+  Rerun the command to resume an interrupted migration
 - `tbd setup --auto --surfaces=<list>` - Generate a comma-separated subset of
   `portable`, `agents-md`, `claude`, `claude-agents`, `codex`, and `codex-agents` (the
   `-agents` surfaces are the tier agent definitions); omission installs all six
@@ -183,7 +187,11 @@ Bare `tbd setup` displays help.
 ## Quick Reference
 
 - **Priority levels**: 0=critical, 1=high, 2=medium (default), 3=low, 4=backlog
-- **Issue types**: task, bug, feature, epic, chore
+- **Issue types**: task, bug, feature, epic, chore.
+  On f09, decision, review and handoff are also available.
+  To opt in, coordinate the client upgrade with the user, run
+  `tbd config activate-format f09` when authorized, and share the config commit before
+  publishing new-kind beads.
 - **Status values**: open, in_progress, blocked, deferred, closed
 - **JSON output**: Data-oriented commands honor `--json`; raw document commands such as
   `readme`, `prime`, `skill`, and `closing` remain text

@@ -92,8 +92,8 @@ describe('config operations', () => {
     };
 
     it('never lowers the fallback pin, which may name the only release that reads the format', () => {
-      // Release B pins Release A (the first to read f09); a later run of Release A's own
-      // setup, whose built-in pin is older, must not put a pre-f09 release back.
+      // Explicit activation records a compatible f09 pin; later setup whose built-in
+      // fallback predates f09 must not restore a release that cannot read it.
       const pinnedAhead = { ...base, tbd_fallback_version: '0.13.0' };
       const stamped = stampSetupVersion(pinnedAhead, {
         version: '0.13.0',
@@ -109,8 +109,7 @@ describe('config operations', () => {
     });
 
     it('replaces a pin that cannot read the format with the earliest release that can', () => {
-      // An f09 repository still pinned to a pre-f09 release (a write-path migration stamps
-      // the format without refreshing the pin), set up again by Release A, whose own
+      // An f09 repository with an obsolete pin is set up again by a build whose
       // built-in pin is pre-f09 too. Keeping either pin leaves doctor's warning in place.
       const stale: Config = { ...base, tbd_format: 'f09', tbd_fallback_version: '0.11.0' };
       const stamped = stampSetupVersion(stale, {

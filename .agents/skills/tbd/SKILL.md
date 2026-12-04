@@ -57,8 +57,9 @@ Setup installs six project surfaces by default: `portable`, `agents-md`, `claude
 those generated agent files; setup still performs initialization, config and format
 migration, and docs refresh.
 Bare `tbd setup` displays help.
-After `--from-beads`, verify the imported state; setup can continue after an import
-warning and moves only `.beads/` to `.beads-disabled/`.
+`--from-beads` requires a readable `.beads/issues.jsonl` and moves `.beads/` to
+`.beads-disabled/` after a successful import.
+If the import fails, fix the reported problem and rerun `tbd setup --from-beads`.
 
 ## Routine Commands
 
@@ -370,8 +371,9 @@ Use `--description - < draft.md` when redirecting input.
 For working notes, use `tbd update <id> --notes-file <path>`.
 
 For a standalone report, use the requested document location.
-When the user asks for a bead, use `--type review` or `--type handoff` on f09. Use
-`--definition-file <path>` or `--definition -` to include the full document, and
+When the user asks for a bead, use `--type review` or `--type handoff` on f09. On f08,
+use a task with the same definition options.
+Use `--definition-file <path>` or `--definition -` to include the full document, and
 `--definition-path <path>` to link a committed file.
 Use `tbd show <id> --definition` to read either form.
 Follow `tbd shortcut agent-handoff` or `tbd shortcut review-code` for the workflow.
@@ -380,17 +382,28 @@ Follow `tbd shortcut agent-handoff` or `tbd shortcut review-code` for the workfl
 
 By default, record a decision in a bead when operator input or further review is likely
 to matter, even if the analysis or implementation can finish first.
-Use a task bead for the decision.
+Use a task by default.
+On f09, `tbd create "<question>" --type decision` creates a structured decision.
+To enable f09, first coordinate the client upgrade with the user.
+Run `tbd config activate-format f09` when authorized, then share the config change
+before publishing any new-kind beads.
 Record the question, what is at stake, the recommendation or tentative answer and
 rationale, and who should decide when known.
 Link any work that needs the answer.
 Record routine implementation choices in the work’s existing notes when useful.
 
 Keep unanswered decisions and proposals that require prior approval open.
-When the answer is ready for sign-off, run `tbd review request <id>`. If other work
-depends on the decision, first verify that the user has authorized provisional use by
-all dependents. The decision stays in the sign-off queue.
-Dependents may proceed once their other blockers clear.
+Check `tbd policy show` before approving an answer.
+With `decisions: ask` (the unanswered default), propose only unless the user authorizes
+approval. `tentative` permits provisional use by all dependents.
+`final` also permits final sign-off on an unassigned decision.
+The named assignee retains final sign-off.
+
+For a task, record the answer in its description or notes.
+Request review with `tbd review request <id>` once provisional use is authorized.
+On f09, `tbd decide <id> --answer "…" --propose` keeps dependents waiting, `--tentative`
+releases them for provisional use, and omitting both flags records final approval and
+closes the decision.
 Close completed implementation separately when its own acceptance criteria are met.
 Use `tbd list --review pending` for the sign-off queue.
 When rejecting an outcome, inspect the reported dependents and record any rework they
@@ -587,7 +600,7 @@ Everything else is routed by what the change touches.*
 | Name | Description |
 | --- | --- |
 | agent-model-tiers | Provider-neutral model tiers for delegated agent work. Defines the strong, moderate, and fast tiers by model rank and reasoning level within the agent’s own provider, the work each tier does, rules for choosing a model and level on any platform, how the generated tier agent definitions set a reasoning level, and dated model suggestions. Load when delegating to sub-agents or choosing a model and reasoning level for a task. |
-| agent-policy-grants | The single definition of the eight agent policies a project can grant (github-workflows, github-editing, github-merge, github-stacked-prs, subagents, pr-review-requirements, linear, pr-delivery)—each policy’s values, recommendation, and coverage; delivering requested work as a PR without asking; the grammar for custom values; the recommended set; answered versus unanswered policies; where grants come from and which source wins; the exact policy block in AGENTS.md; how grants are recorded; and the questions the setup process asks. Load before a GitHub mutation, opening a PR for requested work, a merge, a delegation to sub-agents, a Linear sync, or the setup process. |
+| agent-policy-grants | The single definition of the agent policies a project can grant (github-workflows, github-editing, github-merge, github-stacked-prs, subagents, pr-review-requirements, linear, pr-delivery, decisions)—each policy’s values, recommendation, and coverage; delivering requested work as a PR without asking; the grammar for custom values; the recommended set; answered versus unanswered policies; where grants come from and which source wins; the exact policy block in AGENTS.md; how grants are recorded; and the questions the setup process asks. Load before a GitHub mutation, opening a PR for requested work, a merge, a delegation to sub-agents, approval of a decision, a Linear sync, or the setup process. |
 | agent-run-operations-rules | Launching, monitoring, and diagnosing long agent and batch runs—pinned launch checkouts, one scheduler per host budget, host-first diagnosis of slowness, validating a metric before reporting it, reading the prompt before blaming a model, same-configuration baselines, delegated-agent hygiene, and partial failure shown at its real scale. Load when running or reporting on multi-agent or batch workloads. |
 | backward-compatibility-rules | Guidelines for maintaining backward compatibility only for real consumers and data from released versions |
 | ci-and-gates-rules | How to wire a quality gate that actually holds—one entry point in two modes, thin workflows backed by tested project-native programs, negative probes, platform and feature coverage, packaged-artifact evidence, performance-only caches, superseded-run cancellation, measured job timeouts, and least-privilege job authority |

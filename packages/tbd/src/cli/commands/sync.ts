@@ -25,6 +25,7 @@ import {
   resolveBridgeConflicts,
   pushWithRetry,
   ensureWorktreeAttachedToBranch,
+  assertNoUnfinishedMerge,
   checkRemoteBranchHealth,
   ensureDataSyncMergeAttributes,
   type ConflictEntry,
@@ -289,6 +290,7 @@ class SyncHandler extends BaseCommand {
               this.worktreePath = sharedPaths.sharedWorktreePath;
               this.syncBranch = config.sync.branch;
               this.config = config;
+              await assertNoUnfinishedMerge(this.worktreePath);
 
               const syncBranch = config.sync.branch;
               const remote = config.sync.remote;
@@ -381,6 +383,7 @@ class SyncHandler extends BaseCommand {
         const inert = !posture.runs || integrationsInert(preConfig);
         if (!inert) {
           await withDataSyncContext(tbdRoot, { lock: true }, async (context) => {
+            await assertNoUnfinishedMerge(context.sharedPaths.sharedWorktreePath);
             attempted.push('integrations');
             const integrationContext = {
               tbdRoot,
@@ -897,6 +900,7 @@ class SyncHandler extends BaseCommand {
     const worktreePath = this.worktreePath;
 
     try {
+      await assertNoUnfinishedMerge(worktreePath);
       // Ensure worktree is attached to sync branch (repair old tbd repos)
       await ensureWorktreeAttachedToBranch(worktreePath, this.syncBranch);
 
@@ -1163,7 +1167,18 @@ class SyncHandler extends BaseCommand {
           );
         }
       }
-    } catch {
+    } catch (error) {
+      const mergeRef = await git(
+        '-C',
+        worktreePath,
+        'rev-parse',
+        '--quiet',
+        '--verify',
+        'MERGE_HEAD',
+      ).catch(() => '');
+      if (!mergeRef) {
+        throw new SyncError(`Could not merge ${remote}/${syncBranch}: ${(error as Error).message}`);
+      }
       // Merge conflict - try to resolve at file level
       this.output.info(`Merge conflict, attempting file-level resolution`);
 
@@ -1307,9 +1322,10 @@ class SyncHandler extends BaseCommand {
 
       try {
         await gitCommit(worktreePath, '--no-verify', '-m', 'tbd sync: resolved merge conflicts');
-      } catch {
-        // May fail if no conflicts needed resolving
-        this.output.debug('No merge commit needed (conflicts already resolved)');
+      } catch (error) {
+        throw new SyncError(
+          `Could not commit the resolved sync merge in ${worktreePath}: ${(error as Error).message}`,
+        );
       }
     }
 

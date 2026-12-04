@@ -16,12 +16,17 @@ import { BaseCommand } from '../lib/base-command.js';
 import { requireInit } from '../lib/errors.js';
 import { EXIT_OPERATIONAL_ERROR } from '../lib/exit-codes.js';
 import { listIssues, type InvalidIssueFile } from '../../file/storage.js';
-import { droppedConfigKeys, IncompatibleFormatError, readConfig } from '../../file/config.js';
+import {
+  droppedConfigKeys,
+  IncompatibleFormatError,
+  readConfig,
+  readConfigWithMigration,
+} from '../../file/config.js';
 import { resolveEffectiveDocs } from '../../file/doc-sync.js';
 import { withoutUnavailableDocRows } from '../../file/doc-cache.js';
 import { prepareDataSyncContext, withDataSyncContext } from '../lib/data-context.js';
 import { applyDependencyWrites } from '../lib/bulk.js';
-import type { Config, Issue, IssueStatusType } from '../../lib/types.js';
+import type { CommonDirLayout, Config, Issue, IssueStatusType } from '../../lib/types.js';
 import {
   isCommonDirOutsideProject,
   resolveSharedTbdPaths,
@@ -80,11 +85,16 @@ import {
   isLayoutUpgradeable,
   readEffectiveFormat,
   readCommonDirLayout,
+  recoverCommonDirLayoutFormat,
   validateCommonDirLayout,
   withSharedDataSyncLock,
   writeCommonDirLayout,
 } from '../../file/common-dir-layout.js';
-import { isCompatibleFormat, versionReadsFormat } from '../../lib/tbd-format.js';
+import {
+  isCompatibleFormat,
+  isFormatCompatibleWithSupported,
+  versionReadsFormat,
+} from '../../lib/tbd-format.js';
 import { type DiagnosticResult, renderDiagnostics } from '../lib/diagnostics.js';
 import { VERSION } from '../lib/version.js';
 import { now } from '../../utils/time-utils.js';
@@ -926,6 +936,51 @@ interface OrphanRepairOutcome {
    * different moments of the store.
    */
   invalidIssueFiles: InvalidIssueFile[];
+}
+
+/** Repair from the latest locked state, retaining any readable shared format fence. */
+export async function repairDoctorCommonDirLayout(tbdRoot: string): Promise<{
+  config: Config;
+  layout: CommonDirLayout | null;
+  changed: boolean;
+}> {
+  return withSharedDataSyncLock(tbdRoot, async () => {
+    const { config, migrated } = await readConfigWithMigration(tbdRoot);
+    const sharedPaths = await resolveSharedTbdPaths(tbdRoot);
+    let layout: CommonDirLayout | null;
+    let changed = false;
+    try {
+      layout = await readCommonDirLayout(sharedPaths.sharedLayoutPath);
+    } catch {
+      // Strict validation can fail solely because storage, timestamps, or another
+      // field is damaged. Recover the fence independently before replacing them.
+      const format = recoverCommonDirLayoutFormat(
+        await readFile(sharedPaths.sharedLayoutPath, 'utf-8'),
+      );
+      const repairFormat = isFormatCompatibleWithSupported(config.tbd_format, format)
+        ? format
+        : config.tbd_format;
+      layout = await writeCommonDirLayout(sharedPaths, { ...config, tbd_format: repairFormat });
+      changed = true;
+    }
+    if (!layout) {
+      return { config, layout, changed };
+    }
+    // Also rejects a future marker installed by a writer that won the lock first.
+    // Upgradeable layouts must go through the full config + layout migration.
+    if (!isLayoutUpgradeable(layout, config)) {
+      validateCommonDirLayout(layout, config);
+    }
+    if (migrated || isLayoutUpgradeable(layout, config)) {
+      const { config: migratedConfig } = await prepareDataSyncContext(tbdRoot);
+      return {
+        config: migratedConfig,
+        layout: await readCommonDirLayout(sharedPaths.sharedLayoutPath),
+        changed: true,
+      };
+    }
+    return { config, layout, changed };
+  });
 }
 
 class DoctorHandler extends BaseCommand {
@@ -2678,8 +2733,8 @@ class DoctorHandler extends BaseCommand {
   /**
    * Check $GIT_COMMON_DIR/tbd/layout.yml against the checkout config.
    *
-   * Reports missing (initialized on next mutating command), mismatched (rewrite
-   * from config under --fix), or future-format (requires newer tbd, no fix).
+   * Reports missing (initialized on next mutating command), damaged (repair while
+   * preserving the format fence), or future-format (requires newer tbd, no fix).
    *
    * See: plan-2026-05-17-shared-common-dir-sync-worktree.md §Format And Layout
    * Versioning.
@@ -2694,19 +2749,20 @@ class DoctorHandler extends BaseCommand {
     try {
       layout = await readCommonDirLayout(layoutPath);
     } catch (error) {
-      // A corrupt/unparseable layout is machine-local and regenerable from the
-      // config; make it fixable rather than a dead-end error.
-      if (fix && !this.checkDryRun('Rewrite corrupt common-dir layout from config')) {
-        const configRef = this.config;
-        await withSharedDataSyncLock(this.cwd, async () =>
-          writeCommonDirLayout(sharedPaths, configRef),
-        );
+      // Only a readable, recognized marker proves a safe floor for repair.
+      // Malformed YAML or an unknown marker stays untouched, even with --fix.
+      try {
+        recoverCommonDirLayoutFormat(await readFile(layoutPath, 'utf-8'));
+      } catch (fenceError) {
         return {
           name: 'Common-dir layout',
-          status: 'ok',
-          message: 'rewritten from config (was unreadable)',
+          status: 'error',
+          message: fenceError instanceof Error ? fenceError.message : String(fenceError),
           path: layoutPath,
         };
+      }
+      if (fix && !this.checkDryRun('Repair common-dir layout without lowering its format')) {
+        return this.repairCommonDirLayout();
       }
       return {
         name: 'Common-dir layout',
@@ -2714,7 +2770,7 @@ class DoctorHandler extends BaseCommand {
         message: error instanceof Error ? error.message : String(error),
         path: layoutPath,
         fixable: true,
-        suggestion: `Run: tbd doctor --fix (rewrites it from config), or delete ${layoutPath}`,
+        suggestion: 'Run: tbd doctor --fix (preserves the shared format fence)',
       };
     }
     if (!layout) {
@@ -2744,13 +2800,7 @@ class DoctorHandler extends BaseCommand {
     // repo and lock out older clients with nothing to commit.
     if (isLayoutUpgradeable(layout, this.config)) {
       if (fix && !this.checkDryRun('Apply pending format migration')) {
-        await withSharedDataSyncLock(this.cwd, () => prepareDataSyncContext(this.cwd));
-        return {
-          name: 'Common-dir layout',
-          status: 'ok',
-          message: `format migration applied (${layout.tbd_format} → ${this.config.tbd_format})`,
-          path: layoutPath,
-        };
+        return this.repairCommonDirLayout();
       }
       return {
         name: 'Common-dir layout',
@@ -2770,16 +2820,7 @@ class DoctorHandler extends BaseCommand {
         throw error;
       }
       if (fix && !this.checkDryRun('Repair common-dir layout')) {
-        const configRef = this.config;
-        await withSharedDataSyncLock(this.cwd, async () =>
-          writeCommonDirLayout(sharedPaths, configRef, layout),
-        );
-        return {
-          name: 'Common-dir layout',
-          status: 'ok',
-          message: 'rewritten from config',
-          path: layoutPath,
-        };
+        return this.repairCommonDirLayout();
       }
       return {
         name: 'Common-dir layout',
@@ -2790,6 +2831,21 @@ class DoctorHandler extends BaseCommand {
         suggestion: 'Run: tbd doctor --fix',
       };
     }
+  }
+
+  private async repairCommonDirLayout(): Promise<DiagnosticResult> {
+    const { config, layout, changed } = await repairDoctorCommonDirLayout(this.cwd);
+    this.config = config;
+    return {
+      name: 'Common-dir layout',
+      status: 'ok',
+      message: !layout
+        ? 'not initialized yet (created on first sync)'
+        : changed
+          ? `repaired (format ${layout.tbd_format})`
+          : 'already valid',
+      path: (await resolveSharedTbdPaths(this.cwd)).sharedLayoutPath,
+    };
   }
 
   /**

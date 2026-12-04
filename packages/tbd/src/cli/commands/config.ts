@@ -7,23 +7,31 @@
 import { Command } from 'commander';
 
 import { BaseCommand } from '../lib/base-command.js';
-import { requireInit, NotInitializedError, ValidationError } from '../lib/errors.js';
-import { readConfig, writeConfig } from '../../file/config.js';
-import { readEffectiveFormat } from '../../file/common-dir-layout.js';
+import { requireInit, ValidationError } from '../lib/errors.js';
+import { readConfig, readConfigWithMigration, writeConfig } from '../../file/config.js';
+import {
+  assertSharedDataSyncLockWritable,
+  isLayoutUpgradeable,
+  readCommonDirLayout,
+  readEffectiveFormat,
+  validateCommonDirLayout,
+  withSharedDataSyncLock,
+  writeCommonDirLayout,
+} from '../../file/common-dir-layout.js';
+import { ConfigSchema } from '../../lib/schemas.js';
+import {
+  earliestVersionReading,
+  OPEN_KIND_FORMAT,
+  versionReadsFormat,
+} from '../../lib/tbd-format.js';
 import { resolveSharedTbdPaths } from '../../lib/paths.js';
-import type { Config } from '../../lib/types.js';
 
 // Show config
 class ConfigShowHandler extends BaseCommand {
   async run(): Promise<void> {
     const tbdRoot = await requireInit();
 
-    let config: Config;
-    try {
-      config = await readConfig(tbdRoot);
-    } catch {
-      throw new NotInitializedError('No configuration found. Run `tbd init` first.');
-    }
+    const config = await readConfig(tbdRoot);
 
     this.output.data(config, () => {
       // Output as YAML format
@@ -53,32 +61,43 @@ class ConfigSetHandler extends BaseCommand {
   async run(key: string, value: string): Promise<void> {
     const tbdRoot = await requireInit();
 
-    let config: Config;
-    try {
-      config = await readConfig(tbdRoot);
-    } catch {
-      throw new NotInitializedError('No configuration found. Run `tbd init` first.');
+    // These fields form the compatibility fence and must advance together with the
+    // shared layout. Ordinary config edits must never bypass explicit activation.
+    if (['tbd_format', 'tbd_fallback_version'].includes(key.split('.')[0]!)) {
+      throw new ValidationError(
+        `${key} is managed by setup and format activation. Use ` +
+          `\`tbd config activate-format ${OPEN_KIND_FORMAT}\` to activate the format.`,
+      );
     }
 
-    if (this.checkDryRun('Would set config', { key, value })) {
-      return;
-    }
-
-    // Parse the key path and set value
-    const keys = key.split('.');
-    const parsedValue = this.parseValue(value);
-
-    try {
-      this.setNestedValue(config, keys, parsedValue);
-    } catch {
-      throw new ValidationError(`Invalid key: ${key}`);
-    }
+    const setValue = async (): Promise<void> => {
+      // Read inside the same lock used by activation and setup, so a settings edit
+      // cannot restore a stale format or fallback after waiting for another writer.
+      const config = await readConfig(tbdRoot);
+      try {
+        this.setNestedValue(config, key.split('.'), this.parseValue(value));
+      } catch {
+        throw new ValidationError(`Invalid key: ${key}`);
+      }
+      const validated = ConfigSchema.parse(config);
+      if (this.checkDryRun('Would set config', { key, value })) {
+        return;
+      }
+      await writeConfig(tbdRoot, validated);
+    };
 
     await this.execute(async () => {
-      await writeConfig(tbdRoot, config);
+      if (this.ctx.dryRun) {
+        await assertSharedDataSyncLockWritable(tbdRoot);
+        await setValue();
+      } else {
+        await withSharedDataSyncLock(tbdRoot, setValue);
+      }
     }, 'Failed to write config');
 
-    this.output.success(`Set ${key} = ${value}`);
+    if (!this.ctx.dryRun) {
+      this.output.success(`Set ${key} = ${value}`);
+    }
   }
 
   private parseValue(value: string): unknown {
@@ -102,16 +121,119 @@ class ConfigSetHandler extends BaseCommand {
     let current = obj;
     for (let i = 0; i < keys.length - 1; i++) {
       const key = keys[i]!;
-      if (typeof current[key] !== 'object' || current[key] === null) {
+      if (
+        !Object.hasOwn(current, key) ||
+        typeof current[key] !== 'object' ||
+        current[key] === null
+      ) {
         throw new Error(`Invalid path: ${keys.slice(0, i + 1).join('.')}`);
       }
       current = current[key] as Record<string, unknown>;
     }
     const lastKey = keys[keys.length - 1]!;
-    if (!(lastKey in current)) {
+    if (!Object.hasOwn(current, lastKey)) {
       throw new Error(`Unknown key: ${keys.join('.')}`);
     }
     current[lastKey] = value;
+  }
+}
+
+// Explicitly activate the readable format without changing the ordinary setup target.
+class ConfigActivateFormatHandler extends BaseCommand {
+  async run(format: string): Promise<void> {
+    if (format !== OPEN_KIND_FORMAT) {
+      throw new ValidationError(
+        `Only ${OPEN_KIND_FORMAT} can be activated. Use \`tbd config activate-format ${OPEN_KIND_FORMAT}\`.`,
+      );
+    }
+    const tbdRoot = await requireInit();
+    const minimumVersion = earliestVersionReading(format);
+    if (minimumVersion === undefined) {
+      throw new ValidationError(`No compatible release is recorded for format ${format}`);
+    }
+
+    const activate = async () => {
+      // Both reads happen under the shared writer lock on a real run. The original
+      // on-disk format matters: readConfig migrates old configs in memory, but this
+      // command must not silently combine ordinary migration with explicit activation.
+      const { config, fromFormat } = await readConfigWithMigration(tbdRoot);
+      if (fromFormat !== 'f08' && fromFormat !== OPEN_KIND_FORMAT) {
+        throw new ValidationError(
+          `Format activation requires an initialized f08 or ${OPEN_KIND_FORMAT} repository; ` +
+            `found ${fromFormat ?? 'an unversioned config'}. Run \`tbd setup --auto\` first.`,
+        );
+      }
+      const paths = await resolveSharedTbdPaths(tbdRoot);
+      const layout = await readCommonDirLayout(paths.sharedLayoutPath);
+      if (layout) {
+        // A tracked f09 config can arrive in a clone whose layout still says f08.
+        // Other legacy layouts require ordinary setup before this metadata-only step.
+        if (isLayoutUpgradeable(layout, config) && layout.tbd_format === 'f08') {
+          validateCommonDirLayout(layout, { ...config, tbd_format: 'f08' });
+        } else {
+          validateCommonDirLayout(layout, config);
+        }
+      }
+
+      const recordedFallback = config.tbd_fallback_version;
+      // A prerelease may predate the compatible code even when the numbers match.
+      const fallbackVersion =
+        recordedFallback &&
+        !recordedFallback.includes('-') &&
+        versionReadsFormat(recordedFallback, format)
+          ? recordedFallback
+          : minimumVersion;
+      const nextConfig = {
+        ...config,
+        tbd_format: format,
+        tbd_fallback_version: fallbackVersion,
+      };
+      const configChanged =
+        config.tbd_format !== format || config.tbd_fallback_version !== fallbackVersion;
+      const layoutChanged = layout?.tbd_format !== format;
+      if (!this.ctx.dryRun) {
+        // Fence this clone first. If the config write fails, the older checkout stays
+        // author-fenced and re-running activation completes the interrupted transition.
+        if (layoutChanged) {
+          await writeCommonDirLayout(paths, nextConfig, layout);
+        }
+        if (configChanged) {
+          await writeConfig(tbdRoot, nextConfig);
+        }
+      }
+      return {
+        format,
+        minimumVersion,
+        fallbackVersion,
+        changed: configChanged || layoutChanged,
+        dryRun: this.ctx.dryRun,
+      };
+    };
+
+    const result = await this.execute(async () => {
+      if (this.ctx.dryRun) {
+        await assertSharedDataSyncLockWritable(tbdRoot);
+        return activate();
+      }
+      return withSharedDataSyncLock(tbdRoot, activate);
+    }, 'Failed to activate repository format');
+    const nextSteps = [
+      `Upgrade people, agents, and CI using this repository to get-tbd ${minimumVersion} or newer.`,
+      'Commit and share .tbd/config.yml before publishing beads with new kinds.',
+      `Old branches with f08 configs remain author-fenced; run \`tbd config activate-format ${format}\` there before authoring new kinds.`,
+      'Returning to an old branch does not remove this clone’s format fence; older clients must upgrade.',
+      'Automatic fallback requires its exact release to be published and at least 14 days old. ' +
+        'Use an installed compatible CLI, wait for the cool-off, or obtain an explicit supply-chain exception.',
+    ];
+    this.output.data({ ...result, nextSteps }, () => {
+      const action = result.dryRun ? 'Would activate' : result.changed ? 'Activated' : 'Already on';
+      console.log(`${action} repository format ${format}.`);
+      console.log(`Minimum compatible CLI: get-tbd ${minimumVersion}.`);
+      console.log(`Launcher fallback: get-tbd ${result.fallbackVersion}.`);
+      for (const step of nextSteps) {
+        console.log(step);
+      }
+    });
   }
 }
 
@@ -120,12 +242,7 @@ class ConfigGetHandler extends BaseCommand {
   async run(key: string, effective: boolean): Promise<void> {
     const tbdRoot = await requireInit();
 
-    let config: Config;
-    try {
-      config = await readConfig(tbdRoot);
-    } catch {
-      throw new NotInitializedError('No configuration found. Run `tbd init` first.');
-    }
+    const config = await readConfig(tbdRoot);
 
     if (effective && key !== 'tbd_format') {
       throw new ValidationError('--effective requires the tbd_format key');
@@ -175,8 +292,17 @@ const getConfigCommand = new Command('get')
     await handler.run(key, options.effective === true);
   });
 
+const activateFormatCommand = new Command('activate-format')
+  .description('Explicitly activate repository format f09')
+  .argument('<format>', 'Repository format to activate (f09)')
+  .action(async (format, _options, command) => {
+    const handler = new ConfigActivateFormatHandler(command);
+    await handler.run(format);
+  });
+
 export const configCommand = new Command('config')
   .description('Manage configuration')
   .addCommand(showConfigCommand)
   .addCommand(setConfigCommand)
-  .addCommand(getConfigCommand);
+  .addCommand(getConfigCommand)
+  .addCommand(activateFormatCommand);

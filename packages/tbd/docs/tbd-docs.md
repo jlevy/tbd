@@ -165,8 +165,9 @@ open → in_progress → closed
 open or in_progress work can also be held (blocked, paused) or deferred.
 ```
 
-`review: pending` keeps the bead open while releasing the work it blocks; see
-[review](#review).
+`review: pending` keeps the bead open and releases the work it blocks.
+For a structured decision, the approval must match the current answer.
+See [review](#review) and [decide](#decide).
 
 ## Commands
 
@@ -271,7 +272,7 @@ tbd create "Review OAuth" --assignee=alice --delegate=review-agent
 
 Options:
 - `--type <type>` - Issue type (default: task).
-  The review and handoff types require f09.
+  The `decision`, `review`, and `handoff` kinds require f09.
 - `--priority <0-4>` - Priority: 0=critical, 1=high, 2=medium, 3=low, 4=backlog
   (default: 2)
 - `--description <text>` - Issue description.
@@ -297,8 +298,9 @@ Options:
   fully wired instead of needing follow-up `dep add` calls
 - `--label <label>` - Add label (can repeat)
 
-The help lists `create --from-file`, but YAML creation is unimplemented.
-Use `--description-file` or `--definition-file` for a Markdown draft.
+Use `--description-file` or `--definition-file` to create a bead from local Markdown.
+Use `tbd update <id> --from-file <path>` to edit an existing bead from YAML+Markdown, or
+`tbd import <file>` to import Beads JSONL.
 
 ### list
 
@@ -332,7 +334,7 @@ tbd list --json | jq '.[].title'
 Options:
 - `--status <status>` - Filter: open, in_progress, blocked, deferred, closed
 - `--all` - Include closed issues
-- `--type <type>` - Filter: bug, feature, task, epic, chore
+- `--type <type>` - Filter by kind, such as `task`, `decision`, `review`, or `handoff`
 - `--priority <0-4>` - Filter by priority
 - `--assignee <name>` - Filter by assignee
 - `--label <label>` - Filter by label (repeatable, AND logic)
@@ -495,6 +497,7 @@ Options:
 - `--reason-file <path>` - Read the close reason from a file (`-` reads stdin)
 - `--as <resolution>` - `completed`, `canceled`, or `duplicate`; ordinary close omits
   the stored value and reads as completed
+- `--answer <text>` - Approve the answer and complete one decision.
 - `--duplicate-of <id>` - Required with `--as duplicate`
 - `--ignore-missing` - Skip unknown IDs instead of failing the batch
 
@@ -571,7 +574,8 @@ tbd list --review=pending                            # The review queue
 - **request:** Sets `review: pending` and `status: in_progress`, and records
   `started_at` if it is unset.
   An ordinary blocker in review releases its outgoing `blocks` edges.
-  A decision needs a current answer and matching approval before it releases.
+  For one decision, `tbd review request <id> --answer <text>` records and approves the
+  answer for provisional use.
   `tbd ready` offers each dependent when it meets the other readiness conditions.
   The bead itself joins the sign-off queue.
 - **accept:** Clears `review` and closes the bead as completed.
@@ -591,24 +595,8 @@ outgoing `blocks` edges.
 Repair missing or unreadable records on that path before retrying.
 A leaf rejection needs only the selected record.
 
-Record key decisions in beads when operator input or further review is likely to matter,
-even when implementation is complete.
-Use a `decision` bead on f09 or a task on f08. A public interface or a costly migration
-may need that record.
-Routine local choices can stay in the implementation bead’s notes.
-Record the question, what is at stake, the recommended or tentative answer, its
-rationale, and the reviewer when known.
-Link any work that needs the answer.
-
-Keep the decision open when it still needs an answer or approval before use.
-Use `tbd review request` when a tentative answer is ready for sign-off and the user has
-authorized provisional use by all dependents.
-The decision stays in the sign-off queue.
-Dependents may proceed once their other blockers clear.
-A decision with no dependents can enter review as soon as its answer is ready for
-sign-off. A task that requires final sign-off keeps a separate open approval blocker if
-other work may proceed provisionally.
-GitHub PR review uses `tbd shortcut pr-review-workflows`.
+GitHub PR review uses `tbd shortcut pr-review-workflows`. For decisions awaiting
+sign-off, see [decide](#decide).
 
 Older f08 clients preserve the field on ordinary edits without understanding review.
 Use a review-aware client to close or reopen a bead with review history.
@@ -618,6 +606,40 @@ Sync orders competing review transitions by their own timestamps.
 Later unrelated edits leave the original sign-off order intact.
 When an offline workspace contains conflicting review outcomes without enough evidence
 to order them, sync keeps dependent work blocked and lists the conflict in the attic.
+
+### decide
+
+Record a key question in a bead when its answer needs operator input or review.
+Include the options, rationale and accountable decider, and link work that depends on
+the answer. On an f09 repository, create a structured decision and choose the transition
+you intend:
+
+```bash
+tbd create "Which file format should clients write?" --type decision
+tbd decide proj-choice --answer "Use JSONL" --propose     # Record a proposal; dependents wait
+tbd decide proj-choice --answer "Use JSONL" --tentative   # Allow provisional use and request review
+tbd decide proj-choice --answer "Use JSONL"               # Approve as final and close
+```
+
+Choose `--propose` for an answer that needs approval before use.
+`--tentative` allows all dependents to use the answer while final sign-off is pending.
+A final answer can also take `--reason <text>`. `tbd show <id>` displays the answer and
+decision state. `tbd list --type decision --all` includes completed decisions.
+To replace a tentative answer with a new proposal, reject the pending review before
+proposing again. Reopen a closed decision before changing its answer.
+
+Before an agent approves an answer, check `tbd policy show`. The `decisions` policy
+defaults to `ask` (propose only), `tentative` permits provisional use, and `final`
+permits final sign-off on an unassigned decision.
+Assignment reserves final sign-off for the assignee.
+The user can authorize a particular action for the current task.
+
+New and automatically migrated repositories use f08 by default.
+Use an ordinary task there: put the proposal in its description or notes and leave it
+open while approval is needed.
+Run `tbd review request <id>` only with authority for provisional use by all dependents.
+A dependent that requires final sign-off needs a separate open approval blocker if other
+work can proceed provisionally.
 
 ### Bulk operations and the output contract
 
@@ -1280,7 +1302,7 @@ Common config keys:
 
 Show and record agent policy grants: the user’s standing consent for classes of agent
 actions (GitHub workflows and editing, merging, stacked PRs, sub-agents, PR review
-requirements, PR delivery, and Linear sync).
+requirements, PR delivery, decision approvals, and Linear sync).
 These are **user-settable preferences**, not hardcoded yes/no behavior.
 The policies, their values, and the block syntax are defined in
 `tbd guidelines agent-policy-grants`.
@@ -1304,6 +1326,7 @@ requirement. When a write leaves `autonomous` without that grant, `grant`, `revo
 ```bash
 tbd policy                                  # Same as `tbd policy show`
 tbd policy show                             # Answered and unanswered policies
+tbd policy set decisions ask                # Ask before approving an answer for use
 tbd policy grant subagents                  # Record the grant value (here, the recommended one)
 tbd policy grant pr-delivery                # Opt in: deliver requested work as PRs without asking
 tbd policy revoke github-merge              # Record the revoke value, what an unanswered policy takes
@@ -1397,7 +1420,12 @@ Subcommands:
 
 ### import
 
-Import issues from JSONL file.
+Import a Beads JSONL snapshot into an initialized repository.
+On reimport, the original Beads ID identifies the same issue.
+A newer source row updates imported fields while preserving native fields such as a bead
+definition. Reopening a decision or changing its kind clears its approval.
+An imported close can retain a matching approval for an answer already in use.
+Importing never approves a new answer.
 
 ```bash
 tbd import issues.jsonl                     # Import from JSONL file
@@ -1407,7 +1435,7 @@ tbd import issues.jsonl --verbose           # Show detailed progress
 ```
 
 Options:
-- `--merge` - Merge with existing issues instead of skipping duplicates
+- `--merge` - Apply source rows to matching issues regardless of their update timestamps
 - `--verbose` - Show detailed import progress
 - `--validate` - Validate existing import against Beads source
 - `--beads-dir <path>` - Beads source directory used by `--validate`
@@ -1421,7 +1449,7 @@ Use `tbd setup --from-beads` for the repository migration flow.
 
 ### Beads migration
 
-Run the migration before initializing tbd in the repository:
+Start the migration with the Beads export in `.beads/issues.jsonl`:
 
 ```bash
 tbd --dry-run setup --from-beads            # Preview; writes nothing
@@ -1431,15 +1459,19 @@ tbd list --all                              # Inspect imported beads
 ```
 
 The command reads the prefix from Beads unless `--prefix` overrides it, imports
-`.beads/issues.jsonl` when present, and renames the complete `.beads/` directory to
-`.beads-disabled/`. The retained directory is the rollback source and is also accepted
-by `tbd import --validate --beads-dir .beads-disabled`.
+`.beads/issues.jsonl`, installs the selected agent surfaces, and then renames `.beads/`
+to `.beads-disabled/`. The retained directory is the rollback source and is also
+accepted by `tbd import --validate --beads-dir .beads-disabled`.
 
 Migration does not remove `.beads-hooks/`, Cursor rules, Claude settings, or Beads text
 from `AGENTS.md`; review those separately after validating the import.
-It also continues after reporting a missing JSONL file or a partial import warning, so
-read the import output and verify `stats` and `list --all` before treating migration as
-complete. The removed positional `tbd setup beads` command is not available.
+A missing export, invalid row, incompatible kind or failed write stops the migration
+with `.beads/` still active.
+An empty JSONL file is valid.
+Stop Beads writers before the migration.
+Setup leaves Beads active if the export changes before archival.
+After correcting the failure, rerun `tbd setup --from-beads` even if tbd was partially
+initialized.
 
 ### status
 
@@ -1946,17 +1978,38 @@ tbd stats
 tbd list --all
 ```
 
-Run this while the repository is uninitialized and `.beads/` still exists.
-The command reads the Beads prefix unless `--prefix` overrides it, imports
-`.beads/issues.jsonl` if present, and renames the whole `.beads/` directory to
+The command reads the Beads prefix unless `--prefix` overrides it, imports the required
+`.beads/issues.jsonl`, installs the selected surfaces, and renames `.beads/` to
 `.beads-disabled/` for rollback.
-It is non-interactive and can continue after a missing JSONL file or import warning, so
-verify the totals and records before treating it as complete.
-It does not remove `.beads-hooks/`, Cursor rules, Claude settings, or Beads text in
-`AGENTS.md`; review those separately.
-The old positional `tbd setup beads` command does not exist.
+If the import stops, `.beads/` stays active.
+Correct the cause and rerun `tbd setup --from-beads`. It does not remove
+`.beads-hooks/`, Cursor rules, Claude settings, or Beads text in `AGENTS.md`; review
+those separately. The old positional `tbd setup beads` command does not exist.
 
-### Bead Documents
+### Activate f09 Bead Kinds
+
+tbd v0.13.0 reads f08 and f09. When the repository is ready to use dedicated `decision`,
+`review`, or `handoff` beads, upgrade all people, agents and CI that use its bead store.
+Then run:
+
+```sh
+tbd --dry-run config activate-format f09
+tbd config activate-format f09
+```
+
+Activation changes repository metadata and preserves existing bead files.
+Commit and share the resulting `.tbd/config.yml` before publishing new-kind beads on
+`tbd-sync`. Make sure active branches receive the marker.
+An old client that sees it will stop with upgrade advice.
+Clones on older branches still need a compatible client because they can fetch shared
+bead data before seeing the marker.
+
+Use `tbd config get tbd_format --effective` to check the checkout and shared clone.
+An installed compatible binary can run right away.
+A generated launcher that must download a newer package follows the usual package-age
+rule.
+
+## Bead Documents
 
 A review or handoff can stay in an ordinary standalone document.
 When you want a bead ID for the record, choose how it carries the document.
@@ -1997,8 +2050,8 @@ It reads the invoking checkout’s committed `HEAD` by default.
 Fetch separately when the local copy of a branch needs updating.
 Link targets and included text have a 1 MiB limit.
 
-The `review` and `handoff` kinds require f09. During the f08 rollout an ordinary bead
-can still carry a definition, and standalone documents work as usual.
+The `review` and `handoff` kinds require f09. On f08 an ordinary bead can still carry a
+definition, and standalone documents work as usual.
 Included text syncs to collaborators with bead-store access.
 The definition and the linked bytes stay out of tracker descriptions.
 A review bead holds an artifact.
@@ -2761,24 +2814,32 @@ ls "$(git rev-parse --path-format=absolute --git-common-dir)/tbd/data-sync-workt
 
 ### Aborting a Format Upgrade
 
-Upgrading tbd can bump the repository format (`tbd_format` in `.tbd/config.yml`, e.g.
-f04 → f05). The bump happens automatically on the first command after upgrading, and
-older tbd versions then refuse the repository until they are upgraded.
-If an upgrade hits unexpected bugs, you can cleanly abort and return to the previous
-version. This is everything a format upgrade can touch:
+Some versions of tbd automatically raise the repository format on the next write.
+f09 requires explicit activation.
+If f09 activation was interrupted, run `tbd config activate-format f09` again.
+Older clients refuse a repository when they see either of the new format stamps.
+
+Before removing the stamps, confirm that the previous client can still read the data and
+config. For f09, use the abort recipe only while there are no f09-only kinds in any
+clone, pending workspace change, or shared `tbd-sync` branch.
+If such data exists, keep the stamps until all copies have been safely converted or
+removed in a coordinated downgrade.
+Older clients silently skip beads with those kinds.
+
+An upgrade can affect the following state.
 
 | State | Location | In git? | Written by | Revert |
 | --- | --- | --- | --- | --- |
-| Project config | `.tbd/config.yml` | tracked | the migration (format stamp) | `git checkout -- .tbd/config.yml`, or `git revert` the bump commit |
+| Project config | `.tbd/config.yml` | tracked | migration or activation | `git checkout -- .tbd/config.yml`, or `git revert` the bump commit |
 | Agent surfaces | `AGENTS.md`, `.claude/`, `.agents/`, `.codex/` | tracked | only `tbd setup --auto` (marker refresh) | `git checkout --` those paths |
-| Shared layout stamp | `$GIT_COMMON_DIR/tbd/layout.yml` | machine-local, not in git | the migration (re-stamp) | delete it; it regenerates from whatever the config says |
+| Shared layout stamp | `$GIT_COMMON_DIR/tbd/layout.yml` | machine-local, not in git | migration or activation | delete it; it regenerates from whatever the config says |
 | Writer epoch | `$GIT_COMMON_DIR/tbd/data-sync.epoch` | machine-local, not in git | every shared data writer | none; the next writer replaces it |
 | Forked docs (f05) | `docs/tbd/`, `.tbd/doc-forks/` | tracked once committed | only `tbd docs fork` | `git checkout --`/`git revert` if committed; delete if never committed |
 | Integrations config (f07) | `.tbd/config.yml` → `integrations:` | tracked | only integration setup, never the migration | `git checkout --`/`git revert`; reverting the stamp alone leaves the block intact |
 | Docs cache | `.tbd/docs/` | gitignored | doc sync (unchanged by migration) | none needed; always safe to delete and re-sync |
-| Issue data | `tbd-sync` branch and `$GIT_COMMON_DIR/tbd/data-sync-worktree/` | git branch | **never touched by migration** | none needed; the worktree re-materializes from the branch |
+| Issue data | `tbd-sync` branch and `$GIT_COMMON_DIR/tbd/data-sync-worktree/` | git branch | subsequent bead operations | check for data older clients cannot read |
 
-**Abort recipe** (works from any state, including a crash mid-upgrade):
+**Abort recipe for data the previous client can read**
 
 ```bash
 # 1. Restore the tracked files (or `git revert` the format-bump commit):
@@ -2792,40 +2853,20 @@ rm "$(git rev-parse --path-format=absolute --git-common-dir)/tbd/layout.yml"
 rm -rf docs/tbd .tbd/doc-forks
 ```
 
-After this, the previous tbd version works again, and re-running the upgrade later is
-safe; the migration is idempotent from any of these states.
-
-Reverting `.tbd/config.yml` is enough to drop the format gate even if forks were already
-committed: compatibility is decided only by `tbd_format` in the config, not by the
-presence of `docs/tbd/` or `.tbd/doc-forks/`. Committed fork files simply become inert
-`local` docs under the older version; harmless to leave in place, so step 3 is only for
-cleanup, never required to abort.
+Once both stamps are restored, rerun the relevant setup or activation command to upgrade
+again.
+Committed fork files become inert local docs under versions that predate f05. Step
+3 only cleans up uncommitted fork files.
 
 Notes:
 
-- **The migration never writes issue data**, so the recipe above cannot lose issues; it
-  touches only the two stamps and tracked files.
-  A bigger hammer also exists: deleting the entire `$GIT_COMMON_DIR/tbd/` directory is
-  recoverable (layout and the data-sync worktree re-materialize from the config and the
-  `tbd-sync` branch on the next command, or via `tbd doctor --fix`); **but only for
-  synced data**. Issue changes since the last `tbd sync` live as uncommitted files
-  inside that worktree and would be lost, so run `tbd sync` first if you must delete it.
-  This is why the recipe deletes only `layout.yml`, never the whole directory.
-- **Interrupted upgrades self-heal.** If the process dies between the two stamp writes
-  (layout updated but not config, or config but not layout), the next command with the
-  new version completes the migration; the abort recipe above also works from either
-  partial state.
-- **Quiesce other tbd processes first.** The same self-healing re-stamp that completes
-  an interrupted upgrade can also undo an abort.
-  Any concurrent `tbd` write (another worktree, a background agent, an editor hook)
-  re-stamps `layout.yml` from whatever `.tbd/config.yml` currently says.
-  If you delete `layout.yml` while the config is still on the new format, or before the
-  config revert in step 1 has landed, the next write recreates the stamp and reopens the
-  migration. Stop other agents and worktrees, do step 1 (revert the config) before step 2
-  (delete the stamp), and the abort sticks.
-- Teammates each migrate their own machine-local stamp automatically; only the
-  `.tbd/config.yml` change is shared (via your branch), so reverting that commit is the
-  team-wide rollback.
+- Preserve the rest of `$GIT_COMMON_DIR/tbd/`. Deleting the whole directory loses
+  unsynced changes in the shared worktree.
+- Stop concurrent tbd writers and restore the config first.
+  A writer on a branch that still has the newer config can recreate the local stamp.
+- Reverting the config commit changes only the tracked stamp.
+  Each affected clone must also restore its own layout stamp before an older client can
+  run there.
 - **Aborting f07 with a tracker configured re-opens the loss it prevents.** The stamp is
   what stops a pre-0.6.0 tbd from stripping the `integrations` block; on f06 that
   version runs again and drops the block on its next config write.
