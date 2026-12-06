@@ -4,7 +4,12 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { ICONS, OutputManager, formatHeading, paginateOutput } from '../src/cli/lib/output.js';
-import type { CommandContext } from '../src/cli/lib/context.js';
+import {
+  isInteractiveTerminal,
+  shouldColorize,
+  shouldUseInteractiveOutput,
+  type CommandContext,
+} from '../src/cli/lib/context.js';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import type { Writable } from 'node:stream';
@@ -489,6 +494,131 @@ describe('paginateOutput', () => {
 
       await expect(promise).resolves.toBeUndefined();
       expect(consoleLog).toHaveBeenCalledWith(content);
+    });
+  });
+
+  describe('PTY agent harness and synchronous spawn EPERM handling', () => {
+    const origStdoutIsTTY = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY');
+    const origStderrIsTTY = Object.getOwnPropertyDescriptor(process.stderr, 'isTTY');
+    const envKeys = [
+      'TERM',
+      'PAGER',
+      'CI',
+      'ANTIGRAVITY_AGENT',
+      'ANTIGRAVITY_CONVERSATION_ID',
+      'CLAUDECODE',
+      'CLAUDE_CODE_ENTRYPOINT',
+      'CODEX_SESSION_ID',
+      'GEMINI_CLI',
+    ] as const;
+    const savedEnv: Record<string, string | undefined> = {};
+
+    beforeEach(() => {
+      for (const key of envKeys) {
+        savedEnv[key] = process.env[key];
+        Reflect.deleteProperty(process.env, key);
+      }
+      process.env.TERM = 'xterm-256color';
+      Object.defineProperty(process.stdout, 'isTTY', { value: true, configurable: true });
+      Object.defineProperty(process.stderr, 'isTTY', { value: true, configurable: true });
+    });
+
+    afterEach(() => {
+      for (const key of envKeys) {
+        if (savedEnv[key] === undefined) {
+          Reflect.deleteProperty(process.env, key);
+        } else {
+          process.env[key] = savedEnv[key];
+        }
+      }
+      if (origStdoutIsTTY) {
+        Object.defineProperty(process.stdout, 'isTTY', origStdoutIsTTY);
+      } else {
+        Object.defineProperty(process.stdout, 'isTTY', { value: undefined, configurable: true });
+      }
+      if (origStderrIsTTY) {
+        Object.defineProperty(process.stderr, 'isTTY', origStderrIsTTY);
+      } else {
+        Object.defineProperty(process.stderr, 'isTTY', { value: undefined, configurable: true });
+      }
+    });
+
+    it('treats PTY with TERM=dumb, CI, or agent harness env vars as non-interactive', () => {
+      const tty = { isTTY: true };
+      expect(isInteractiveTerminal(tty, { TERM: 'xterm-256color' })).toBe(true);
+      expect(isInteractiveTerminal(tty, { TERM: 'dumb' })).toBe(false);
+      expect(isInteractiveTerminal(tty, { CI: 'true' })).toBe(false);
+      expect(isInteractiveTerminal(tty, { CI: 'false', TERM: 'xterm-256color' })).toBe(true);
+      expect(isInteractiveTerminal(tty, { ANTIGRAVITY_AGENT: '1' })).toBe(false);
+      expect(isInteractiveTerminal(tty, { ANTIGRAVITY_CONVERSATION_ID: 'abc' })).toBe(false);
+      expect(isInteractiveTerminal(tty, { CLAUDECODE: '1' })).toBe(false);
+      expect(isInteractiveTerminal(tty, { CODEX_SESSION_ID: 'sess-1' })).toBe(false);
+      expect(isInteractiveTerminal(tty, { GEMINI_CLI: '1' })).toBe(false);
+      expect(isInteractiveTerminal({ isTTY: false }, { TERM: 'xterm-256color' })).toBe(false);
+
+      expect(shouldColorize('auto', { ANTIGRAVITY_AGENT: '1' }, tty)).toBe(false);
+      expect(shouldColorize('always', { ANTIGRAVITY_AGENT: '1' }, tty)).toBe(true);
+      expect(
+        shouldUseInteractiveOutput(createMockContext({ color: 'auto' }), { TERM: 'dumb' }, tty),
+      ).toBe(false);
+    });
+
+    it('skips spawning pager when TERM=dumb, ANTIGRAVITY_AGENT, or PAGER is cat/empty', async () => {
+      const content = 'line\n'.repeat(PAGINATION_LINE_THRESHOLD + 5);
+
+      process.env.TERM = 'dumb';
+      await paginateOutput(content);
+      expect(spawn).not.toHaveBeenCalled();
+      expect(consoleLog).toHaveBeenCalledWith(content);
+
+      consoleLog.mockClear();
+      process.env.TERM = 'xterm-256color';
+      process.env.ANTIGRAVITY_AGENT = '1';
+      await paginateOutput(content);
+      expect(spawn).not.toHaveBeenCalled();
+      expect(consoleLog).toHaveBeenCalledWith(content);
+
+      delete process.env.ANTIGRAVITY_AGENT;
+      for (const pager of ['', '   ', 'cat', '/bin/cat', 'cat -u']) {
+        consoleLog.mockClear();
+        process.env.PAGER = pager;
+        await paginateOutput(content);
+        expect(spawn).not.toHaveBeenCalled();
+        expect(consoleLog).toHaveBeenCalledWith(content);
+      }
+    });
+
+    it('falls back to console.log when spawn throws synchronously (e.g. Seatbelt EPERM)', async () => {
+      const eperm = new Error('spawn EPERM') as NodeJS.ErrnoException;
+      eperm.code = 'EPERM';
+      vi.mocked(spawn).mockImplementation(() => {
+        throw eperm;
+      });
+
+      const content = 'line\n'.repeat(PAGINATION_LINE_THRESHOLD + 5);
+      await expect(paginateOutput(content)).resolves.toBeUndefined();
+      expect(spawn).toHaveBeenCalledTimes(1);
+      expect(consoleLog).toHaveBeenCalledWith(content);
+    });
+
+    it('suppresses spinner frames in PTY when TERM=dumb or ANTIGRAVITY_AGENT is set', () => {
+      const stderrWrite = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+      try {
+        process.env.TERM = 'dumb';
+        const output = new OutputManager(createMockContext({ color: 'auto' }));
+        const spinner1 = output.spinner('Syncing...');
+        spinner1.message('Still syncing...');
+        spinner1.stop();
+        expect(stderrWrite).not.toHaveBeenCalled();
+
+        process.env.TERM = 'xterm-256color';
+        process.env.ANTIGRAVITY_AGENT = '1';
+        const spinner2 = output.spinner('Syncing...');
+        spinner2.stop();
+        expect(stderrWrite).not.toHaveBeenCalled();
+      } finally {
+        stderrWrite.mockRestore();
+      }
     });
   });
 });

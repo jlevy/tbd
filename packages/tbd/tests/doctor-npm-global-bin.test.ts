@@ -10,7 +10,12 @@
 import { describe, it, expect } from 'vitest';
 
 import { classifyNpmGlobalBin, shouldReportNpmGlobalBin } from '../src/cli/commands/doctor.js';
-import { isDirOnPath, npmGlobalBinDir, npmPrefixCommand } from '../src/lib/npm-global-bin.js';
+import {
+  findShadowedTbdBinDir,
+  isDirOnPath,
+  npmGlobalBinDir,
+  npmPrefixCommand,
+} from '../src/lib/npm-global-bin.js';
 
 describe('npmGlobalBinDir', () => {
   it('appends bin to the prefix on POSIX platforms', () => {
@@ -118,6 +123,45 @@ describe('classifyNpmGlobalBin', () => {
     const diag = classifyNpmGlobalBin(null, '/usr/bin', 'linux');
     expect(diag.status).toBe('ok');
     expect(diag.message).toMatch(/npm not available/);
+  });
+
+  it('warns when the active tbd executable on PATH shadows npm global bin', () => {
+    const diag = classifyNpmGlobalBin(
+      '/Users/dev/.local/share/fnm/node-versions/v24.19.0/installation',
+      '/Users/dev/.local/bin:/Users/dev/.local/share/fnm/node-versions/v24.19.0/installation/bin:/usr/bin',
+      'darwin',
+      '/Users/dev/.local/bin',
+      '/Users/dev/.local/lib/node_modules/get-tbd/dist/bin-bootstrap.cjs',
+    );
+    expect(diag.status).toBe('warn');
+    expect(diag.path).toBe('/Users/dev/.local/bin');
+    expect(diag.message).toMatch(/differs from npm global bin/);
+    expect(diag.suggestion).toMatch(/which -a tbd/);
+    expect(diag.suggestion).toMatch(/--prefix/);
+  });
+
+  it('does not warn when running from a local repo dist directory not on PATH', () => {
+    const diag = classifyNpmGlobalBin(
+      '/Users/dev/.local/share/fnm/node-versions/v24.19.0/installation',
+      '/Users/dev/.local/share/fnm/node-versions/v24.19.0/installation/bin:/usr/bin',
+      'darwin',
+      '/Users/dev/wrk/tbd/packages/tbd/dist',
+      '/Users/dev/wrk/tbd/packages/tbd/dist/bin.mjs',
+    );
+    expect(diag.status).toBe('ok');
+  });
+
+  it('does not warn when a PATH symlink points into the active npm prefix', () => {
+    expect(
+      findShadowedTbdBinDir({
+        npmPrefix: '/opt/node',
+        npmBinDir: '/opt/node/bin',
+        activeBinDir: '/usr/local/bin',
+        activeRealPath: '/opt/node/lib/node_modules/get-tbd/dist/bin-bootstrap.cjs',
+        pathValue: '/usr/local/bin:/opt/node/bin:/usr/bin',
+        platform: 'linux',
+      }),
+    ).toBeNull();
   });
 });
 

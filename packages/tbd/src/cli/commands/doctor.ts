@@ -7,7 +7,7 @@
  */
 
 import { Command } from 'commander';
-import { access, mkdir, readdir, readFile, rm, stat, unlink } from 'node:fs/promises';
+import { access, mkdir, readdir, readFile, realpath, rm, stat, unlink } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -54,7 +54,12 @@ import {
   type TierAgentPlatform,
 } from '../../lib/integration-paths.js';
 import { validateIssueId, extractUlidFromInternalId, formatDisplayId } from '../../lib/ids.js';
-import { isDirOnPath, npmGlobalBinDir, readNpmGlobalPrefix } from '../../lib/npm-global-bin.js';
+import {
+  findShadowedTbdBinDir,
+  isDirOnPath,
+  npmGlobalBinDir,
+  readNpmGlobalPrefix,
+} from '../../lib/npm-global-bin.js';
 import { isAgentId } from '../../lib/agent-identity.js';
 import { KNOWN_STATE_TYPES, CONVENTIONAL_STATE_NAMES } from '../../integrations/linear/mapping.js';
 import { findHierarchyProblems } from '../../lib/issue-hierarchy.js';
@@ -690,26 +695,49 @@ export function classifyNpmGlobalBin(
   prefix: string | null,
   pathValue: string | undefined,
   platform: NodeJS.Platform,
+  activeBinDir?: string,
+  activeRealPath?: string,
 ): DiagnosticResult {
   if (prefix === null) {
     return { name: 'npm global bin', status: 'ok', message: 'npm not available' };
   }
 
   const binDir = npmGlobalBinDir(prefix, platform);
-  if (isDirOnPath(binDir, pathValue, platform)) {
-    return { name: 'npm global bin', status: 'ok', path: binDir };
+  if (!isDirOnPath(binDir, pathValue, platform)) {
+    return {
+      name: 'npm global bin',
+      status: 'warn',
+      message: 'not on PATH',
+      path: binDir,
+      suggestion:
+        'Installing tbd with `npm install -g` will succeed but leave tbd unresolvable. ' +
+        `Add ${binDir} to PATH, or point npm at a directory already on it: ` +
+        'npm config set prefix <dir>',
+    };
   }
 
-  return {
-    name: 'npm global bin',
-    status: 'warn',
-    message: 'not on PATH',
-    path: binDir,
-    suggestion:
-      'Installing tbd with `npm install -g` will succeed but leave tbd unresolvable. ' +
-      `Add ${binDir} to PATH, or point npm at a directory already on it: ` +
-      'npm config set prefix <dir>',
-  };
+  const shadowedDir = findShadowedTbdBinDir({
+    npmPrefix: prefix,
+    npmBinDir: binDir,
+    activeBinDir,
+    activeRealPath,
+    pathValue,
+    platform,
+  });
+  if (shadowedDir) {
+    return {
+      name: 'npm global bin',
+      status: 'warn',
+      message: `active tbd in ${shadowedDir} differs from npm global bin ${binDir}`,
+      path: shadowedDir,
+      suggestion:
+        `Running \`npm install -g get-tbd\` writes to ${binDir}, which will not upgrade ` +
+        `the shadowed tbd in ${shadowedDir}. Run \`which -a tbd\`, upgrade with matching ` +
+        '`--prefix`, or remove the shadowed install so `tbd --version` reflects the upgrade.',
+    };
+  }
+
+  return { name: 'npm global bin', status: 'ok', path: binDir };
 }
 
 /**
@@ -821,6 +849,10 @@ export interface LockWritabilityProbe {
   sharedTbdDir: string;
   gitCommonDir: string;
   projectRoot: string;
+  /** Whether the workspace root itself is writable when an in-checkout `.git/` fails with EPERM. */
+  workspaceWritable?: boolean;
+  /** Process environment checked for sandboxed agent harness markers. */
+  env?: NodeJS.ProcessEnv;
 }
 
 /**
@@ -843,6 +875,12 @@ export function buildLockWritabilityFinding(params: LockWritabilityProbe): Diagn
 
   if (code === 'EPERM' || code === 'EACCES') {
     const outsideProject = isCommonDirOutsideProject(gitCommonDir, projectRoot);
+    const inCheckoutSandbox =
+      code === 'EPERM' &&
+      !outsideProject &&
+      (Boolean(params.workspaceWritable) ||
+        Boolean(params.env?.ANTIGRAVITY_AGENT) ||
+        Boolean(params.env?.ANTIGRAVITY_CONVERSATION_ID));
     const details = [
       `Cannot create the shared data-sync lock (${code}): ${sharedLockPath}`,
       'Read-only commands work, but every write command (create, update, sync) needs',
@@ -854,11 +892,20 @@ export function buildLockWritabilityFinding(params: LockWritabilityProbe): Diagn
         `${sharedTbdDir} lives in the Git common dir (${gitCommonDir}) outside it —`,
         'a common situation in agent sandboxes such as Codex worktrees.',
       );
+    } else if (inCheckoutSandbox) {
+      details.push(
+        `The shared tbd state under ${sharedTbdDir} failed with EPERM while the workspace`,
+        'is writable or an agent harness is active — one likely cause is an agent sandbox',
+        'protecting .git/ (alongside filesystem permissions or ACLs).',
+      );
     }
     const suggestion = outsideProject
       ? `Grant write access to ${sharedTbdDir} (in an agent sandbox such as Codex, add it ` +
         `to the writable roots), or re-run the write command with sandbox escalation.`
-      : `Ensure ${sharedTbdDir} is writable by this user (check filesystem permissions).`;
+      : inCheckoutSandbox
+        ? `Re-run bead write or sync commands with elevated/unsandboxed execution, allowlist ` +
+          `${sharedTbdDir}, or check filesystem permissions/ACLs.`
+        : `Ensure ${sharedTbdDir} is writable by this user (check filesystem permissions).`;
     return {
       name: 'Shared lock writability',
       status: 'error',
@@ -1424,7 +1471,23 @@ class DoctorHandler extends BaseCommand {
   }
 
   private async checkNpmGlobalBin(): Promise<DiagnosticResult> {
-    return classifyNpmGlobalBin(await readNpmGlobalPrefix(), process.env.PATH, process.platform);
+    const argv1 = process.argv[1];
+    const activeBinDir = argv1 ? dirname(argv1) : undefined;
+    let activeRealPath: string | undefined;
+    if (argv1) {
+      try {
+        activeRealPath = await realpath(argv1);
+      } catch {
+        activeRealPath = undefined;
+      }
+    }
+    return classifyNpmGlobalBin(
+      await readNpmGlobalPrefix(),
+      process.env.PATH,
+      process.platform,
+      activeBinDir,
+      activeRealPath,
+    );
   }
 
   private async checkConfig(): Promise<DiagnosticResult> {
@@ -2890,6 +2953,16 @@ class DoctorHandler extends BaseCommand {
       code = (error as NodeJS.ErrnoException | undefined)?.code ?? 'UNKNOWN';
     }
 
+    let workspaceWritable: boolean | undefined;
+    if (code === 'EPERM' && !isCommonDirOutsideProject(paths.gitCommonDir, this.cwd)) {
+      try {
+        await access(this.cwd, constants.W_OK);
+        workspaceWritable = true;
+      } catch {
+        workspaceWritable = false;
+      }
+    }
+
     return buildLockWritabilityFinding({
       code,
       sharedLockPath: paths.sharedLockPath,
@@ -2897,6 +2970,8 @@ class DoctorHandler extends BaseCommand {
       sharedTbdDir: paths.sharedTbdDir,
       gitCommonDir: paths.gitCommonDir,
       projectRoot: this.cwd,
+      workspaceWritable,
+      env: process.env,
     });
   }
 

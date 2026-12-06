@@ -232,6 +232,7 @@ team-rules (66 B, ~19 tok) [local]
 ```console
 $ tbd sync --docs 2>&1
 ✓ Docs up to date
+Syncing docs... done ([..])
 • Docs: 1 missing (deleted/renamed); see 'tbd docs status'
 ? 0
 ```

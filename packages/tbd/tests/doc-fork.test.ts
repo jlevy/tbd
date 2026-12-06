@@ -3,13 +3,16 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, rm, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import {
   forkDoc,
   unforkDoc,
+  previewUnforkDoc,
   forkStatusFor,
   forkFilePath,
   forkRelPath,
@@ -18,10 +21,18 @@ import {
   regenerateForkDirReadme,
   ForkConflictError,
 } from '../src/file/doc-fork.js';
-import { emptyManifest, findFork, readBaseContent } from '../src/file/fork-manifest.js';
+import {
+  emptyManifest,
+  findFork,
+  readBaseContent,
+  readForkManifest,
+  writeForkManifest,
+} from '../src/file/fork-manifest.js';
 import { verifyDocSource } from '../src/file/doc-cache-source.js';
 
 import { FORK_DIR } from '../src/lib/paths.js';
+
+const BIN = fileURLToPath(new URL('../dist/bin.mjs', import.meta.url));
 const UPSTREAM = '# Python Rules\n\nUpstream content.\n';
 
 describe('forkDoc', () => {
@@ -389,4 +400,121 @@ describe('drift helpers (local files, summary, README index)', () => {
     // single valid link.
     expect(readme).toContain('team%20rules.md');
   });
+
+  it('previewUnforkDoc validates without removing files or base snapshots', async () => {
+    const { manifest } = await forkOne();
+    const filePath = forkFilePath(root, FORK_DIR, 'guideline', 'python-rules');
+    await writeFile(filePath, UPSTREAM + '\nLocal customization.\n');
+
+    await expect(
+      previewUnforkDoc({ tbdRoot: root, forkDir: FORK_DIR, manifest, name: 'python-rules' }),
+    ).rejects.toMatchObject({ code: 'customized' });
+
+    const preview = await previewUnforkDoc({
+      tbdRoot: root,
+      forkDir: FORK_DIR,
+      manifest,
+      name: 'python-rules',
+      force: true,
+    });
+    expect(preview.fileRemoved).toBe(true);
+    expect(await readFile(filePath, 'utf-8')).toContain('Local customization.');
+    expect(await readBaseContent(root, 'guideline', 'python-rules')).toBe(UPSTREAM);
+  });
+});
+
+describe('CLI dry-run safety and conflict-flag lifecycle (A2, A4, A11)', () => {
+  let repo: string;
+
+  function runCli(args: string[]): string {
+    return execFileSync(process.execPath, [BIN, ...args], {
+      cwd: repo,
+      encoding: 'utf-8',
+      env: { ...process.env, NO_COLOR: '1' },
+    });
+  }
+
+  beforeEach(async () => {
+    repo = await mkdtemp(join(tmpdir(), 'tbd-doc-fork-cli-'));
+    execFileSync('git', ['init', '-q', '--initial-branch=main', '.'], { cwd: repo });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repo });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repo });
+    execFileSync('git', ['commit', '-q', '--allow-empty', '-m', 'init'], { cwd: repo });
+    runCli(['init', '--prefix=dfk']);
+    runCli(['sync', '--docs']);
+    runCli(['docs', 'fork', 'python-rules']);
+  }, 60_000);
+
+  afterEach(async () => {
+    await rm(repo, { recursive: true, force: true });
+  });
+
+  it('keeps customized forks, base snapshots, manifest, README, and locks untouched on docs unfork --dry-run (both flag placements, --force, --all)', async () => {
+    const forkPath = forkFilePath(repo, FORK_DIR, 'guideline', 'python-rules');
+    const customContent = (await readFile(forkPath, 'utf-8')) + '\n<!-- custom edit -->\n';
+    await writeFile(forkPath, customContent);
+
+    const baseBefore = await readBaseContent(repo, 'guideline', 'python-rules');
+    const manifestBefore = await readFile(join(repo, '.tbd/doc-forks/forks.yml'), 'utf-8');
+    const readmeBefore = await readFile(join(repo, FORK_DIR, 'README.md'), 'utf-8');
+
+    // Clear locks directory so we can prove dry-run never touches `.git/tbd/locks/`.
+    const locksDir = join(repo, '.git', 'tbd', 'locks');
+    await rm(locksDir, { recursive: true, force: true });
+
+    for (const args of [
+      ['--dry-run', 'docs', 'unfork', 'python-rules', '--force'],
+      ['docs', 'unfork', 'python-rules', '--force', '--dry-run'],
+      ['--dry-run', 'docs', 'unfork', '--all', '--force'],
+      ['docs', 'unfork', '--all', '--force', '--dry-run'],
+    ]) {
+      const out = runCli(args);
+      expect(out).toContain('[DRY-RUN] Would unfork 1 doc(s)');
+      expect(out).toContain('python-rules');
+      expect(await readFile(forkPath, 'utf-8')).toBe(customContent);
+      expect(await readBaseContent(repo, 'guideline', 'python-rules')).toBe(baseBefore);
+      expect(await readFile(join(repo, '.tbd/doc-forks/forks.yml'), 'utf-8')).toBe(manifestBefore);
+      expect(await readFile(join(repo, FORK_DIR, 'README.md'), 'utf-8')).toBe(readmeBefore);
+      await expect(stat(locksDir)).rejects.toMatchObject({ code: 'ENOENT' });
+    }
+  }, 60_000);
+
+  it('keeps docs update --dry-run lock-free and reports conflictFlagPending + clearedConflicts cleanly', async () => {
+    const locksDir = join(repo, '.git', 'tbd', 'locks');
+    await rm(locksDir, { recursive: true, force: true });
+
+    // Simulate a fork whose conflict markers were resolved while `conflicted: true` remains on disk.
+    const manifest = await readForkManifest(repo);
+    const entry = findFork(manifest, 'python-rules')!;
+    await writeForkManifest(repo, { forks: [{ ...entry, conflicted: true }] });
+
+    // Status text decorates pending flag, while JSON keeps `state` untouched + additive `conflictFlagPending`.
+    const statusText = runCli(['docs', 'status']);
+    expect(statusText).toContain("forked (conflict flag pending; run 'tbd docs update')");
+
+    const statusJson = JSON.parse(runCli(['docs', 'status', '--json'])) as {
+      documents: { name: string; state: string; conflictFlagPending: boolean }[];
+    };
+    expect(statusJson.documents).toEqual([
+      expect.objectContaining({
+        name: 'python-rules',
+        state: 'forked',
+        conflictFlagPending: true,
+      }),
+    ]);
+
+    // Dry-run update must stay lock-free and report pending clear without writing forks.yml.
+    const dryOut = runCli(['docs', 'update', '--dry-run']);
+    expect(dryOut).toContain('Would clear conflict state for python-rules');
+    await expect(stat(locksDir)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect((await readForkManifest(repo)).forks[0]?.conflicted).toBe(true);
+
+    // Real update clears conflicted: true explicitly and reports it.
+    const updateJson = JSON.parse(runCli(['docs', 'update', '--json'])) as {
+      clearedConflicts: string[];
+    };
+    expect(updateJson.clearedConflicts).toEqual(['python-rules']);
+    expect((await readForkManifest(repo)).forks[0]?.conflicted).toBeUndefined();
+    expect(await readdir(locksDir)).toEqual([]);
+  }, 60_000);
 });

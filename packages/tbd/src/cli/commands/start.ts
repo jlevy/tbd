@@ -28,7 +28,12 @@ import { formatDisplayId } from '../../lib/ids.js';
 import { now } from '../../utils/time-utils.js';
 import { withDataSyncContext } from '../lib/data-context.js';
 import { resolveIssueId } from '../lib/id-suggestions.js';
-import { generateAgentId } from '../../lib/agent-identity.js';
+import {
+  antigravityConversationId,
+  deriveConversationAgentId,
+  generateAgentId,
+  isMismatchedSessionHarness,
+} from '../../lib/agent-identity.js';
 import { identityFor } from '../lib/acting-identity.js';
 
 class WhoamiHandler extends BaseCommand {
@@ -42,15 +47,31 @@ class WhoamiHandler extends BaseCommand {
       // remember it, so every later invocation reports the same agent rather than a
       // fresh one. Idempotent by design, because SessionStart fires again on resume,
       // clear, and compact.
+      //
+      // Conversation-scoped Antigravity sessions derive a deterministic per-conversation
+      // ID without mutating the shared `.tbd/state.yml` slot, and cross-harness sessions
+      // never reuse or clobber a cached entry belonging to another harness.
       if (options.ensureId && !identity.id) {
-        const state = await readLocalState(tbdRoot);
-        const agentId = state.agent_id ?? generateAgentId();
-        await writeLocalState(tbdRoot, {
-          ...state,
-          agent_id: agentId,
-          agent_name: state.agent_name ?? identity.name,
-        });
-        identity = { ...identity, id: agentId };
+        const convId =
+          identity.harness === 'antigravity' && identity.source === 'derived'
+            ? antigravityConversationId()
+            : undefined;
+        if (convId) {
+          identity = { ...identity, id: deriveConversationAgentId(convId) };
+        } else {
+          const state = await readLocalState(tbdRoot);
+          if (isMismatchedSessionHarness(state.agent_name, identity.harness)) {
+            identity = { ...identity, id: generateAgentId() };
+          } else {
+            const agentId = state.agent_id ?? generateAgentId();
+            await writeLocalState(tbdRoot, {
+              ...state,
+              agent_id: agentId,
+              agent_name: state.agent_name ?? identity.name,
+            });
+            identity = { ...identity, id: agentId };
+          }
+        }
       }
 
       this.output.data(

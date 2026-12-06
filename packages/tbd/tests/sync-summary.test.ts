@@ -9,6 +9,8 @@ import {
   hasTallies,
   formatTallies,
   formatSyncSummary,
+  formatElapsedDuration,
+  formatSyncPhaseLine,
   parseGitStatus,
   parseGitDiff,
 } from '../src/lib/sync-summary.js';
@@ -197,5 +199,26 @@ describe('parseGitDiff', () => {
     expect(tallies.new).toBe(1);
     expect(tallies.updated).toBe(1);
     expect(tallies.deleted).toBe(1);
+  });
+});
+
+describe('formatElapsedDuration and formatSyncPhaseLine', () => {
+  it('formats sub-minute durations in tenths of a second', () => {
+    expect(formatElapsedDuration(0)).toBe('0.0s');
+    expect(formatElapsedDuration(-15)).toBe('0.0s');
+    expect(formatElapsedDuration(240)).toBe('0.2s');
+    expect(formatElapsedDuration(12840)).toBe('12.8s');
+  });
+
+  it('formats minute-plus durations as minutes and seconds', () => {
+    expect(formatElapsedDuration(60_000)).toBe('1m 0.0s');
+    expect(formatElapsedDuration(842_300)).toBe('14m 2.3s');
+  });
+
+  it('formats concise per-phase completion lines', () => {
+    expect(formatSyncPhaseLine('docs', 200)).toBe('Syncing docs... done (0.2s)');
+    expect(formatSyncPhaseLine('integrations (linear)', 12_800)).toBe(
+      'Syncing integrations (linear)... done (12.8s)',
+    );
   });
 });

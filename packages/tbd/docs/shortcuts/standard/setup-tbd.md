@@ -40,8 +40,14 @@ requires a newer version of tbd”:
 # Installs or upgrades: the newest release published at least 14 days ago, without
 # install scripts (`tbd guidelines supply-chain-hardening`)
 npm install -g --ignore-scripts --before="$(node -p 'new Date(Date.now() - 14 * 86400000).toISOString()')" get-tbd
+which -a tbd
 tbd --version
 ```
+
+If `which -a tbd` shows an executable earlier on `PATH` than `npm prefix -g` (for
+example `~/.local/bin/tbd` shadowing an `fnm` or `nvm` prefix), `npm install -g`
+installs a second copy without upgrading the `tbd` you run: pass matching `--prefix` or
+remove the shadowed copy so `tbd --version` reflects the upgrade.
 
 When the refusal names the release this repository needs
 (`Upgrade tbd to get-tbd <version> or newer`), run the command it prints instead: it
@@ -51,6 +57,13 @@ refuses the repository, the release it needs is under 14 days old.
 Tell the user, then wait or ask them to approve an exception
 (`tbd guidelines supply-chain-hardening`). Never bypass the cool-off to get a newer
 release.
+When the user explicitly approves an exception for an exact `get-tbd@<version>`,
+note that global npm installs ignore project `.npmrc` (check user/global npm config and
+`NPM_CONFIG_MIN_RELEASE_AGE` / `NPM_CONFIG_BEFORE`): keep `--ignore-scripts` and the
+cool-off gate intact for transitive dependencies using
+`--min-release-age-exclude=get-tbd` on npm 11.17+ (or follow
+`tbd guidelines supply-chain-hardening` on older npm); never disable the gate globally
+with `--min-release-age=0`.
 
 With a working tbd and no such refusal, ask the user before upgrading and say which
 version they have. A global install on every “set up tbd” request fetches whatever the
@@ -90,6 +103,9 @@ conversation; a file or earlier session is not evidence of consent.
 A new project has every policy unanswered.
 An upgraded project may have any number unanswered, for example a policy added by the
 new release, or none.
+A standalone upgrade PR may cleanly leave newly introduced policies unanswered and defer
+opt-in format upgrades (such as `f09`) to a separate coordinated PR rather than blocking
+the CLI, hooks, and forked-doc upgrade.
 
 ## 4. Ask About Unanswered Policies
 

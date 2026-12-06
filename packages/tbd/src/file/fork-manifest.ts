@@ -215,6 +215,12 @@ export interface ForkStatus {
   customized: boolean;
   stale: boolean;
   conflicted: boolean;
+  /**
+   * True when the forked file exists on disk, `conflicted: true` is still set in
+   * `forks.yml`, and no unresolved tbd conflict markers remain in the file.
+   * Cleared on disk by running `tbd docs update`.
+   */
+  conflictFlagPending: boolean;
   orphaned: boolean;
 }
 
@@ -223,7 +229,13 @@ export interface ForkStatus {
  * combination of inputs maps to exactly one {@link ForkStatus}.
  */
 export function computeForkStatus(input: ForkStatusInput): ForkStatus {
-  const none = { customized: false, stale: false, conflicted: false, orphaned: false };
+  const none = {
+    customized: false,
+    stale: false,
+    conflicted: false,
+    conflictFlagPending: false,
+    orphaned: false,
+  };
 
   if (!input.inManifest) {
     // A file in the fork dir with no manifest entry is a hand-authored local doc;
@@ -239,6 +251,9 @@ export function computeForkStatus(input: ForkStatusInput): ForkStatus {
   const orphaned = input.cacheHash === undefined;
   const stale = !orphaned && input.cacheHash !== input.baseHash;
   const conflicted = Boolean(input.conflictedFlag && input.markersPresent);
+  const conflictFlagPending = Boolean(
+    input.forkFileExists && input.conflictedFlag && !input.markersPresent,
+  );
 
   // Headline state for display. `customized` and `stale` can combine; the
   // renderer composes "customized, stale" from state + the stale modifier.
@@ -255,7 +270,7 @@ export function computeForkStatus(input: ForkStatusInput): ForkStatus {
     state = 'forked';
   }
 
-  return { state, customized, stale, conflicted, orphaned };
+  return { state, customized, stale, conflicted, conflictFlagPending, orphaned };
 }
 
 // =============================================================================

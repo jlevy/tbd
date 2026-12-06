@@ -44,10 +44,16 @@ tbd setup --from-beads             # Uninitialized repo: import and archive .bea
 
 If tbd refuses with “This repository requires a newer version of tbd”, run the two
 install/upgrade commands above.
-Setup installs six project surfaces by default: `portable`, `agents-md`, `claude`,
-`claude-agents`, `codex`, and `codex-agents`. `--surfaces=<comma-list>` narrows only
-those generated agent files; setup still performs initialization, config and format
-migration, and docs refresh.
+After an upgrade, check `which -a tbd` against `npm prefix -g` if `tbd --version` did
+not change (shadowed installs need matching `--prefix` or removing the older copy); for
+user-approved cool-off exceptions on an exact version, keep `--ignore-scripts` and the
+cool-off gate for transitive dependencies (`--min-release-age-exclude=get-tbd` on npm
+11.17+, never `--min-release-age=0`). A standalone upgrade PR may leave newly introduced
+policies unanswered and defer opt-in format upgrades (such as `f09`) to a separate
+coordinated PR. Setup installs six project surfaces by default: `portable`, `agents-md`,
+`claude`, `claude-agents`, `codex`, and `codex-agents`. `--surfaces=<comma-list>`
+narrows only those generated agent files; setup still performs initialization, config
+and format migration, and docs refresh.
 Bare `tbd setup` displays help.
 `--from-beads` requires a readable `.beads/issues.jsonl` and moves `.beads/` to
 `.beads-disabled/` after a successful import.

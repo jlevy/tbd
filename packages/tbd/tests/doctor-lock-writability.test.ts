@@ -81,12 +81,27 @@ describe('buildLockWritabilityFinding', () => {
     expect(text).toMatch(/Codex/);
   });
 
-  it('omits sandbox framing when the common dir is inside the checkout', () => {
+  it('omits sandbox framing when the common dir is inside the checkout without sandbox signals', () => {
     const finding = buildLockWritabilityFinding(findingParams('EPERM', insideCommonDir));
     const text = [finding.message, finding.suggestion, ...(finding.details ?? [])].join('\n');
     expect(finding.status).toBe('error');
     expect(text).not.toMatch(/writable roots/i);
     expect(text).toMatch(/permission/i);
+  });
+
+  it('lists agent sandboxing as a likely cause alongside permissions for in-checkout EPERM when workspace is writable or ANTIGRAVITY_AGENT is set', () => {
+    for (const extra of [{ workspaceWritable: true }, { env: { ANTIGRAVITY_AGENT: '1' } }]) {
+      const finding = buildLockWritabilityFinding({
+        ...findingParams('EPERM', insideCommonDir),
+        ...extra,
+      });
+      const text = [finding.message, finding.suggestion, ...(finding.details ?? [])].join('\n');
+      expect(finding.status).toBe('error');
+      expect(text).toMatch(/sandbox/i);
+      expect(text).toMatch(/\.git\//);
+      expect(text).toMatch(/permissions\/ACLs/i);
+      expect(text).not.toMatch(/writable roots/i);
+    }
   });
 
   it('reports an unrecognized probe failure as a warning, not a hard error', () => {
@@ -116,5 +131,17 @@ describe('SharedLockUnwritableError', () => {
     expect(err.message).toMatch(/not writable by this process|filesystem permissions/i);
     expect(err.message).not.toMatch(/writable roots/i);
     expect(err.message).toMatch(/tbd doctor/);
+  });
+
+  it('mentions in-checkout .git/ sandboxing alongside permissions for EPERM in Antigravity or writable workspace', () => {
+    const paths = buildSharedTbdPaths(insideCommonDir);
+    const err = new SharedLockUnwritableError('EPERM', paths, projectRoot, {
+      workspaceWritable: true,
+      env: { ANTIGRAVITY_AGENT: '1' },
+    });
+    expect(err.message).toMatch(/sandbox protecting \.git\//i);
+    expect(err.message).toMatch(/permissions\/ACLs/i);
+    expect(err.message).toMatch(/elevated\/unsandboxed/i);
+    expect(err.message).not.toMatch(/writable roots/i);
   });
 });

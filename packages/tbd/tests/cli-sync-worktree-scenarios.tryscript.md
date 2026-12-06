@@ -95,7 +95,9 @@ $ ls .tbd/data-sync/issues/*.md 2>/dev/null | wc -l | tr -d ' '
 ```console
 $ tbd sync
 ✓ [..]
+Syncing docs... done ([..])
 ✓ [..]
+Syncing issues (fetch/merge/push)... done ([..])
 ? 0
 ```
 
@@ -133,7 +135,7 @@ $ tbd doctor 2>&1 | grep "Worktree" || echo "worktree issue detected"
 # Test: Sync with --fix repairs the worktree
 
 ```console
-$ tbd sync --fix 2>&1 | sed -n '2p'
+$ tbd sync --fix 2>&1 | sed -n '3p'
 ✓ Worktree repaired successfully
 ? 0
 ```
@@ -217,7 +219,9 @@ created 3 issues
 ```console
 $ tbd sync
 ✓ [..]
+Syncing docs... done ([..])
 ✓ [..]
+Syncing issues (fetch/merge/push)... done ([..])
 ? 0
 ```
 
@@ -263,7 +267,9 @@ This is the critical test - sync must recognize the migration commit needs pushi
 ```console
 $ tbd sync 2>&1
 ✓ [..]
+Syncing docs... done ([..])
 ✓ [..]
+Syncing issues (fetch/merge/push)... done ([..])
 ? 0
 ```
 

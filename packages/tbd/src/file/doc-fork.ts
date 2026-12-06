@@ -184,6 +184,35 @@ export interface UnforkDocResult {
 }
 
 /**
+ * Validate an unfork without deleting any files or base snapshots.
+ * Mirrors {@link unforkDoc} checks (`not-forked` and `customized` without `force`).
+ */
+export async function previewUnforkDoc(params: UnforkDocParams): Promise<UnforkDocResult> {
+  const { tbdRoot, forkDir, manifest, name, kind, force } = params;
+  const entry = findFork(manifest, name, kind);
+  if (!entry) {
+    throw new ForkConflictError('not-forked', `${name} is not a forked doc`);
+  }
+  const entryKind = entry.kind;
+  const absPath = forkFilePath(tbdRoot, forkDir, entryKind, name);
+  const relPath = entry.path;
+
+  let fileRemoved = false;
+  if (await pathExists(absPath)) {
+    const current = await readFile(absPath, 'utf-8');
+    if (hashContent(current) !== entry.base_hash && !force) {
+      throw new ForkConflictError(
+        'customized',
+        `${name} has local customizations (differs from its base)`,
+      );
+    }
+    fileRemoved = true;
+  }
+
+  return { manifest: removeFork(manifest, name, entryKind), relPath, fileRemoved };
+}
+
+/**
  * Remove a fork and fall back to upstream. Refuses to discard local customizations
  * (file differs from its base) unless `force` is set. Cleans up a `missing` entry
  * (file already deleted) without complaint.

@@ -197,7 +197,7 @@ describe('computeForkStatus matrix', () => {
       expected: { state: 'orphaned', orphaned: true, stale: false },
     },
     {
-      label: 'conflicted flag + markers present -> conflicted',
+      label: 'conflicted flag + markers present -> conflicted (not pending clear)',
       input: {
         inManifest: true,
         forkFileExists: true,
@@ -207,10 +207,11 @@ describe('computeForkStatus matrix', () => {
         conflictedFlag: true,
         markersPresent: true,
       },
-      expected: { state: 'conflicted', conflicted: true },
+      expected: { state: 'conflicted', conflicted: true, conflictFlagPending: false },
     },
     {
-      label: 'conflicted flag but markers resolved -> not conflicted (customized)',
+      label:
+        'conflicted flag but markers resolved (customized) -> customized + conflictFlagPending',
       input: {
         inManifest: true,
         forkFileExists: true,
@@ -220,7 +221,51 @@ describe('computeForkStatus matrix', () => {
         conflictedFlag: true,
         markersPresent: false,
       },
-      expected: { state: 'customized', conflicted: false },
+      expected: { state: 'customized', conflicted: false, conflictFlagPending: true },
+    },
+    {
+      label: 'conflicted flag resolved to upstream content -> forked + conflictFlagPending',
+      input: {
+        inManifest: true,
+        forkFileExists: true,
+        forkHash: BASE,
+        baseHash: BASE,
+        cacheHash: BASE,
+        conflictedFlag: true,
+        markersPresent: false,
+      },
+      expected: {
+        state: 'forked',
+        customized: false,
+        conflicted: false,
+        conflictFlagPending: true,
+      },
+    },
+    {
+      label:
+        'conflicted flag on orphaned doc with markers resolved -> orphaned + conflictFlagPending',
+      input: {
+        inManifest: true,
+        forkFileExists: true,
+        forkHash: EDITED,
+        baseHash: BASE,
+        cacheHash: undefined,
+        conflictedFlag: true,
+        markersPresent: false,
+      },
+      expected: { state: 'orphaned', orphaned: true, conflicted: false, conflictFlagPending: true },
+    },
+    {
+      label: 'conflicted flag with missing file -> missing + conflictFlagPending false',
+      input: {
+        inManifest: true,
+        forkFileExists: false,
+        baseHash: BASE,
+        cacheHash: BASE,
+        conflictedFlag: true,
+        markersPresent: false,
+      },
+      expected: { state: 'missing', conflicted: false, conflictFlagPending: false },
     },
   ];
 

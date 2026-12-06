@@ -105,6 +105,63 @@ export function isDirOnPath(
 }
 
 /**
+ * Normalize a path for equality or prefix comparisons using the target platform's semantics.
+ */
+function normalizePlatformPath(value: string, platform: NodeJS.Platform): string {
+  const path = pathFor(platform);
+  const unquoted =
+    platform === 'win32' && value.length >= 2 && value.startsWith('"') && value.endsWith('"')
+      ? value.slice(1, -1)
+      : value;
+  const resolved = path.resolve(unquoted);
+  return platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+/**
+ * Detect when the active `tbd` binary comes from a PATH directory different from
+ * npm's global bin directory (e.g. `~/.local/bin/tbd` shadowing an fnm/nvm prefix).
+ *
+ * Returns null when the active executable is not invoked from a PATH directory (for
+ * example a local repo build `node dist/bin.mjs`), when its directory matches
+ * `npmBinDir`, or when its resolved real path already lives inside `npmPrefix`.
+ */
+export function findShadowedTbdBinDir(params: {
+  npmPrefix: string;
+  npmBinDir: string;
+  activeBinDir: string | undefined;
+  activeRealPath?: string;
+  pathValue: string | undefined;
+  platform: NodeJS.Platform;
+}): string | null {
+  const { npmPrefix, npmBinDir, activeBinDir, activeRealPath, pathValue, platform } = params;
+  if (!activeBinDir || !isDirOnPath(activeBinDir, pathValue, platform)) {
+    return null;
+  }
+
+  const normalizedActive = normalizePlatformPath(activeBinDir, platform);
+  const normalizedNpmBin = normalizePlatformPath(npmBinDir, platform);
+  if (normalizedActive === normalizedNpmBin) {
+    return null;
+  }
+
+  // If the PATH shim symlinks into the active npm prefix (e.g. /usr/local/bin/tbd ->
+  // <prefix>/lib/node_modules/get-tbd/...), `npm install -g` updates the target in place.
+  if (activeRealPath) {
+    const path = pathFor(platform);
+    const normalizedReal = normalizePlatformPath(activeRealPath, platform);
+    const normalizedPrefix = normalizePlatformPath(npmPrefix, platform);
+    if (
+      normalizedReal === normalizedPrefix ||
+      normalizedReal.startsWith(`${normalizedPrefix}${path.sep}`)
+    ) {
+      return null;
+    }
+  }
+
+  return pathFor(platform).resolve(activeBinDir);
+}
+
+/**
  * Read npm's global prefix, or null when npm is unavailable or does not answer.
  *
  * A missing npm is not an error here: it means there is no global install location to

@@ -57,7 +57,9 @@ $ tbd create "Initial Issue 2" --type=bug
 ```console
 $ tbd sync
 ✓ [..]
+Syncing docs... done ([..])
 ✓ [..]
+Syncing issues (fetch/merge/push)... done ([..])
 ? 0
 ```
 
@@ -140,7 +142,9 @@ ahead
 ```console
 $ tbd sync 2>&1
 ✓ Docs up to date
+Syncing docs... done ([..])
 ✓ [..]
+Syncing issues (fetch/merge/push)... done ([..])
 ? 0
 ```
 
