@@ -20,14 +20,15 @@ Bring `tbd` to first-class reliability, setup, and ergonomics in **Antigravity**
 Codex**, add opt-in **Gemini CLI** support, and eliminate the CLI, upgrade, and
 self-documentation rough edges documented in
 [review-2026-12-06-antigravity-gemini-and-agent-ergonomics.md](../../reviews/review-2026-12-06-antigravity-gemini-and-agent-ergonomics.md)
-(Findings A1–A10), while preserving full backward compatibility and existing workflows
+(Findings A1–A11), while preserving full backward compatibility and existing workflows
 for **Claude Code** and **Codex**.
 
 ## Goals
 
-- Eliminate every live crash and log-flood defect in PTY-backed and sandboxed agent
-  terminals (`paginateOutput()` `spawn EPERM`, `spinner()` frame spam, and
-  `tbd docs update --dry-run` lock acquisition).
+- Eliminate every live crash, log-flood, and dry-run data-loss defect in PTY-backed and
+  sandboxed agent terminals (`paginateOutput()` `spawn EPERM`, `spinner()` frame spam,
+  `tbd docs update --dry-run` lock acquisition, and `tbd docs unfork --dry-run` dropping
+  global `--dry-run` and deleting customized local edits).
 - Make harness detection and session identity accurate across Claude Code, Codex,
   Cursor, Antigravity, and Gemini CLI—without cross-harness impersonation or
   `GEMINI_API_KEY` false positives.
@@ -65,12 +66,13 @@ for **Claude Code** and **Codex**.
 `tbd` v0.13.0 (`521fc3b7`) has been battle-tested primarily in Claude Code and Codex.
 Live evaluation in Antigravity (Gemini 4 Neon) plus a field report from a second
 Antigravity upgrade and sync session on a 13.5k-bead repository with Linear enabled
-identified ten verified issues (A1–A10) across three themes:
+identified eleven verified issues (A1–A11) across three themes:
 
-1. **Runtime and upgrade friction (A1–A4, A7–A8):** PTY terminals with `TERM=dumb` and
-   `PAGER=cat` crash `paginateOutput()` with `Error: spawn EPERM` and flood logs with 80
-   ms spinner frames; Seatbelt-protected `.git/` blocks writes and breaks
-   `tbd docs update --dry-run`; `.tbd/state.yml` lets Antigravity impersonate
+1. **Runtime and upgrade friction (A1–A4, A7–A8, A11):** PTY terminals with `TERM=dumb`
+   and `PAGER=cat` crash `paginateOutput()` with `Error: spawn EPERM` and flood logs
+   with 80 ms spinner frames; Seatbelt-protected `.git/` blocks writes and breaks
+   `tbd docs update --dry-run`; `tbd docs unfork --dry-run` drops global `--dry-run` and
+   deletes customized local edits; `.tbd/state.yml` lets Antigravity impersonate
    `claude-code`; `forks.yml` retains stale `conflicted: true` silently after markers
    are resolved; `tbd sync` emits no phase timings; and shadowed global binaries plus
    workspace `.npmrc` `min-release-age` trip up CLI upgrades.
@@ -81,11 +83,13 @@ identified ten verified issues (A1–A10) across three themes:
    `tbd prime`; `tbd status` omits format, identity, and policy summary; and upgrade-PR
    deferral rules for new policies and opt-in `f09` are unstated.
 3. **Missing harness surfaces and hook adapters (A5):** Antigravity
-   (`.agents/hooks.json`, `run_command`, camelCase stdin, JSON `injectSteps`/`Stop`) and
-   Gemini CLI (`.gemini/settings.json`, `PreCompress`/`AfterTool`, `run_shell_command`,
-   pure JSON `additionalContext`, `GEMINI.md` default) have incompatible hook schemas
-   that current `.claude/` and `.codex/` bash scripts cannot serve, and `tbd prime`
-   checks only `.claude/settings.json` for installed hooks.
+   (`.agents/hooks.json`, `run_command`, camelCase stdin on tool events, JSON
+   `injectSteps` on `SessionStart`, passive `PostToolUse` observer, and `Stop`
+   `decision: "continue"`) and Gemini CLI (`.gemini/settings.json`, `SessionStart` and
+   `AfterTool` on `run_shell_command`, pure JSON `additionalContext`, `GEMINI.md`
+   default) have incompatible hook schemas that current `.claude/` and `.codex/` bash
+   scripts cannot serve, and `tbd prime` checks only `.claude/settings.json` for
+   installed hooks.
 
 ## Design
 
@@ -98,22 +102,29 @@ shared, harness-neutral primitives underneath:
    checks across colors, pagination, and spinners, ensuring humans in interactive
    terminals keep rich output while PTY-backed and piped agents always get clean plain
    text.
-2. **Strict read-only and `--dry-run` invariants** ensure no dry-run or diagnostic
-   command touches `$GIT_COMMON_DIR/tbd/locks/`, paired with sandbox-aware diagnostics
-   when `.git/tbd/` write commands hit `EPERM`.
+2. **Strict dry-run preview invariants** ensure the named preview commands
+   (`docs fork --dry-run`, `docs update --dry-run`, `docs unfork --dry-run`,
+   `sync --dry-run`, and `sync --status`) neither mutate repository files nor touch
+   `$GIT_COMMON_DIR/tbd/locks/`. Steady-state reads remain lock-free, while auto-repair
+   on fresh or damaged checkouts (`data-context.ts:335-359`) and `tbd doctor`’s
+   intentional shared-lock writability probe (`doctor.ts:2876-2886`) remain explicit and
+   clearly documented alongside sandbox-aware `EPERM` diagnostics.
 3. **Live-harness-aware identity resolution** adds Antigravity detection, fixes the
-   `GEMINI_API_KEY` false positive, and prevents stale `.tbd/state.yml` entries from
-   impersonating another harness across Claude Code, Codex, Antigravity, and Gemini CLI.
+   `GEMINI_API_KEY` false positive, prevents stale `.tbd/state.yml` entries from
+   impersonating another harness, and guarantees distinct resolved `identity.name`
+   values across concurrent Antigravity conversations.
 4. **Slim, contract-preserving orientation docs** tighten `.agents/skills/tbd/SKILL.md`
    and add `tbd prime --status` plus richer `tbd status` while honoring every existing
    pinned assertion in `integration-files.test.ts`, `review-lifecycle-contract.test.ts`,
    and `policy-grants-docs.test.ts` (including keeping dated model names strictly inside
-   the single dated section of `agent-model-tiers.md`).
-5. **CLI-native hook adapters (`tbd hook`)** avoid cloning 400-line bash scripts across
-   four harnesses. Existing `.claude/` and `.codex/` shell scripts stay supported and
-   keep their local-first `npx` fallback; new `antigravity` and `gemini` surfaces invoke
-   thin launchers backed by `tbd hook session-start --format=...` and
-   `tbd hook closing-check --format=...`.
+   the single dated section of `agent-model-tiers.md`) and splitting per-surface skill
+   rendering and `doctor` checks in lockstep.
+5. **CLI-native hook adapters (`tbd hook`) with capability checks** avoid cloning
+   400-line bash scripts across four harnesses.
+   Existing `.claude/` and `.codex/` shell scripts stay supported and keep their
+   local-first `npx` fallback; new `antigravity` and `gemini` surfaces invoke thin
+   launchers that verify `tbd hook` availability (rather than format readability alone)
+   and emit safe JSON no-ops with actionable stderr when no eligible CLI is available.
 
 ### Components
 
@@ -142,52 +153,77 @@ shared, harness-neutral primitives underneath:
   `Syncing integrations (linear)... done (12.8s)`) in text mode (suppressed under
   `--quiet` and `--json`) so long syncs remain observable without spinner spam.
 
-#### 2. Lock-Free Dry-Run, Sandbox Diagnostics, and Fork Conflict Clarity (A2, A4, A10)
+#### 2. Lock-Free Dry-Run Previews, Data-Loss Fix, Sandbox Diagnostics, and Fork Conflict Clarity (A2, A4, A11)
 
 - **`packages/tbd/src/cli/commands/docs-fork.ts`:**
   - In `DocsUpdateHandler.run()`: bypass `withForkManifestLock()` when `options.dryRun`
     is true (matching `DocsForkHandler`), reading the manifest read-only.
-  - In `DocsUnforkHandler`: wire global `--dry-run` so `tbd docs unfork --dry-run`
-    reports what would be removed without taking the lock or mutating files.
+  - In `DocsUnforkHandler` (**High data-loss fix, A11**): wire both global
+    (`tbd --dry-run docs unfork`) and subcommand (`tbd docs unfork --dry-run`) flag
+    placements (`docs-fork.ts:833-841`), and return before acquiring
+    `withForkManifestLock()` or calling `unforkDoc()` so `--force` and `--all` previews
+    leave customized fork files, `.tbd/doc-forks/base/` snapshots, `forks.yml`,
+    `docs/tbd/README.md`, and `.git/tbd/locks/` completely untouched.
   - When `DocsUpdateHandler` clears a stale `conflicted: true` flag on disk after
     markers are resolved, record the doc in a `clearedConflicts` list (included in both
     text output—`Cleared conflict state for <name>`—and `--json`) instead of printing
     `All forked docs are up to date.`
 - **`packages/tbd/src/file/fork-manifest.ts` and
   `packages/tbd/src/file/fork-update.ts`:**
-  - Add a `conflictFlagPending: boolean` modifier on `ForkStatus`
-    (`Boolean(input.conflictedFlag && !input.markersPresent)`) while preserving existing
-    `state: 'customized'` and `conflicted: false` for callers that check `state`.
-  - Render `customized (conflict flag pending; run 'tbd docs update')` in
-    `tbd docs status` (and expose `conflictFlagPending` in JSON) whenever
+  - Add a `conflictFlagPending: boolean` modifier on `ForkStatus` computed only when the
+    fork file exists and is readable:
+    `Boolean(input.forkFileExists && input.conflictedFlag && !input.markersPresent)`.
+    Preserve the computed `state` (`forked`, `customized`, `orphaned`, etc.)
+    and `stale` modifier untouched; never assume a resolved fork is always `customized`
+    (resolving to upstream content yields `forked`, and a missing file yields `missing`
+    with `conflictFlagPending: false`).
+  - In `tbd docs status` (`docs-fork.ts:423-455`), keep JSON `state` set to the existing
+    unmodified display label (`r.label`) and emit `conflictFlagPending` as an additive
+    boolean field; decorate **text output only** (for example,
+    `<label> (conflict flag pending; run 'tbd docs update')`) whenever
     `conflictFlagPending` is true.
   - Update `fork-update.ts:316` message to:
     `wrote merged content with conflict markers; resolve them, then run 'tbd docs update' to clear conflict state`.
 - **`packages/tbd/src/cli/commands/doctor.ts` and
   `packages/tbd/src/file/common-dir-layout.ts`:**
+  - Preserve `tbd doctor`’s intentional shared-lock writability probe
+    (`doctor.ts:2876-2886`) and document that auto-repair on fresh or damaged checkouts
+    (`data-context.ts:335-359`) may lock even on read paths.
   - When `mkdir` on `$GIT_COMMON_DIR/tbd/locks/...` fails with `EPERM`, check whether
     the workspace root is writable (or `ANTIGRAVITY_AGENT` is set).
-    If so, report a sandbox-specific diagnosis explaining that the agent sandbox
-    protects `.git/`, that read-only commands continue to work, and that bead
-    writes/syncs require elevated execution or a sandbox allowlist for `.git/tbd/`.
+    If so, report a diagnostic listing agent sandboxing protecting `.git/` as one likely
+    cause (alongside filesystem permissions/ACLs), noting that steady-state read-only
+    commands continue to work while bead writes and syncs require elevated execution or
+    a `.git/tbd/` allowlist.
 
 #### 3. Harness Detection, Identity Isolation, and Shadowed-Binary Diagnostics (A3, A8)
 
-- **`packages/tbd/src/lib/agent-identity.ts`:**
+- **`packages/tbd/src/lib/agent-identity.ts` and
+  `packages/tbd/src/cli/commands/start.ts`:**
   - Add Antigravity detection ahead of fallback:
     `if (env.ANTIGRAVITY_AGENT || env.ANTIGRAVITY_CONVERSATION_ID) return 'antigravity';`
   - Change Gemini CLI detection to `if (env.GEMINI_CLI) return 'gemini-cli';` (removing
     `env.GEMINI_API_KEY`).
   - Add `env.GEMINI_MODEL` to `detectModel()`.
-  - In `resolveAgentIdentity()`: when `source` would resolve from cached
-    `.tbd/state.yml` `session.agent_name`, ignore the cached session name if
-    `detectHarness()` returns a concrete harness (`!== 'unknown'`) that disagrees with
-    the cached name’s `<harness>@` prefix.
-    When `ANTIGRAVITY_CONVERSATION_ID` is set and no explicit `--as` or `TBD_AGENT` is
-    provided, include a stable short suffix derived from the conversation ID (for
-    example, `antigravity-<6hex>@<host>`) or expose it via `tbd whoami --json` so
-    parallel Antigravity subagents naturally have distinct acting names without
-    colliding on `tbd start`.
+  - Because `tbd start` (`start.ts:113-126`) compares only `identity.name`, automatic
+    per-conversation isolation requires **distinct resolved `identity.name` values**:
+    - When `ANTIGRAVITY_CONVERSATION_ID` is set and neither `--as` nor `TBD_AGENT` is
+      provided, derive a deterministic conversation-scoped acting name (for example,
+      `antigravity-<8hex>@<host>` from the normalized conversation ID) and bypass
+      `.tbd/state.yml`’s shared `agent_name` so interleaved Antigravity conversations
+      never collide or see “already yours” on another conversation’s bead.
+    - When no conversation ID is present and `resolveAgentIdentity()` consults cached
+      `.tbd/state.yml` `session.agent_name`, ignore the cached session name (and
+      `agent_id`) whenever `detectHarness()` returns a concrete harness
+      (`!== 'unknown'`) whose prefix disagrees with the cached name’s `<harness>@`
+      prefix.
+    - Update `tbd whoami --ensure-id` (`start.ts:41-54`) so it never reuses or
+      overwrites a cached `agent_id`/`agent_name` belonging to a different harness or
+      conversation: for conversation-scoped sessions (`ANTIGRAVITY_CONVERSATION_ID`),
+      derive identity directly from the conversation without mutating the shared
+      `.tbd/state.yml` slot (or key per-conversation state cleanly), while preserving
+      idempotent re-entry within the same conversation and preserving `--as` /
+      `TBD_AGENT` overrides at highest priority.
 - **`packages/tbd/src/lib/npm-global-bin.ts` and
   `packages/tbd/src/cli/commands/doctor.ts`:**
   - Extend the npm global bin check to resolve the currently running `tbd` executable
@@ -210,10 +246,12 @@ shared, harness-neutral primitives underneath:
       `subagents: granted`), and strictly user-initiated `/swarm` (never started
       unprompted). Document abstract model tier selectors (`inherit`, `pro`, `flash`,
       `flash_lite`) vs. `/swarm` catalog model pinning, `Workspace` isolation modes
-      (`inherit` for read-only reviewers, `share` for parallel writers sharing
-      `$GIT_COMMON_DIR/tbd/`, warning against unsynced bead writes in `branch` isolated
-      clones and requiring integration before `kill`), and **reactive wakeup** (never
-      poll in a loop; end the turn and wait for wakeup notifications).
+      (`inherit` for read-only reviewers; for `share` and `branch`, verify actual
+      topology by comparing canonical
+      `git rev-parse --path-format=absolute --git-common-dir` on parent and subagent,
+      follow `coordinate-collaborators.md:17-31` for shared common-dir vs.
+      separate clone, and always integrate work before `kill`), and **reactive wakeup**
+      (never poll in a loop; end the turn and wait for wakeup notifications).
     - **Gemini CLI:** Document `.gemini/agents/*.md`, `settings.json` `agents.overrides`
       (`modelConfig.model`, `runConfig.maxTurns`), and built-in subagents.
   - Qualify the universal *On Every Platform* and *Step 5 Wait and Continue* rules so
@@ -231,18 +269,27 @@ shared, harness-neutral primitives underneath:
   Guidance** and **Gemini CLI Guidance** sections covering rules, skills, hooks,
   plugins/extensions, and sandboxes alongside Claude Code and Codex.
 - **`packages/tbd/docs/shortcuts/system/skill-baseline.md`,
-  `packages/tbd/docs/install/`, and `AGENTS.md` block:**
-  - Split skill frontmatter generation cleanly: keep
-    `allowed-tools: Bash(tbd:*) Read Write` on `.claude/skills/tbd/SKILL.md` (Claude
-    Code mirror) while omitting Claude-only `allowed-tools` from portable
-    `.agents/skills/tbd/SKILL.md` and `skills/tbd/SKILL.md`.
+  `packages/tbd/docs/install/`, `packages/tbd/src/cli/commands/doctor.ts`, and
+  `AGENTS.md` block:**
+  - Split skill frontmatter generation and verification together in Phase 2: render
+    per-surface payloads (`buildSkillPayload` for `claude` with
+    `allowed-tools: Bash(tbd:*) Read Write` vs.
+    `portable` and `skills/tbd/SKILL.md` without Claude-only `allowed-tools`), update
+    `doctor.ts:2418-2429` to compare each surface against its own expected payload, and
+    update `setup-flows.test.ts:180-202` and `integration-files.test.ts:456-463` to
+    assert equal bodies, the exact intended frontmatter difference, and a clean
+    `tbd doctor` pass after repeated setup.
   - Slim `skill-baseline.md` by moving Linear internal field/map/delimiter details,
     detailed f09 decision mechanics, and proxy-403 troubleshooting to `tbd docs manual`
     and shortcuts, and evaluating moving the 175-line appended shortcut/guideline table
     behind `tbd shortcut --list` / `tbd guidelines --list` while preserving every pinned
     routing contract across `skill-baseline`, `skill-brief`, and `skill-minimal`.
-  - Add upfront CLI-only boundary (*never inspect or edit `.tbd/` or `.git/tbd/`
-    internals directly*), read-only vs.
+  - Add an upfront storage-boundary rule distinguishing **internal bead storage, cache,
+    and machine state** (`.git/tbd/`, `.tbd/state.yml`, `.tbd/docs/`,
+    `.tbd/doc-forks/base/`—operate strictly through the `tbd` CLI) from **documented
+    tracked configuration, generated diffs, and recovery work** (such as
+    `.tbd/config.yml` when `tbd shortcut setup-linear` directs editing it, or committing
+    `.tbd/workspaces/outbox/`). Also add a read-only vs.
     `.git/tbd/` write summary (for sandboxed harnesses), `tbd web --open` daemon
     guidance (matching Antigravity `IsDaemon: true`), and the `which -a tbd` upgrade
     check.
@@ -253,17 +300,25 @@ shared, harness-neutral primitives underneath:
 - **`packages/tbd/docs/shortcuts/standard/setup-tbd.md` and
   `packages/tbd/docs/guidelines/tbd-sync-troubleshooting.md`:**
   - Add shadowed-install verification (`which -a tbd` vs.
-    `npm prefix -g`), `--min-release-age=0` (and workspace `.npmrc` / `NPM_CONFIG_*`
-    notes) for user-approved cool-off exceptions, and one explicit sentence confirming
-    that an upgrade PR may leave newly added policies unanswered and defer opt-in `f09`
-    activation to a separate coordinated PR.
+    `npm prefix -g`), package-scoped user-approved cool-off exception guidance (check
+    effective user, global, and `NPM_CONFIG_MIN_RELEASE_AGE` / `NPM_CONFIG_BEFORE`
+    settings; preserve the cutoff and `--ignore-scripts`; use an exact approved version
+    with `--min-release-age-exclude=get-tbd` on npm 11.17+ and follow
+    `supply-chain-hardening.md:229-246` on older npm—never blindly disabling the gate
+    for transitive dependencies), and one explicit sentence confirming that an upgrade
+    PR may leave newly added policies unanswered and defer opt-in `f09` activation to a
+    separate coordinated PR.
   - Add sandbox-protected `.git/` and Antigravity `branch` vs.
-    `share` notes to `tbd-sync-troubleshooting.md`.
+    `share` `--git-common-dir` verification notes to `tbd-sync-troubleshooting.md`.
 - **`packages/tbd/src/cli/commands/status.ts`, `prime.ts`, `setup.ts`, `shortcut.ts`:**
-  - Add `Format` (`f08` / `f09`), `Identity` (resolved `tbd whoami` name and harness),
-    and a one-line `Policies` summary to `tbd status` (and `tbd status --json`).
-  - Add `tbd prime --status` (emits dynamic installation, project status, format,
-    identity, and effective policy grants without repeating the skill body).
+  - Add **effective** `Format` resolved via `readEffectiveFormat()` (matching
+    `config.ts:245-253` / `tbd config get tbd_format --effective`), labeling the
+    checkout config stamp separately whenever it differs (for example,
+    `Format: f09 (checkout config: f08)`), plus `Identity` (resolved `tbd whoami` name
+    and harness) and a one-line `Policies` summary to `tbd status` (and
+    `tbd status --json`).
+  - Add `tbd prime --status` (emits dynamic installation, project status, effective
+    format, identity, and effective policy grants without repeating the skill body).
   - Fix stale help text (`setup.ts:3911`, `shortcut.ts:494-496`), map harnesses in
     `setup --help` `--surfaces`, and restrict the 10-line Getting Started footer to root
     `tbd --help`.
@@ -272,48 +327,83 @@ shared, harness-neutral primitives underneath:
 
 - **New CLI subcommand group: `tbd hook`** (`packages/tbd/src/cli/commands/hook.ts`):
   - `tbd hook session-start --format=<claude|codex|antigravity|gemini-cli> [--brief]`:
-    runs `whoami --ensure-id` (respecting live harness) and renders `prime` wrapped in
-    the target harness’s exact stdout contract:
+    runs `whoami --ensure-id` (respecting live harness and conversation isolation) and
+    renders `prime` wrapped in the target harness’s exact stdout contract:
     - `claude` / `codex`: plain text (unchanged).
     - `antigravity`: `{"injectSteps":[{"systemMessage":{"systemMessage":"..."}}]}`.
     - `gemini-cli`: `{"hookSpecificOutput":{"additionalContext":"..."}}` (guaranteed
       pure JSON on stdout; diagnostics only on stderr).
-  - `tbd hook closing-check --format=<claude|codex|antigravity|gemini-cli>`: reads hook
-    stdin JSON, extracts the command from `toolCall.args.CommandLine` (Antigravity) or
-    `tool_input.command` (Claude/Codex/Gemini CLI), runs the shared
-    `git-push-detector.ts` parser, and emits the harness-appropriate response:
-    - `antigravity` (`Stop` event): checks `continuationActive === true` to avoid loops;
-      if a turn pushed without closing/syncing, returns
-      `{"decision":"continue","reason":"..."}`, otherwise `{}`. (Used on `Stop` rather
-      than `PostToolUse` because Antigravity’s `PostToolUse` `overwriteResult` replaces
-      tool output instead of appending.)
-    - `gemini-cli` (`AfterTool` on `run_shell_command`): returns
+  - `tbd hook post-tool --format=antigravity`: passive `PostToolUse` observer for
+    Antigravity `run_command`. Reads camelCase stdin (`toolCall.name`,
+    `toolCall.args.CommandLine`, `conversationId`), runs `git-push-detector.ts`, records
+    per-conversation/turn pending closing-reminder state under machine-local
+    `$GIT_COMMON_DIR/tbd/` (or session temp state when `.git/` is read-only in sandbox)
+    when `git push` runs, clears that pending state when `tbd sync` succeeds, and always
+    returns `{}` so tool output is never overwritten.
+  - `tbd hook closing-check --format=<claude|codex|antigravity|gemini-cli>`:
+    - `antigravity` (`Stop` event): reads `conversationId`, `terminationReason`, and
+      `continuationActive` (remembering `Stop` carries no `toolCall`). Returns `{}` on
+      `continuationActive === true`, `terminationReason === 'USER_CANCELED'`, or when no
+      pending push exists for that conversation; otherwise clears/marks the pending
+      state and emits `{"decision":"continue","reason":"..."}` once.
+    - `gemini-cli` (`AfterTool` on `run_shell_command`): extracts `tool_input.command`,
+      runs `git-push-detector.ts`, and returns
       `{"hookSpecificOutput":{"additionalContext":"..."}}` on `git push`, else `{}`.
     - `claude` / `codex`: existing behavior preserved.
+- **Launcher capability and mixed-version compatibility contract (B3):**
+  - Checking `tbd_format` readability alone (`setup.ts:599-608`, `config.ts:130-164`)
+    does **not** guarantee `tbd hook` exists: a teammate on `v0.13.0` (or a checkout
+    pinning `tbd_fallback_version: 0.11.0`) can read `f08`/`f09` yet lacks `tbd hook`.
+  - Generated `.agents/scripts/` and `.gemini/` launchers must check hook capability
+    (minimum version `tbd_version_at_least` or `tbd hook --help`) for both the local CLI
+    and the configured fallback pin.
+    When no eligible version is available (including during the 14-day supply-chain
+    cool-off window), the launcher must emit a valid harness JSON no-op (`{}`) on stdout
+    and print an actionable upgrade message to stderr, exiting 0 so sessions never fail
+    on invalid JSON.
+  - Promoting `antigravity` into default `--surfaces=all` is **gated** on passing
+    mixed-version tests simulating `v0.11.0`/`v0.13.0` local CLIs and the 14-day
+    cool-off window.
 - **New `--surfaces` targets in `setup.ts` and `integration-paths.ts`:**
-  - **Main default surfaces (`tbd setup --auto` / `--surfaces=all`):** `portable`,
-    `agents-md`, `claude`, `claude-agents`, `codex`, `codex-agents`, and
-    **`antigravity`** (making Claude Code, Codex, and Antigravity the three first-class
-    default harnesses):
+  - **Main default surfaces (`tbd setup --auto` / `--surfaces=all`, once launcher proof
+    passes):** `portable`, `agents-md`, `claude`, `claude-agents`, `codex`,
+    `codex-agents`, and **`antigravity`** (making Claude Code, Codex, and Antigravity
+    the three first-class default harnesses):
     - **`antigravity`** (default): installs/merges a `"tbd"` entry in
-      `.agents/hooks.json` (`SessionStart` and `Stop`) referencing thin local-first
-      launcher scripts under `.agents/scripts/` (using relative `./scripts/...`, since
-      Antigravity sets hook CWD to the directory containing `hooks.json`). Preserves all
-      non-`tbd` top-level hook keys in `.agents/hooks.json`.
+      `.agents/hooks.json` (`SessionStart`, passive `PostToolUse` on `run_command`, and
+      `Stop`) referencing thin local-first launcher scripts under `.agents/scripts/`
+      (using relative `./scripts/...`, since Antigravity sets hook CWD to the directory
+      containing `hooks.json`). Preserves all non-`tbd` top-level hook keys in
+      `.agents/hooks.json`.
   - **Opt-in surfaces (not installed by default `all`; selectable via `--surfaces`):**
-    - **`gemini`**: installs/merges `SessionStart`, `PreCompress`, and `AfterTool`
-      (`matcher: "run_shell_command"`) hooks into `.gemini/settings.json`, plus ensures
-      `context.fileName` includes `AGENTS.md` alongside `GEMINI.md` (preserving existing
-      user entries) so stock Gemini CLI reads `AGENTS.md` and policy grants.
+    - **`gemini`**: installs/merges `SessionStart` and `AfterTool`
+      (`matcher: "run_shell_command"`) hooks into `.gemini/settings.json` (omitting
+      `PreCompress`, which is asynchronous and advisory in Gemini CLI and cannot restore
+      model context), plus ensures `context.fileName` includes `AGENTS.md` alongside
+      `GEMINI.md` (handling both string and array forms and preserving existing user
+      entries). Document `--surfaces=portable,agents-md,gemini` for fresh repos when the
+      managed `AGENTS.md` policy block is expected (`setup.ts:3124-3143` installs
+      `agents-md` independently).
     - **`antigravity-agents`** (`.agents/agents/tbd-*.md` with `subagent: true`,
       `mainAgent: false`, inherited/config-driven model—never frozen stale model
       strings) and **`gemini-agents`** (`.gemini/agents/tbd-*.md`), kept opt-in so
       repositories are not cluttered unless requested (see Open Questions).
-- **Multi-surface parity in `prime.ts`, `status.ts`, `doctor.ts`, and `uninstall.ts`:**
+- **Multi-surface parity and shared-settings ownership rules in `prime.ts`, `status.ts`,
+  `doctor.ts`, and `uninstall.ts`:**
   - Update `prime.ts:checkHooksInstalled()` to check Claude Code, Codex, Antigravity,
     and Gemini CLI hooks and report which hook surfaces are active.
-  - Report Antigravity and Gemini CLI surfaces in `tbd status`, `tbd doctor`, and
-    `tbd uninstall` with the same ownership/format guards as Claude and Codex.
+  - Define an explicit ownership rule for `uninstall.ts` (which at
+    `uninstall.ts:131-136` today leaves skills, hooks, and `AGENTS.md` in place and
+    removes only marker-owned tier agent files):
+    - Generated launcher scripts (`.agents/scripts/tbd-*.sh`) carry the
+      `DO NOT EDIT: Generated by tbd setup` marker and are removable only when
+      unmodified/owned.
+    - Inside shared settings files (`.agents/hooks.json`, `.gemini/settings.json`),
+      `uninstall` removes only provably `tbd`-owned entries (exact generated hook
+      entries matching `tbd`’s managed launcher commands or explicit ownership marker)
+      and **preserves** any pre-existing, ambiguous, or user-modified hook entries and
+      any `context.fileName` entries (string or array) unless unambiguously recorded as
+      `tbd`-added—reporting skipped user-owned items clearly without aborting uninstall.
   - Bump `AGENT_INTEGRATION_FORMAT` from `f101` to `f102` when managed surface headers
     or generated hook contracts change incompatibly so older `tbd` releases refuse to
     overwrite them.
@@ -321,95 +411,119 @@ shared, harness-neutral primitives underneath:
 ### API Changes
 
 - **CLI flags and commands (additive, backward-compatible):**
-  - `tbd prime --status`: prints dynamic status, format, identity, and policy grants
-    without the full skill body.
-  - `tbd docs unfork --dry-run`: previews unfork without acquiring a lock or mutating
-    files.
-  - `tbd hook session-start --format=<harness> [--brief]` and
+  - `tbd prime --status`: prints dynamic status, effective format, identity, and policy
+    grants without the full skill body.
+  - `tbd docs unfork --dry-run` (and `tbd --dry-run docs unfork`): previews unfork
+    without acquiring a lock or mutating files.
+  - `tbd hook session-start --format=<harness> [--brief]`,
+    `tbd hook post-tool --format=antigravity`, and
     `tbd hook closing-check --format=<harness>`: CLI-native hook adapters.
   - `tbd setup --surfaces` promotes `antigravity` into the default surface set alongside
-    `portable`, `agents-md`, `claude`, `claude-agents`, `codex`, and `codex-agents`, and
-    adds opt-in `gemini` (plus optional `antigravity-agents`, `gemini-agents`).
+    `portable`, `agents-md`, `claude`, `claude-agents`, `codex`, and `codex-agents`
+    (gated on the mixed-version launcher proof), and adds opt-in `gemini` (plus optional
+    `antigravity-agents`, `gemini-agents`).
 - **JSON output additions (additive fields only; no breaking removals):**
-  - `tbd status --json`: adds `format`, `identity`, `policies_summary`, and
-    `integrations.antigravity_hooks` / `integrations.gemini_hooks`.
-  - `tbd docs status --json`: adds `conflictFlagPending: boolean` per forked row.
+  - `tbd status --json`: adds `format` (effective), optional `checkout_format` when
+    different, `identity`, `policies_summary`, and `integrations.antigravity_hooks` /
+    `integrations.gemini_hooks`.
+  - `tbd docs status --json`: preserves existing `state` values untouched and adds
+    `conflictFlagPending: boolean` per forked row.
   - `tbd docs update --json`: adds `clearedConflicts: string[]`.
-  - `tbd whoami --json`: reports `harness: 'antigravity'` when detected and optional
-    `conversation_id` provenance.
+  - `tbd whoami --json`: reports `harness: 'antigravity'` and conversation-scoped
+    resolved `name` (`antigravity-<8hex>@<host>`) when `ANTIGRAVITY_CONVERSATION_ID` is
+    active.
 
 ## Implementation Plan
 
-### Phase 1: Runtime Unblock, Dry-Run Safety, Fork Conflict Clarity, and Upgrade Ergonomics
+### Phase 1: Runtime Unblock, Dry-Run Data-Loss Fix, Fork Conflict Clarity, and Upgrade Ergonomics
 
-Addresses Findings **A1, A2, A3, A4, A7, A8**, plus `docs unfork --dry-run` from
-**A10**. Standalone patch-release candidate with zero changes to Claude/Codex surface
-layouts.
+Addresses Findings **A1, A2, A3, A4, A7, A8, A11**. Standalone patch-release candidate
+with zero changes to Claude/Codex surface layouts.
 
 - [ ] Add `isInteractiveTerminal()` in `packages/tbd/src/cli/lib/context.ts` and wire
   into `shouldColorize()`, `shouldUseInteractiveOutput()`, `paginateOutput()`,
   `OutputManager.spinner()`, and `shortcut.ts`. Add `PAGER=cat`/`""` short-circuit and
   `try/catch` fallback around `spawn()` in `output.ts`.
-- [ ] Make `DocsUpdateHandler` (`docs-fork.ts:510`) and `DocsUnforkHandler` lock-free
-  under `--dry-run`, and emit explicit conflict-flag clearing in `docs update` plus
-  `conflictFlagPending` status in `fork-manifest.ts` / `docs status` /
-  `fork-update.ts:316`.
-- [ ] Add sandbox-aware `EPERM` diagnostics for `$GIT_COMMON_DIR/tbd` in `doctor.ts` and
-  lock error paths (`common-dir-layout.ts`).
-- [ ] Fix `detectHarness()`, `detectModel()`, and cross-harness session resolution in
-  `packages/tbd/src/lib/agent-identity.ts` (add `antigravity`, remove `GEMINI_API_KEY`,
-  add `GEMINI_MODEL`, ignore stale mismatched `state.yml` harness, support
-  `ANTIGRAVITY_CONVERSATION_ID`).
+- [ ] Fix **A11 (High data-loss bug)** by wiring both global and subcommand `--dry-run`
+  placements into `DocsUnforkHandler` (lock-free, no deletes under `--force` or
+  `--all`), make `DocsUpdateHandler` (`docs-fork.ts:510`) lock-free under `--dry-run`,
+  and emit explicit conflict-flag clearing in `docs update` plus additive
+  `conflictFlagPending` (requiring an existing readable file and preserving JSON
+  `state`) in `fork-manifest.ts` / `docs status` / `fork-update.ts:316`.
+- [ ] Add sandbox-aware `EPERM` diagnostics for `$GIT_COMMON_DIR/tbd` in `doctor.ts`
+  (preserving `doctor`’s intentional lock probe) and lock error paths
+  (`common-dir-layout.ts`), framing sandboxing as one possible cause alongside OS
+  permissions.
+- [ ] Fix `detectHarness()`, `detectModel()`, `resolveAgentIdentity()`, and
+  `whoami --ensure-id` (`agent-identity.ts`, `start.ts:41-54`): add `antigravity`,
+  remove `GEMINI_API_KEY`, add `GEMINI_MODEL`, ignore stale mismatched `state.yml`
+  harness, and derive distinct resolved `identity.name` (`antigravity-<8hex>@<host>`)
+  from `ANTIGRAVITY_CONVERSATION_ID` without polluting shared `state.yml`.
 - [ ] Emit concise per-phase progress and elapsed timing lines in `sync.ts` (docs,
   issues, integrations) in non-quiet text mode.
 - [ ] Extend `npm-global-bin.ts` and `doctor.ts` to warn on shadowed `tbd` executables
   ahead of `npm prefix -g` on `PATH`.
 - [ ] Update `setup-tbd.md` and `skill-baseline.md` with shadowed-install checks,
-  `--min-release-age=0` cool-off exception notes, and upgrade-PR deferral guidance.
+  package-scoped cool-off exception rules (`NPM_CONFIG_MIN_RELEASE_AGE`,
+  `--min-release-age-exclude=get-tbd` on npm 11.17+, `supply-chain-hardening.md:229-246`
+  on older npm), and upgrade-PR deferral guidance.
 
 ### Phase 2: Multi-Harness Sub-Agent Guidance, Platform Docs, and Self-Documentation
 
-Addresses Findings **A6, A9**, and remaining **A10**. Documentation, skill structure,
-and CLI orientation pass while keeping all Claude Code and Codex contracts green.
+Addresses Findings **A6, A9**, and **A10**. Documentation, skill structure, and CLI
+orientation pass while keeping all Claude Code and Codex contracts green.
 
 - [ ] Update `delegate-to-subagents.md` with **Antigravity** and **Gemini CLI** sections
-  (3-layer stack, `Workspace` `inherit`/`share`/`branch` bead rules, reactive wakeup vs.
+  (3-layer stack, `Workspace` `--git-common-dir` topology verification and
+  `coordinate-collaborators.md` alignment, reactive wakeup vs.
   polling, `send_message`, user-only `/swarm`) while preserving Claude Code and Codex
   sections verbatim where valid.
 - [ ] Update `agent-model-tiers.md` with Google/Gemini/Neon suggestions in the single
   dated section and explain abstract tier selectors vs.
   `/swarm` catalog pinning.
 - [ ] Update `agent-platform-integration.md` (add Antigravity and Gemini CLI guidance)
-  and `tbd-sync-troubleshooting.md` (add sandbox `.git/` and workspace modes).
-- [ ] Separate Claude-only `allowed-tools` from the portable skill header so
-  `.claude/skills/tbd/SKILL.md` keeps `allowed-tools` while
-  `.agents/skills/tbd/SKILL.md` and `skills/tbd/SKILL.md` remain portable; slim
-  `skill-baseline.md` without breaking any pinned routing contract; add upfront CLI-only
-  boundary and update `AGENTS.md` managed block to avoid double-loading.
-- [ ] Add `Format`, `Identity`, and `Policies` summary to `tbd status`, add
+  and `tbd-sync-troubleshooting.md` (add sandbox `.git/` and workspace topology checks).
+- [ ] Split skill frontmatter generation and verification together: render per-surface
+  payloads (keeping `allowed-tools` only on `.claude/skills/tbd/SKILL.md`), update
+  `doctor.ts:2418-2429` for per-surface checks, and update `setup-flows.test.ts:180-202`
+  and `integration-files.test.ts:456-463`; slim `skill-baseline.md` without breaking any
+  pinned routing contract; add scoped internal-storage boundary rule (preserving
+  documented `.tbd/config.yml` edits such as `setup-linear.md:89-100`) and update
+  `AGENTS.md` managed block to avoid double-loading.
+- [ ] Add effective `Format` (via `readEffectiveFormat()`, labeling checkout stamp when
+  different), `Identity`, and `Policies` summary to `tbd status`, add
   `tbd prime --status`, clean up stale help text (`setup.ts`, `shortcut.ts`, subcommand
   footer), and reconcile this repo’s own `AGENTS.md` *“Landing the Plane”* section.
 
 ### Phase 3: First-Class Antigravity Default Surface, Opt-In Gemini CLI Surface, and Hook Adapters
 
 Addresses Finding **A5**. Promotes Antigravity to a main default surface alongside
-Claude Code and Codex, adds opt-in Gemini CLI support, and introduces CLI-native hook
-adapters with full parity across setup, status, doctor, prime, and uninstall.
+Claude Code and Codex (gated on mixed-version launcher proof), adds opt-in Gemini CLI
+support, and introduces CLI-native hook adapters with explicit shared-settings ownership
+rules.
 
-- [ ] Implement `tbd hook session-start` and `tbd hook closing-check` commands with
-  `--format=claude|codex|antigravity|gemini-cli`, reusing `git-push-detector.ts` and
-  strict JSON stdout envelopes for Antigravity and Gemini CLI.
-- [ ] Add `antigravity` (`.agents/hooks.json` and `.agents/scripts/` thin local-first
-  launchers that prefer installed `tbd hook` and preserve the 14-day cool-off fallback
-  contract) to the default surface set, and add opt-in `gemini` (`.gemini/settings.json`
-  hooks and `context.fileName` merge) in `integration-paths.ts` and `setup.ts` (bumping
+- [ ] Implement `tbd hook session-start`, `tbd hook post-tool` (passive Antigravity
+  `run_command` observer returning `{}` and tracking per-conversation/turn pending push
+  state cleared on `tbd sync`), and `tbd hook closing-check` (`Stop` handler for
+  Antigravity checking `continuationActive`, `terminationReason`, and pending state;
+  `AfterTool` handler for Gemini CLI), reusing `git-push-detector.ts` and strict JSON
+  stdout envelopes.
+- [ ] Build capability/minimum-version checks and safe JSON no-op fallbacks (`{}` on
+  stdout, actionable stderr) in `.agents/scripts/` and `.gemini/` launchers for both
+  local and `tbd_fallback_version` paths, and prove mixed-version behavior (including
+  v0.11.0/v0.13.0 and the 14-day cool-off window) before enabling `antigravity` in
+  default `--surfaces=all`.
+- [ ] Add `antigravity` (`.agents/hooks.json` with `SessionStart`, `PostToolUse`, and
+  `Stop`) to default surfaces and add opt-in `gemini` (`.gemini/settings.json`
+  `SessionStart` and `AfterTool` hooks—no `PreCompress`—plus `context.fileName` merge
+  supporting string and array forms; document `--surfaces=portable,agents-md,gemini` for
+  fresh repos) in `integration-paths.ts` and `setup.ts` (bumping
   `AGENT_INTEGRATION_FORMAT` to `f102` and updating `docs/tbd-format-versioning.md` if
   managed markers or headers change).
 - [ ] Update `README.md`, `tbd setup --help`, `prime.ts:checkHooksInstalled()`,
-  `status.ts`, `doctor.ts`, and `uninstall.ts` to present Claude Code, Codex, and
-  Antigravity as the primary supported harnesses and detect, validate, and cleanly
-  remove all installed surfaces without regressing any existing Claude Code or Codex
-  hook wiring test.
+  `status.ts`, `doctor.ts`, and `uninstall.ts` (implementing explicit ownership rules
+  that preserve pre-existing, ambiguous, and user-modified entries in shared settings)
+  without regressing any existing Claude Code or Codex hook wiring test.
 - [ ] Add optional `antigravity-agents` / `gemini-agents` surfaces (or finalize based on
   Open Question 1) and document an Antigravity plugin bundle layout (`plugin.json`, root
   `hooks.json`, `skills/`, and `rules/`).
@@ -422,31 +536,43 @@ adapters with full parity across setup, status, doctor, prime, and uninstall.
     and `spinner()`.
   - `packages/tbd/tests/agent-identity.test.ts`: Antigravity detection, `GEMINI_API_KEY`
     non-detection, `GEMINI_MODEL`, cross-harness `state.yml` mismatch handling, and
-    `ANTIGRAVITY_CONVERSATION_ID` disambiguation.
+    interleaved `ANTIGRAVITY_CONVERSATION_ID` claims (`start.ts`), same-conversation
+    re-entry, and `--as` / `TBD_AGENT` overrides.
   - `packages/tbd/tests/doc-fork.test.ts`, `fork-manifest.test.ts`,
     `fork-update.test.ts`, and `setup-dry-run-state.test.ts`: lock-free
-    `docs update --dry-run` and `docs unfork --dry-run` (verifying `$GIT_COMMON_DIR/tbd`
-    is byte-untouched), `conflictFlagPending` state in `docs status`, and explicit
+    `docs update --dry-run` and `docs unfork --dry-run` (testing both flag placements,
+    `--force`, and `--all` against disposable customized forks and asserting fork file,
+    base snapshot, manifest, README, and `.git/tbd/locks/` remain untouched);
+    `conflictFlagPending` across upstream-only (`forked`), `customized`, `missing`, and
+    `orphaned` states (preserving existing JSON `state` values); and explicit
     conflict-flag clearing output in `docs update`.
   - `packages/tbd/tests/sync-summary.test.ts` and `sync-dry-run.test.ts`: per-phase
     timing output in text mode, silent in `--quiet` and `--json`.
   - `packages/tbd/tests/review-lifecycle-contract.test.ts`,
-    `policy-grants-docs.test.ts`, and `integration-files.test.ts`: verify every pinned
-    routing phrase, single-location model-name rule, portable vs.
-    Claude `allowed-tools` split, and `skills/tbd/SKILL.md` drift check.
+    `policy-grants-docs.test.ts`, `setup-flows.test.ts`, and
+    `integration-files.test.ts`: verify every pinned routing phrase, single-location
+    model-name rule, per-surface skill rendering and `doctor` checks (equal bodies,
+    exact `allowed-tools` frontmatter difference, clean `doctor` after repeated setup),
+    `skills/tbd/SKILL.md` drift check, and mixed-stamp (`f08` checkout / `f09` layout)
+    format reporting in `status` and `prime`.
   - `packages/tbd/tests/hook-scripts.test.ts`, `setup-hooks.test.ts`,
     `setup-hook-wiring.test.ts`, `setup-flows.test.ts`, and `setup-tier-agents.test.ts`:
     verify zero regressions for Claude Code and Codex alongside new JSON contract tests
-    for `tbd hook` (Antigravity `SessionStart`/`Stop` with `continuationActive`, Gemini
-    CLI `SessionStart`/`PreCompress`/`AfterTool` pure-JSON stdout) and
-    `.agents/hooks.json` / `.gemini/settings.json` non-destructive merge and uninstall.
+    for `tbd hook` (Antigravity `SessionStart`, passive `PostToolUse` + `Stop` across
+    push alone, push followed by `tbd sync`, two concurrent conversations, cancellation,
+    and repeated `Stop`; Gemini CLI `SessionStart` and `AfterTool` pure-JSON stdout),
+    mixed-version launcher behavior (v0.11.0/v0.13.0 and 14-day cool-off safe `{}`
+    no-op), and repeated setup, manual edits, `--dry-run`, and `uninstall` against
+    pre-populated `.agents/hooks.json` and `.gemini/settings.json` (both string and
+    array `context.fileName`).
 - **Tryscript and golden tests:** Update `golden-output.test.ts` and
   `cli-docs-fork.tryscript.md` / `cli-docs-update.tryscript.md` for new status and
   conflict-clear messages.
 - **Live harness verification:** Run the built CLI (`node packages/tbd/dist/bin.mjs`)
   inside Antigravity’s default Seatbelt sandbox to verify `tbd prime`, `tbd guidelines`,
-  `tbd docs update --dry-run`, `tbd whoami`, `tbd status`, and `tbd doctor`, plus
-  end-to-end smoke checks of `.agents/hooks.json` in Antigravity and existing Claude
+  `tbd docs update --dry-run`, `tbd docs unfork --dry-run`, `tbd whoami`, `tbd status`,
+  and `tbd doctor`, validate actual `.agents/hooks.json` context delivery in Antigravity
+  and `.gemini/settings.json` context delivery in Gemini CLI, and verify existing Claude
   Code / Codex hook suites.
 
 ## Rollout Plan
