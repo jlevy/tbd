@@ -309,7 +309,7 @@ function isDisabledPager(pager: string | undefined): boolean {
   }
   const cmd = trimmed.split(/\s+/)[0] ?? '';
   const base = cmd.split(/[\\/]/).pop()?.toLowerCase() ?? '';
-  return base === 'cat';
+  return base === 'cat' || base === 'cat.exe';
 }
 
 /**

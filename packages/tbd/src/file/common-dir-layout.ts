@@ -7,6 +7,7 @@ import { dirname, join, sep } from 'node:path';
 import { writeFile } from 'atomically';
 import { parse as parseYaml } from 'yaml';
 
+import { antigravityConversationId, isTruthyEnvFlag } from '../lib/agent-identity.js';
 import type { CommonDirLayout, Config } from '../lib/types.js';
 import { CommonDirLayoutSchema, COMMON_DIR_LAYOUT_FIELD_ORDER } from '../lib/schemas.js';
 import {
@@ -254,8 +255,8 @@ export function isLikelyInCheckoutGitSandbox(
   const env = context?.env;
   return (
     Boolean(context?.workspaceWritable) ||
-    Boolean(env?.ANTIGRAVITY_AGENT) ||
-    Boolean(env?.ANTIGRAVITY_CONVERSATION_ID)
+    isTruthyEnvFlag(env?.ANTIGRAVITY_AGENT) ||
+    Boolean(antigravityConversationId(env))
   );
 }
 

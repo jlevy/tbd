@@ -190,13 +190,25 @@ describe('identity resolution order', () => {
     expect(convB.name).toMatch(/^antigravity-[0-9a-f]{8}@/);
     expect(convA.name).not.toBe(convB.name);
     expect(convA.name).toBe(convAAgain.name);
-    expect(convA.id).toBeUndefined();
 
     const idA = deriveConversationAgentId('conv-aaa-111');
     const idB = deriveConversationAgentId('conv-bbb-222');
+    expect(convA.id).toBe(idA);
+    expect(convB.id).toBe(idB);
+    expect(convAAgain.id).toBe(idA);
     expect(isAgentId(idA)).toBe(true);
     expect(idA).toBe(deriveConversationAgentId('CONV-AAA-111'));
     expect(idA).not.toBe(idB);
+  });
+
+  it('ignores falsy harness flags (0/false) and whitespace-only conversation IDs', () => {
+    expect(
+      resolveAgentIdentity({
+        env: { ANTIGRAVITY_AGENT: '0', ANTIGRAVITY_CONVERSATION_ID: '   ', GEMINI_CLI: 'false' },
+      }).harness,
+    ).toBe('unknown');
+    expect(resolveAgentIdentity({ env: { ANTIGRAVITY_AGENT: 'false' } }).harness).toBe('unknown');
+    expect(resolveAgentIdentity({ env: { GEMINI_CLI: '0' } }).harness).toBe('unknown');
   });
 
   it('still prioritizes --as and TBD_AGENT over Antigravity conversation identity', () => {

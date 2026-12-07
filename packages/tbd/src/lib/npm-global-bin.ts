@@ -88,20 +88,11 @@ export function isDirOnPath(
   }
 
   const path = pathFor(platform);
-  const unquote = (value: string): string =>
-    platform === 'win32' && value.length >= 2 && value.startsWith('"') && value.endsWith('"')
-      ? value.slice(1, -1)
-      : value;
-  const normalize = (value: string): string => {
-    const resolved = path.resolve(unquote(value));
-    return platform === 'win32' ? resolved.toLowerCase() : resolved;
-  };
-
-  const target = normalize(dir);
+  const target = normalizePlatformPath(dir, platform);
   return pathValue
     .split(path.delimiter)
     .filter((entry) => entry.length > 0)
-    .some((entry) => normalize(entry) === target);
+    .some((entry) => normalizePlatformPath(entry, platform) === target);
 }
 
 /**
@@ -118,22 +109,47 @@ function normalizePlatformPath(value: string, platform: NodeJS.Platform): string
 }
 
 /**
+ * Whether `target` equals or resides inside `dir` using target-platform path semantics.
+ */
+function isPathWithinDir(target: string, dir: string, platform: NodeJS.Platform): boolean {
+  const path = pathFor(platform);
+  const normalizedTarget = normalizePlatformPath(target, platform);
+  const normalizedDir = normalizePlatformPath(dir, platform);
+  const rel = path.relative(normalizedDir, normalizedTarget);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+/**
  * Detect when the active `tbd` binary comes from a PATH directory different from
  * npm's global bin directory (e.g. `~/.local/bin/tbd` shadowing an fnm/nvm prefix).
  *
  * Returns null when the active executable is not invoked from a PATH directory (for
  * example a local repo build `node dist/bin.mjs`), when its directory matches
- * `npmBinDir`, or when its resolved real path already lives inside `npmPrefix`.
+ * `npmBinDir`, or when its resolved real path already lives inside `npmPrefix`
+ * (or its symlink-resolved `npmPrefixRealPath`).
+ *
+ * Note: on Windows, npm invokes a `.cmd` shim whose `process.argv[1]` resolves inside
+ * `node_modules/get-tbd/dist`, so `activeBinDir` is not on `PATH` and this check stays
+ * conservative (POSIX-scoped) to avoid false positives.
  */
 export function findShadowedTbdBinDir(params: {
   npmPrefix: string;
+  npmPrefixRealPath?: string;
   npmBinDir: string;
   activeBinDir: string | undefined;
   activeRealPath?: string;
   pathValue: string | undefined;
   platform: NodeJS.Platform;
 }): string | null {
-  const { npmPrefix, npmBinDir, activeBinDir, activeRealPath, pathValue, platform } = params;
+  const {
+    npmPrefix,
+    npmPrefixRealPath,
+    npmBinDir,
+    activeBinDir,
+    activeRealPath,
+    pathValue,
+    platform,
+  } = params;
   if (!activeBinDir || !isDirOnPath(activeBinDir, pathValue, platform)) {
     return null;
   }
@@ -147,12 +163,9 @@ export function findShadowedTbdBinDir(params: {
   // If the PATH shim symlinks into the active npm prefix (e.g. /usr/local/bin/tbd ->
   // <prefix>/lib/node_modules/get-tbd/...), `npm install -g` updates the target in place.
   if (activeRealPath) {
-    const path = pathFor(platform);
-    const normalizedReal = normalizePlatformPath(activeRealPath, platform);
-    const normalizedPrefix = normalizePlatformPath(npmPrefix, platform);
     if (
-      normalizedReal === normalizedPrefix ||
-      normalizedReal.startsWith(`${normalizedPrefix}${path.sep}`)
+      isPathWithinDir(activeRealPath, npmPrefix, platform) ||
+      (npmPrefixRealPath && isPathWithinDir(activeRealPath, npmPrefixRealPath, platform))
     ) {
       return null;
     }

@@ -61,6 +61,15 @@ export function isAgentId(value: string): boolean {
 }
 
 /**
+ * Parse a boolean-style environment flag (such as `ANTIGRAVITY_AGENT` or `GEMINI_CLI`),
+ * rejecting empty, whitespace-only, `'0'`, and `'false'` values.
+ */
+export function isTruthyEnvFlag(value: string | undefined): boolean {
+  const normalized = value?.trim().toLowerCase();
+  return Boolean(normalized) && normalized !== '0' && normalized !== 'false';
+}
+
+/**
  * Detect the coding-agent harness from the environment.
  *
  * Deliberately env-var based even though the agent-identity research argues hook stdin
@@ -70,19 +79,19 @@ export function isAgentId(value: string): boolean {
  * equivalent, which is exactly why this degrades to `unknown` rather than guessing.
  */
 export function detectHarness(env: NodeJS.ProcessEnv = process.env): string {
-  if (env.CLAUDECODE === '1' || env.CLAUDE_CODE_ENTRYPOINT) {
+  if (env.CLAUDECODE === '1' || Boolean(env.CLAUDE_CODE_ENTRYPOINT?.trim())) {
     return 'claude-code';
   }
-  if (env.ANTIGRAVITY_AGENT || env.ANTIGRAVITY_CONVERSATION_ID) {
+  if (isTruthyEnvFlag(env.ANTIGRAVITY_AGENT) || Boolean(antigravityConversationId(env))) {
     return 'antigravity';
   }
-  if (env.CURSOR_PROJECT_DIR || env.CURSOR_VERSION) {
+  if (Boolean(env.CURSOR_PROJECT_DIR?.trim()) || Boolean(env.CURSOR_VERSION?.trim())) {
     return 'cursor';
   }
-  if (env.CODEX_HOME || env.CODEX_SESSION_ID) {
+  if (Boolean(env.CODEX_HOME?.trim()) || Boolean(env.CODEX_SESSION_ID?.trim())) {
     return 'codex';
   }
-  if (env.GEMINI_CLI) {
+  if (isTruthyEnvFlag(env.GEMINI_CLI)) {
     return 'gemini-cli';
   }
   return 'unknown';
@@ -269,11 +278,13 @@ export function resolveAgentIdentity(options: {
   }
 
   // Concurrent Antigravity conversations share a checkout and `.tbd/state.yml`, so each
-  // conversation gets its own deterministic name (`antigravity-<8hex>@<host>`) and never
-  // inherits another conversation's or harness's cached session entry.
-  if (harness === 'antigravity' && antigravityConversationId(env)) {
+  // conversation gets its own deterministic name (`antigravity-<8hex>@<host>`) and ID
+  // (`agid-<26char>`) and never inherits another conversation's or harness's cached entry.
+  const convId = harness === 'antigravity' ? antigravityConversationId(env) : undefined;
+  if (convId) {
     return {
       name: derivedAgentName(env),
+      id: deriveConversationAgentId(convId),
       harness,
       model,
       source: 'derived',

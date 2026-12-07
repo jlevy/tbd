@@ -183,11 +183,15 @@ export interface UnforkDocResult {
   fileRemoved: boolean;
 }
 
-/**
- * Validate an unfork without deleting any files or base snapshots.
- * Mirrors {@link unforkDoc} checks (`not-forked` and `customized` without `force`).
- */
-export async function previewUnforkDoc(params: UnforkDocParams): Promise<UnforkDocResult> {
+interface ValidatedUnfork {
+  entryKind: ForkEntry['kind'];
+  absPath: string;
+  relPath: string;
+  fileRemoved: boolean;
+  manifest: ForkManifest;
+}
+
+async function validateUnforkDoc(params: UnforkDocParams): Promise<ValidatedUnfork> {
   const { tbdRoot, forkDir, manifest, name, kind, force } = params;
   const entry = findFork(manifest, name, kind);
   if (!entry) {
@@ -209,7 +213,22 @@ export async function previewUnforkDoc(params: UnforkDocParams): Promise<UnforkD
     fileRemoved = true;
   }
 
-  return { manifest: removeFork(manifest, name, entryKind), relPath, fileRemoved };
+  return {
+    entryKind,
+    absPath,
+    relPath,
+    fileRemoved,
+    manifest: removeFork(manifest, name, entryKind),
+  };
+}
+
+/**
+ * Validate an unfork without deleting any files or base snapshots.
+ * Mirrors {@link unforkDoc} checks (`not-forked` and `customized` without `force`).
+ */
+export async function previewUnforkDoc(params: UnforkDocParams): Promise<UnforkDocResult> {
+  const { manifest, relPath, fileRemoved } = await validateUnforkDoc(params);
+  return { manifest, relPath, fileRemoved };
 }
 
 /**
@@ -218,30 +237,12 @@ export async function previewUnforkDoc(params: UnforkDocParams): Promise<UnforkD
  * (file already deleted) without complaint.
  */
 export async function unforkDoc(params: UnforkDocParams): Promise<UnforkDocResult> {
-  const { tbdRoot, forkDir, manifest, name, kind, force } = params;
-  const entry = findFork(manifest, name, kind);
-  if (!entry) {
-    throw new ForkConflictError('not-forked', `${name} is not a forked doc`);
-  }
-  const entryKind = entry.kind;
-  const absPath = forkFilePath(tbdRoot, forkDir, entryKind, name);
-  const relPath = entry.path;
-
-  let fileRemoved = false;
-  if (await pathExists(absPath)) {
-    const current = await readFile(absPath, 'utf-8');
-    if (hashContent(current) !== entry.base_hash && !force) {
-      throw new ForkConflictError(
-        'customized',
-        `${name} has local customizations (differs from its base)`,
-      );
-    }
+  const { entryKind, absPath, relPath, fileRemoved, manifest } = await validateUnforkDoc(params);
+  if (fileRemoved) {
     await rm(absPath, { force: true });
-    fileRemoved = true;
   }
-
-  await removeBaseContent(tbdRoot, entryKind, name);
-  return { manifest: removeFork(manifest, name, entryKind), relPath, fileRemoved };
+  await removeBaseContent(params.tbdRoot, entryKind, params.name);
+  return { manifest, relPath, fileRemoved };
 }
 
 /**

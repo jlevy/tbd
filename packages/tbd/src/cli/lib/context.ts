@@ -5,6 +5,7 @@
  */
 
 import type { Command } from 'commander';
+import { antigravityConversationId, isTruthyEnvFlag } from '../../lib/agent-identity.js';
 
 /**
  * Output format options.
@@ -80,12 +81,12 @@ export function getCommandContext(command: Command): CommandContext {
  */
 export function isAgentHarnessEnv(env: NodeJS.ProcessEnv = process.env): boolean {
   return (
-    Boolean(env.ANTIGRAVITY_AGENT) ||
-    Boolean(env.ANTIGRAVITY_CONVERSATION_ID) ||
+    isTruthyEnvFlag(env.ANTIGRAVITY_AGENT) ||
+    Boolean(antigravityConversationId(env)) ||
     env.CLAUDECODE === '1' ||
-    Boolean(env.CLAUDE_CODE_ENTRYPOINT) ||
-    Boolean(env.CODEX_SESSION_ID) ||
-    Boolean(env.GEMINI_CLI)
+    Boolean(env.CLAUDE_CODE_ENTRYPOINT?.trim()) ||
+    Boolean(env.CODEX_SESSION_ID?.trim()) ||
+    isTruthyEnvFlag(env.GEMINI_CLI)
   );
 }
 

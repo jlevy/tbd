@@ -202,14 +202,14 @@ export function parseGitDiff(diffOutput: string): SyncTallies {
  * (e.g. `0.2s`, `12.8s`, `1m 14.3s`).
  */
 export function formatElapsedDuration(durationMs: number): string {
-  const clamped = Math.max(0, durationMs);
-  const totalSeconds = clamped / 1000;
-  if (totalSeconds < 60) {
-    return `${totalSeconds.toFixed(1)}s`;
+  const safeMs = Number.isFinite(durationMs) ? Math.max(0, durationMs) : 0;
+  const totalTenths = Math.round(safeMs / 100);
+  if (totalTenths < 600) {
+    return `${(totalTenths / 10).toFixed(1)}s`;
   }
-  const minutes = Math.floor(totalSeconds / 60);
-  const remainingSeconds = totalSeconds - minutes * 60;
-  return `${minutes}m ${remainingSeconds.toFixed(1)}s`;
+  const minutes = Math.floor(totalTenths / 600);
+  const remTenths = totalTenths % 600;
+  return `${minutes}m ${(remTenths / 10).toFixed(1)}s`;
 }
 
 /**

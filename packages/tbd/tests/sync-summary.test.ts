@@ -212,6 +212,9 @@ describe('formatElapsedDuration and formatSyncPhaseLine', () => {
 
   it('formats minute-plus durations as minutes and seconds', () => {
     expect(formatElapsedDuration(60_000)).toBe('1m 0.0s');
+    expect(formatElapsedDuration(59_960)).toBe('1m 0.0s');
+    expect(formatElapsedDuration(119_960)).toBe('2m 0.0s');
+    expect(formatElapsedDuration(Number.NaN)).toBe('0.0s');
     expect(formatElapsedDuration(842_300)).toBe('14m 2.3s');
   });
 

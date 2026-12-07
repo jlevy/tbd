@@ -579,13 +579,24 @@ describe('paginateOutput', () => {
       expect(consoleLog).toHaveBeenCalledWith(content);
 
       delete process.env.ANTIGRAVITY_AGENT;
-      for (const pager of ['', '   ', 'cat', '/bin/cat', 'cat -u']) {
+      for (const pager of ['', '   ', 'cat', '/bin/cat', 'cat -u', 'cat.exe']) {
         consoleLog.mockClear();
         process.env.PAGER = pager;
         await paginateOutput(content);
         expect(spawn).not.toHaveBeenCalled();
         expect(consoleLog).toHaveBeenCalledWith(content);
       }
+    });
+
+    it('treats falsy harness flags and whitespace conversation IDs as interactive', () => {
+      const tty = { isTTY: true };
+      expect(
+        isInteractiveTerminal(tty, {
+          ANTIGRAVITY_AGENT: '0',
+          ANTIGRAVITY_CONVERSATION_ID: '   ',
+          GEMINI_CLI: 'false',
+        }),
+      ).toBe(true);
     });
 
     it('falls back to console.log when spawn throws synchronously (e.g. Seatbelt EPERM)', async () => {

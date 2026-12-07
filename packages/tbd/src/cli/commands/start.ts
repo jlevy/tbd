@@ -49,15 +49,17 @@ class WhoamiHandler extends BaseCommand {
       // clear, and compact.
       //
       // Conversation-scoped Antigravity sessions derive a deterministic per-conversation
-      // ID without mutating the shared `.tbd/state.yml` slot, and cross-harness sessions
-      // never reuse or clobber a cached entry belonging to another harness.
+      // ID without mutating the shared `.tbd/state.yml` slot. Explicit overrides
+      // (`--as` / `TBD_AGENT`) and cross-harness sessions without a conversation ID also
+      // leave shared `.tbd/state.yml` untouched (returning an ephemeral ID if no
+      // conversation ID is present) so concurrent or mismatched harnesses never clobber
+      // another harness's cached session entry.
       if (options.ensureId && !identity.id) {
-        const convId =
-          identity.harness === 'antigravity' && identity.source === 'derived'
-            ? antigravityConversationId()
-            : undefined;
+        const convId = antigravityConversationId();
         if (convId) {
           identity = { ...identity, id: deriveConversationAgentId(convId) };
+        } else if (identity.source === 'flag' || identity.source === 'env') {
+          identity = { ...identity, id: generateAgentId() };
         } else {
           const state = await readLocalState(tbdRoot);
           if (isMismatchedSessionHarness(state.agent_name, identity.harness)) {

@@ -468,11 +468,15 @@ class SyncHandler extends BaseCommand {
    * without carriage-return spinner noise.
    */
   private emitPhaseTiming(phase: string, startMs: number): void {
+    this.emitPhaseDuration(phase, performance.now() - startMs);
+  }
+
+  private emitPhaseDuration(phase: string, durationMs: number): void {
     if (this.ctx.json || this.ctx.quiet) {
       return;
     }
     const colors = this.output.getColors();
-    console.log(colors.dim(formatSyncPhaseLine(phase, performance.now() - startMs)));
+    console.log(colors.dim(formatSyncPhaseLine(phase, durationMs)));
   }
 
   /** Format the integrations phase label including active provider names when available. */
@@ -1554,6 +1558,7 @@ class SyncHandler extends BaseCommand {
     // fold is non-interactive, so under `guarded` the bulk guard refuses an
     // oversized run and reports it rather than writing it, leaving
     // `tbd integration sync` for the reviewed pass.
+    let integrationElapsedMs = 0;
     const foldPosture = this.config
       ? syncFoldPosture(resolveSyncFoldMode(this.config.integrations))
       : undefined;
@@ -1563,8 +1568,8 @@ class SyncHandler extends BaseCommand {
       !integrationsInert(this.config) &&
       foldPosture?.runs
     ) {
+      const startMs = performance.now();
       try {
-        const startMs = performance.now();
         const reports = await runEnabledIntegrations(
           {
             tbdRoot: this.tbdRoot,
@@ -1591,6 +1596,7 @@ class SyncHandler extends BaseCommand {
             `(${error instanceof Error ? error.message : String(error)})`,
         );
       } finally {
+        integrationElapsedMs = performance.now() - startMs;
         this.integrationsRan = true;
       }
     }
@@ -1741,7 +1747,10 @@ class SyncHandler extends BaseCommand {
         this.output.success(`Synced: ${summaryText}`);
       }
     });
-    this.emitPhaseTiming('issues (fetch/merge/push)', fullSyncStartMs);
+    this.emitPhaseDuration(
+      'issues (fetch/merge/push)',
+      Math.max(0, performance.now() - fullSyncStartMs - integrationElapsedMs),
+    );
   }
 
   /**

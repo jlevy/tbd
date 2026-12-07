@@ -88,6 +88,7 @@ import {
 import {
   CommonDirLayoutError,
   isLayoutUpgradeable,
+  isLikelyInCheckoutGitSandbox,
   readEffectiveFormat,
   readCommonDirLayout,
   recoverCommonDirLayoutFormat,
@@ -697,6 +698,7 @@ export function classifyNpmGlobalBin(
   platform: NodeJS.Platform,
   activeBinDir?: string,
   activeRealPath?: string,
+  prefixRealPath?: string,
 ): DiagnosticResult {
   if (prefix === null) {
     return { name: 'npm global bin', status: 'ok', message: 'npm not available' };
@@ -718,6 +720,7 @@ export function classifyNpmGlobalBin(
 
   const shadowedDir = findShadowedTbdBinDir({
     npmPrefix: prefix,
+    npmPrefixRealPath: prefixRealPath,
     npmBinDir: binDir,
     activeBinDir,
     activeRealPath,
@@ -875,12 +878,10 @@ export function buildLockWritabilityFinding(params: LockWritabilityProbe): Diagn
 
   if (code === 'EPERM' || code === 'EACCES') {
     const outsideProject = isCommonDirOutsideProject(gitCommonDir, projectRoot);
-    const inCheckoutSandbox =
-      code === 'EPERM' &&
-      !outsideProject &&
-      (Boolean(params.workspaceWritable) ||
-        Boolean(params.env?.ANTIGRAVITY_AGENT) ||
-        Boolean(params.env?.ANTIGRAVITY_CONVERSATION_ID));
+    const inCheckoutSandbox = isLikelyInCheckoutGitSandbox(code, outsideProject, {
+      workspaceWritable: params.workspaceWritable,
+      env: params.env,
+    });
     const details = [
       `Cannot create the shared data-sync lock (${code}): ${sharedLockPath}`,
       'Read-only commands work, but every write command (create, update, sync) needs',
@@ -1481,12 +1482,22 @@ class DoctorHandler extends BaseCommand {
         activeRealPath = undefined;
       }
     }
+    const prefix = await readNpmGlobalPrefix();
+    let prefixRealPath: string | undefined;
+    if (prefix) {
+      try {
+        prefixRealPath = await realpath(prefix);
+      } catch {
+        prefixRealPath = undefined;
+      }
+    }
     return classifyNpmGlobalBin(
-      await readNpmGlobalPrefix(),
+      prefix,
       process.env.PATH,
       process.platform,
       activeBinDir,
       activeRealPath,
+      prefixRealPath,
     );
   }
 

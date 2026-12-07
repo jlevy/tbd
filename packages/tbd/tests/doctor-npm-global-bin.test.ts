@@ -163,6 +163,21 @@ describe('classifyNpmGlobalBin', () => {
       }),
     ).toBeNull();
   });
+
+  it('does not warn when npm prefix is a symlink resolving to the same target as activeRealPath', () => {
+    expect(
+      findShadowedTbdBinDir({
+        npmPrefix: '/opt/homebrew/opt/node',
+        npmPrefixRealPath: '/opt/homebrew/Cellar/node/24.0.0',
+        npmBinDir: '/opt/homebrew/opt/node/bin',
+        activeBinDir: '/usr/local/bin',
+        activeRealPath:
+          '/opt/homebrew/Cellar/node/24.0.0/lib/node_modules/get-tbd/dist/bin-bootstrap.cjs',
+        pathValue: '/usr/local/bin:/opt/homebrew/opt/node/bin:/usr/bin',
+        platform: 'darwin',
+      }),
+    ).toBeNull();
+  });
 });
 
 describe('shouldReportNpmGlobalBin', () => {
