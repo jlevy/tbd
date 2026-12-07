@@ -975,5 +975,41 @@ describe('review lifecycle contract', () => {
       expect(verify).toContain('skips every hook at once and is used only with the user');
       expect(verify).toContain('Name the hook and the reason');
     });
+
+    it('defaults GitHub code reviews to formal PR reviews and keeps reviews separate from comments', async () => {
+      const channels = collapse(
+        section(await shortcutDoc('pr-review-workflows'), '### Review Channels'),
+      );
+      expect(channels).toContain('POST repos/$REPO/pulls/<PR_NUMBER>/reviews');
+      expect(channels).toContain('Do not substitute a plain PR comment');
+      expect(channels).toContain('Prefer the reviews API over `gh pr review`');
+      expect(channels).toContain('batch them in `comments[]`');
+      expect(channels).toContain('self-`APPROVE` and self-`REQUEST_CHANGES`');
+
+      const publish = collapse(step(await shortcutDoc('review-github-pr'), 10));
+      expect(publish).toContain('Do not substitute `gh pr comment` when the reviews API works');
+      expect(publish).toContain('prefer this API call over `gh pr review`');
+      expect(publish).toContain('batch them in `comments[]`');
+
+      const reviewStep = collapse(step(await shortcutDoc('review-and-merge-prs'), 2));
+      expect(reviewStep).toContain('do not silently accept a channel downgrade');
+
+      const dispositions = collapse(step(await shortcutDoc('address-pr-review'), 8));
+      expect(dispositions).toContain('not as a new formal review');
+      expect(dispositions).toContain('/comments/<TOP_LEVEL_COMMENT_ID>/replies');
+
+      const codeReviewRules = collapse(
+        await read(join(DOCS_DIR, 'guidelines', 'code-review-rules.md')),
+      );
+      expect(codeReviewRules).toContain('formal GitHub PR reviews');
+      expect(codeReviewRules).toContain('pulls/<n>/reviews');
+      expect(codeReviewRules).toContain('issues/<n>/comments');
+
+      for (const name of ['pr-review-workflows', 'review-github-pr', 'address-pr-review']) {
+        const doc = collapse(await shortcutDoc(name));
+        expect(doc, name).toContain('--paginate repos/$REPO/issues/<PR_NUMBER>/comments');
+        expect(doc, name).not.toContain('gh pr view <PR_NUMBER> --repo $REPO --comments');
+      }
+    });
   });
 });

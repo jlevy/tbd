@@ -234,9 +234,12 @@ Several PRs when the request names more than one):
      <!-- tbd:review v=1 id=<letter> kind=<kind> pr=<N> round=<round> head=<HEAD_SHA> base=<BASE_SHA> -->
      ```
 
-     For a formal review, `commit_id` must also equal `HEAD_SHA`. For another reported
-     channel, retrieve the actual issue body, comment, or committed review document at
-     its reported URL and verify the same complete marker.
+     For the default formal-review channel, verify the review landed in
+     `pulls/<N>/reviews` with `commit_id` equal to `HEAD_SHA`; accept
+     `issues/<N>/comments` only when the user requested a PR comment or the reviewer
+     reported a 403/permission fallback (do not silently accept a channel downgrade).
+     For another reported channel, retrieve the actual issue body, comment, or committed
+     review document at its reported URL and verify the same complete marker.
      A scratch or worktree file is not publication.
      Stop if the published artifact or matching marker is missing; have the reviewer
      publish or repair it before starting the next review.

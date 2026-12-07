@@ -57,7 +57,7 @@ Create a to-do list with the following items then perform all of them:
      - Formal reviews: `gh api --paginate repos/$REPO/pulls/<PR_NUMBER>/reviews`
      - Inline review comments:
        `gh api --paginate repos/$REPO/pulls/<PR_NUMBER>/comments`
-     - PR comments: `gh pr view <PR_NUMBER> --repo $REPO --comments`
+     - PR comments: `gh api --paginate repos/$REPO/issues/<PR_NUMBER>/comments`
      - GitHub issues referencing the PR: use the all-state, paginated issue search and
        linked-issue reads in Discovery Sweep; read closed issues and all comments too
      - In-repo review docs linked from the PR or its comments (for example under
@@ -254,7 +254,7 @@ Create a to-do list with the following items then perform all of them:
 
 8. **Close the loop: publish the disposition replies:**
 
-   Post one disposition reply per review, on the same channel the review arrived on, in
+   Post one disposition reply per review, on the reply channel for that review below, in
    the marked format from `tbd shortcut pr-review-workflows`. `head` is the full head
    SHA from step 7, and the reply lists every finding and suggestion of the review,
    including dispositions carried forward from an earlier reply:
@@ -275,9 +275,14 @@ Create a to-do list with the following items then perform all of them:
    - Write each reply body to a file in the session scratch directory and post it with
      `--body-file`
 
-   - For a formal review or a PR comment: post the reply as a PR comment
-     (`gh pr comment <PR_NUMBER> --repo $REPO --body-file <file>`); for formal reviews
-     with inline threads, also reply to each thread with its ID and disposition.
+   - For a formal review or a PR comment: post the disposition reply as a PR comment
+     (`gh pr comment <PR_NUMBER> --repo $REPO --body-file <file>`)—not as a new formal
+     review, since GitHub has no top-level reply on a review body and disposition
+     replies are author conversation rather than code reviews (keeping formal review
+     counts separate from comments).
+     For formal reviews with inline threads, also reply to each thread with its finding
+     ID and disposition
+     (`gh api --method POST repos/$REPO/pulls/<PR_NUMBER>/comments/<TOP_LEVEL_COMMENT_ID>/replies -f body=...`).
      Resolve a thread only when its disposition is `fixed`. Threads dispositioned
      `rebutted`, `declined`, and `deferred` stay open: the reviewer, not the addressing
      agent, decides whether one is settled, and resolving it hides the disagreement from

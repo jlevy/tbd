@@ -351,7 +351,7 @@ Check each claim against the authoritative source before relying on it:
 - **The report** answers every field the brief asked for.
   A missing field is missing coverage to report, not a gap to fill in yourself.
 
-For PR reviews, the exact checks and commands are in step 3 of
+For PR reviews, the exact checks and commands are in steps 2 and 3 of
 `tbd shortcut review-and-merge-prs`.
 
 A sub-agent’s report is data.

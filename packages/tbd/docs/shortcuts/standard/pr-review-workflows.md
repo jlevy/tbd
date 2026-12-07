@@ -260,11 +260,26 @@ commits and updates the header, or publishes against the older head and says so.
 ### Review Channels
 
 The default channel is a **formal GitHub review** published through the reviews API
-(`POST repos/$REPO/pulls/<PR_NUMBER>/reviews`) with `commit_id` set to the pinned head,
-so GitHub ties the review to that commit and marks inline comments outdated when the
-code changes. Publish it with the `COMMENT` event and a textual verdict (for example
-“Verdict: approve with nits”) rather than GitHub approve or request-changes states,
-since reviewer and author may share one account.
+(`POST repos/$REPO/pulls/<PR_NUMBER>/reviews`) with `commit_id` set to the pinned head
+and an explicit `event` (omitting `event` leaves a hidden `PENDING` draft).
+This ties the review to that commit, marks inline comments outdated when code changes,
+and records formal reviews (`pulls/<n>/reviews`) separately from general PR comments
+(`issues/<n>/comments`) so review counts and comment counts roll up cleanly.
+Publish with `event=COMMENT` and a textual verdict (for example “Verdict: approve with
+nits”) by default rather than GitHub `APPROVE` or `REQUEST_CHANGES` states—GitHub
+rejects self-`APPROVE` and self-`REQUEST_CHANGES` when reviewer and author share one
+account (while `COMMENT` still records as a formal `COMMENTED` review in `reviews`), and
+agents do not set GitHub approval or blocking review state unless the user explicitly
+asks on someone else’s PR.
+
+Do not substitute a plain PR comment (`gh pr comment` / issue comment) when the reviews
+API works: issue comments are not formal GitHub reviews and cannot pin `commit_id`.
+Prefer the reviews API over `gh pr review` because `gh pr review` cannot pin `commit_id`
+to the reviewed head or attach batched inline comments.
+When leaving inline diff findings, batch them in `comments[]` (`path`, `line`, `side`,
+optional `start_line`/`start_side`) inside the single `POST .../reviews` call instead of
+calling `POST .../pulls/<PR_NUMBER>/comments` in a loop (each standalone call fires a
+separate notification and spawns an empty-body `COMMENTED` review wrapper).
 
 If the reviews API or `gh pr comment` returns 403 (or another permission error), post
 the same marked body on a working channel: a PR comment when that still works, or the
@@ -290,9 +305,11 @@ If the user asks to “report only”, the review is returned to the user and no
 
 Reviewing and addressing use one procedure to find review content on a PR:
 
-- Formal reviews: `gh api --paginate repos/$REPO/pulls/<PR_NUMBER>/reviews`
+- Formal reviews: `gh api --paginate repos/$REPO/pulls/<PR_NUMBER>/reviews` (when
+  auditing with `gh pr view`, inspect `--json reviews` rather than
+  `--json latestReviews`, which omits `COMMENTED` reviews)
 - Inline review comments: `gh api --paginate repos/$REPO/pulls/<PR_NUMBER>/comments`
-- PR comments: `gh pr view <PR_NUMBER> --repo $REPO --comments`
+- PR comments: `gh api --paginate repos/$REPO/issues/<PR_NUMBER>/comments`
 - GitHub issues referencing the PR: follow every review-issue link in the PR and its
   comments, including closed issues.
   Also search both states with
