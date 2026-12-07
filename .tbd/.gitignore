@@ -26,3 +26,6 @@ repo-cache/
 
 # Lock directories for checkout-local writes
 locks/
+
+# Ephemeral hook state (local only, not synced)
+hook-state/

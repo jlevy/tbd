@@ -107,6 +107,7 @@ async function assertHookScriptsWritableForSetup(
   projectRoot: string,
   pairs: readonly [string, string][],
 ): Promise<void> {
+  let firstUserOwnedPath: string | undefined;
   for (const [scriptPath, expected] of pairs) {
     const check = await inspectHookScript(scriptPath, expected);
     if (check.state === 'too-new') {
@@ -116,12 +117,15 @@ async function assertHookScriptsWritableForSetup(
           tbdUpgradeAdvice('Upgrade tbd to manage it'),
       );
     }
-    if (check.state === 'user-owned') {
-      throw new CLIError(
-        `Refusing to overwrite user-owned script ${relPath(projectRoot, scriptPath)} ` +
-          '(missing tbd ownership marker). Remove or rename it to let tbd manage it.',
-      );
+    if (check.state === 'user-owned' && !firstUserOwnedPath) {
+      firstUserOwnedPath = scriptPath;
     }
+  }
+  if (firstUserOwnedPath) {
+    throw new CLIError(
+      `Refusing to overwrite user-owned script ${relPath(projectRoot, firstUserOwnedPath)} ` +
+        '(missing tbd ownership marker). Remove or rename it to let tbd manage it.',
+    );
   }
 }
 
@@ -459,8 +463,9 @@ export async function inspectAntigravityHooksSurface(
     [paths.stopScript, scripts.stop],
   ];
 
-  // Check scripts for too-new or user-owned first so forward-compat and ownership guards
-  // always surface even if hooks.json was also modified or missing.
+  // Check all scripts first, prioritizing too-new (SetupHardStopError) over user-owned
+  // across sibling scripts so forward-compat guards never get shadowed.
+  let userOwnedMessage: string | undefined;
   let staleScriptMessage: string | undefined;
   for (const [scriptPath, expected] of pairs) {
     const check = await inspectHookScript(scriptPath, expected);
@@ -470,17 +475,19 @@ export async function inspectAntigravityHooksSurface(
         message: `${relPath(projectRoot, scriptPath)} uses newer integration format ${check.format} (supported: ${AGENT_INTEGRATION_FORMAT})`,
       };
     }
-    if (check.state === 'user-owned') {
-      return {
-        state: 'user-owned',
-        message: `${relPath(projectRoot, scriptPath)} is user-owned (missing tbd ownership marker)`,
-      };
-    }
-    if (check.state === 'missing' && !staleScriptMessage) {
+    if (check.state === 'user-owned' && !userOwnedMessage) {
+      userOwnedMessage = `${relPath(projectRoot, scriptPath)} is user-owned (missing tbd ownership marker)`;
+    } else if (check.state === 'missing' && !staleScriptMessage) {
       staleScriptMessage = `missing launcher script ${relPath(projectRoot, scriptPath)}`;
     } else if (check.state === 'stale' && !staleScriptMessage) {
       staleScriptMessage = `launcher script ${relPath(projectRoot, scriptPath)} is outdated`;
     }
+  }
+  if (userOwnedMessage) {
+    return {
+      state: 'user-owned',
+      message: userOwnedMessage,
+    };
   }
 
   if (parsed?.tbd === undefined) {
@@ -508,19 +515,21 @@ export async function inspectAntigravityHooksSurface(
 export async function installAntigravityHooksSurface(projectRoot: string): Promise<void> {
   const paths = getAntigravityPaths(projectRoot);
   const existing = await readAntigravityHooksForSetup(projectRoot);
-  if (existing?.tbd !== undefined && !isStrictlyOwnedAntigravityTbdEntry(existing.tbd)) {
-    throw new CLIError(
-      `Refusing to overwrite user-modified "tbd" entry in ${relPath(projectRoot, paths.hooks)}. ` +
-        'Remove custom handlers from "tbd" (or move them under another top-level hook name) and retry.',
-    );
-  }
   const scripts = expectedAntigravityScripts();
   const pairs: [string, string][] = [
     [paths.sessionScript, scripts.session],
     [paths.postToolScript, scripts.postTool],
     [paths.stopScript, scripts.stop],
   ];
+  // Check launcher scripts before hooks.json ownership so a too-new script always
+  // triggers SetupHardStopError instead of being shadowed by a per-surface CLIError.
   await assertHookScriptsWritableForSetup(projectRoot, pairs);
+  if (existing?.tbd !== undefined && !isStrictlyOwnedAntigravityTbdEntry(existing.tbd)) {
+    throw new CLIError(
+      `Refusing to overwrite user-modified "tbd" entry in ${relPath(projectRoot, paths.hooks)}. ` +
+        'Remove custom handlers from "tbd" (or move them under another top-level hook name) and retry.',
+    );
+  }
 
   const merged = mergeAntigravityHooks(existing);
 
@@ -874,6 +883,7 @@ export async function inspectGeminiHooksSurface(
     [paths.sessionScript, scripts.session],
     [paths.closingScript, scripts.closing],
   ];
+  let userOwnedMessage: string | undefined;
   let staleScriptMessage: string | undefined;
   for (const [scriptPath, expectedScript] of pairs) {
     const check = await inspectHookScript(scriptPath, expectedScript);
@@ -883,17 +893,19 @@ export async function inspectGeminiHooksSurface(
         message: `${relPath(projectRoot, scriptPath)} uses newer integration format ${check.format} (supported: ${AGENT_INTEGRATION_FORMAT})`,
       };
     }
-    if (check.state === 'user-owned') {
-      return {
-        state: 'user-owned',
-        message: `${relPath(projectRoot, scriptPath)} is user-owned (missing tbd ownership marker)`,
-      };
-    }
-    if (check.state === 'missing' && !staleScriptMessage) {
+    if (check.state === 'user-owned' && !userOwnedMessage) {
+      userOwnedMessage = `${relPath(projectRoot, scriptPath)} is user-owned (missing tbd ownership marker)`;
+    } else if (check.state === 'missing' && !staleScriptMessage) {
       staleScriptMessage = `missing launcher script ${relPath(projectRoot, scriptPath)}`;
     } else if (check.state === 'stale' && !staleScriptMessage) {
       staleScriptMessage = `launcher script ${relPath(projectRoot, scriptPath)} is outdated`;
     }
+  }
+  if (userOwnedMessage) {
+    return {
+      state: 'user-owned',
+      message: userOwnedMessage,
+    };
   }
 
   if (!parsed) {

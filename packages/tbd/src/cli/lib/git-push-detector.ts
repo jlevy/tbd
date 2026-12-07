@@ -325,12 +325,6 @@ interface DetectedEvents {
 
 function scanCommandEvents(command: string, depth: number, out: DetectedEvents): void {
   const { tokens, unterminated } = tsTokenize(command);
-  if (unterminated && TS_TEXT_PUSH.test(command)) {
-    // Match GIT_PUSH_DETECTOR_JS: record an additive git-push hit without returning early,
-    // and never let a coarse regex fallback clear a push reminder.
-    out.sawGitPush = true;
-    out.lastWasGitPush = true;
-  }
 
   const scanNested = (script: string) => {
     if (depth < TS_MAX_NESTING) {
@@ -467,6 +461,13 @@ function scanCommandEvents(command: string, depth: number, out: DetectedEvents):
         atCommandStart = false;
       }
     }
+  }
+
+  if (unterminated && TS_TEXT_PUSH.test(command)) {
+    // Match GIT_PUSH_DETECTOR_JS: record an additive git-push hit after scanning complete
+    // tokens so an earlier `tbd sync` cannot clear a `git push` hidden after an unterminated quote.
+    out.sawGitPush = true;
+    out.lastWasGitPush = true;
   }
 }
 

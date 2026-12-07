@@ -2627,6 +2627,9 @@ class SetupDefaultHandler extends BaseCommand {
         '# Lock directories for checkout-local writes',
         'locks/',
         '',
+        '# Ephemeral hook state (local only, not synced)',
+        'hook-state/',
+        '',
         '# Migration backups (local only, not synced)',
         'backups/',
         '',
@@ -2965,6 +2968,9 @@ class SetupDefaultHandler extends BaseCommand {
       '',
       '# Lock directories for checkout-local writes',
       'locks/',
+      '',
+      '# Ephemeral hook state (local only, not synced)',
+      'hook-state/',
       '',
       '# Migration backups (local only, not synced)',
       'backups/',
@@ -3918,6 +3924,17 @@ class SetupAutoHandler extends BaseCommand {
       if (inspection.state === 'invalid') {
         throw new CLIError(inspection.message ?? 'Invalid .agents/hooks.json');
       }
+      if (inspection.state === 'too-new') {
+        throw new SetupHardStopError(
+          `${inspection.message ?? 'Antigravity hook script uses a newer integration format.'}\n` +
+            tbdUpgradeAdvice('Upgrade tbd to manage it'),
+        );
+      }
+      if (inspection.state === 'user-owned') {
+        throw new CLIError(
+          inspection.message ?? 'Refusing to overwrite user-owned Antigravity hook files.',
+        );
+      }
       if (this.ctx.dryRun) {
         this.output.dryRun(
           inspection.state === 'missing'
@@ -3956,6 +3973,17 @@ class SetupAutoHandler extends BaseCommand {
       }
       if (inspection.state === 'invalid') {
         throw new CLIError(inspection.message ?? 'Invalid .gemini/settings.json');
+      }
+      if (inspection.state === 'too-new') {
+        throw new SetupHardStopError(
+          `${inspection.message ?? 'Gemini CLI hook script uses a newer integration format.'}\n` +
+            tbdUpgradeAdvice('Upgrade tbd to manage it'),
+        );
+      }
+      if (inspection.state === 'user-owned') {
+        throw new CLIError(
+          inspection.message ?? 'Refusing to overwrite user-owned Gemini CLI hook files.',
+        );
       }
       if (this.ctx.dryRun) {
         this.output.dryRun(

@@ -54,6 +54,7 @@ describe('hook shell command classifier', () => {
 
     expect(classifyHookShellCommand('git push origin main')).toBe('push');
     expect(classifyHookShellCommand("tbd sync && git push && echo 'unterminated")).toBe('push');
+    expect(classifyHookShellCommand("tbd sync && echo it's done && git push")).toBe('push');
     expect(classifyHookShellCommand("git push && tbd sync --status && echo 'unterminated")).toBe(
       'push',
     );
@@ -568,25 +569,60 @@ describe(
       await installAntigravityHooksSurface(tempDir);
       await installGeminiHooksSurface(tempDir);
 
-      // B1: recordPendingPush persists only pushedAt (never raw commands/PATs)
+      // C1 + B1: .tbd/hook-state/ is gitignored and recordPendingPush persists only pushedAt
+      const gitignore = await readFile(join(tempDir, '.tbd', '.gitignore'), 'utf-8');
+      expect(gitignore).toContain('hook-state/');
       await recordPendingPush(tempDir, 'sec-conv');
       const stateDir = join(tempDir, '.tbd', 'hook-state');
+      const checkIgnore = spawnSync(
+        'git',
+        ['check-ignore', '.tbd/hook-state/pending-push-sec-conv.json'],
+        { cwd: tempDir, encoding: 'utf-8' },
+      );
+      expect(checkIgnore.status).toBe(0);
+      const hookStateStatus = execSync('git status --porcelain .tbd/hook-state', {
+        cwd: tempDir,
+        encoding: 'utf-8',
+      });
+      expect(hookStateStatus.trim()).toBe('');
       const record = await consumePendingPush(tempDir, 'sec-conv');
       expect(record).not.toBeNull();
       expect(Object.keys(record!)).toEqual(['pushedAt']);
       expect(await consumePendingPush(tempDir, 'sec-conv')).toBeNull();
       expect(stateDir).toContain('.tbd');
 
-      // A4: too-new script stamp hard-stops setup
+      // A4 + C2: too-new script stamp hard-stops both setup and setup --dry-run,
+      // and takes priority over sibling user-owned scripts and user-modified hooks.json entries
+      const sessionPath = join(tempDir, '.agents', 'scripts', 'tbd-session.sh');
+      const sessionContent = await readFile(sessionPath, 'utf-8');
       const stopPath = join(tempDir, '.agents', 'scripts', 'tbd-stop.sh');
       const stopContent = await readFile(stopPath, 'utf-8');
+      const agyHooksPath = join(tempDir, '.agents', 'hooks.json');
+      const originalAgyHooks = await readFile(agyHooksPath, 'utf-8');
+
+      await writeFile(sessionPath, '#!/bin/bash\necho custom-user-script\n');
       await writeFile(stopPath, stopContent.replace(/format=f\d+/u, 'format=f999'));
+      await writeFile(
+        agyHooksPath,
+        JSON.stringify({ tbd: { SessionStart: [{ type: 'command', command: './custom.sh' }] } }) +
+          '\n',
+      );
       expect((await inspectAntigravityHooksSurface(tempDir)).state).toBe('too-new');
       await expect(installAntigravityHooksSurface(tempDir)).rejects.toThrow(SetupHardStopError);
+      const dryRunTooNew = runTbd(['setup', '--auto', '--dry-run', '--surfaces=antigravity']);
+      expect(dryRunTooNew.status).not.toBe(0);
+      expect(dryRunTooNew.stdout).not.toContain('Would refresh stale Antigravity hooks');
+
+      // C2: user-owned script also refuses cleanly in --dry-run instead of claiming refresh
       await writeFile(stopPath, stopContent);
+      await writeFile(agyHooksPath, originalAgyHooks);
+      expect((await inspectAntigravityHooksSurface(tempDir)).state).toBe('user-owned');
+      const dryRunUserOwned = runTbd(['setup', '--auto', '--dry-run', '--surfaces=antigravity']);
+      expect(dryRunUserOwned.stdout).not.toContain('Would refresh stale Antigravity hooks');
+      expect(`${dryRunUserOwned.stdout}\n${dryRunUserOwned.stderr}`).toContain('user-owned');
+      await writeFile(sessionPath, sessionContent);
 
       // A4: enabled: false is preserved on Antigravity setup
-      const agyHooksPath = join(tempDir, '.agents', 'hooks.json');
       const agyHooks = JSON.parse(await readFile(agyHooksPath, 'utf-8')) as {
         tbd: Record<string, unknown>;
       };
