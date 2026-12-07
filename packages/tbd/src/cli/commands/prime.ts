@@ -26,7 +26,8 @@ import {
 } from '../../lib/paths.js';
 import { readEffectiveFormat } from '../../file/common-dir-layout.js';
 import { identityFor } from '../lib/acting-identity.js';
-import { getClaudePaths } from '../../lib/integration-paths.js';
+import { getClaudePaths, getCodexPaths } from '../../lib/integration-paths.js';
+import { hasAntigravityHooksInstalled, hasGeminiHooksInstalled } from '../lib/harness-hooks.js';
 import type { Issue } from '../../lib/types.js';
 import { blockerReleases } from '../../lib/issue-selection.js';
 import { isUndecided } from '../../lib/issue-stats.js';
@@ -388,10 +389,10 @@ class PrimeHandler extends BaseCommand {
     console.log(`${colors.success('✓')} tbd installed (v${VERSION})`);
     console.log(`${colors.success('✓')} Initialized in this repo`);
 
-    // Check if hooks are installed
-    const hooksInstalled = await this.checkHooksInstalled(tbdRoot);
-    if (hooksInstalled) {
-      console.log(`${colors.success('✓')} Hooks installed`);
+    // Check if hooks are installed across supported agent harnesses
+    const installedHooks = await this.detectInstalledHookSurfaces(tbdRoot);
+    if (installedHooks.length > 0) {
+      console.log(`${colors.success('✓')} Hooks installed (${installedHooks.join(', ')})`);
     } else {
       console.log(`${colors.dim('✗')} Hooks not installed (run: tbd setup --auto)`);
     }
@@ -567,16 +568,44 @@ class PrimeHandler extends BaseCommand {
   }
 
   /**
-   * Check if Claude Code hooks are installed in project-local .claude/settings.json.
+   * Detect which supported coding-agent hook surfaces are installed in this repository.
    */
-  private async checkHooksInstalled(projectRoot: string): Promise<boolean> {
+  private async detectInstalledHookSurfaces(projectRoot: string): Promise<string[]> {
+    const installed: string[] = [];
+
+    // Claude Code (.claude/settings.json)
     const { settings } = getClaudePaths(projectRoot);
     try {
       const content = await readFile(settings, 'utf-8');
-      return content.includes('tbd');
+      if (content.includes('tbd')) {
+        installed.push('Claude Code');
+      }
     } catch {
-      return false;
+      // Not installed
     }
+
+    // Codex (.codex/hooks.json)
+    const { hooks: codexHooks } = getCodexPaths(projectRoot);
+    try {
+      const content = await readFile(codexHooks, 'utf-8');
+      if (content.includes('tbd')) {
+        installed.push('Codex');
+      }
+    } catch {
+      // Not installed
+    }
+
+    // Antigravity (.agents/hooks.json)
+    if (await hasAntigravityHooksInstalled(projectRoot)) {
+      installed.push('Antigravity');
+    }
+
+    // Gemini CLI (.gemini/settings.json)
+    if (await hasGeminiHooksInstalled(projectRoot)) {
+      installed.push('Gemini CLI');
+    }
+
+    return installed;
   }
 
   /**
@@ -686,6 +715,27 @@ class PrimeHandler extends BaseCommand {
 export async function runPrime(command: Command, options: PrimeOptions = {}): Promise<void> {
   const handler = new PrimeHandler(command);
   await handler.run(options);
+}
+
+/**
+ * Capture plain, non-colored `tbd prime` output as a string (used by `tbd hook session-start`
+ * to embed clean UTF-8 text inside harness JSON envelopes without ANSI escape codes).
+ */
+export async function collectPrimeOutput(options: PrimeOptions = {}): Promise<string> {
+  const synthetic = new Command('prime').option('--color <when>', '', 'never');
+  synthetic.setOptionValue('color', 'never');
+  const handler = new PrimeHandler(synthetic);
+  const lines: string[] = [];
+  const originalLog = console.log;
+  console.log = (...args: unknown[]) => {
+    lines.push(args.map((arg) => String(arg)).join(' '));
+  };
+  try {
+    await handler.run(options);
+  } finally {
+    console.log = originalLog;
+  }
+  return lines.join('\n').trimEnd();
 }
 
 export const primeCommand = new Command('prime')

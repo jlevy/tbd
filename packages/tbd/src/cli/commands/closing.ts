@@ -24,31 +24,36 @@ function getCloseProtocolPath(): string {
   return join(__dirname, 'docs', 'tbd-closing.md');
 }
 
-class CloseProtocolHandler extends BaseCommand {
-  async run(): Promise<void> {
-    let content: string;
+/**
+ * Load the bundled closing protocol markdown content.
+ */
+export async function loadClosingProtocolContent(): Promise<string> {
+  try {
+    return await readFile(getCloseProtocolPath(), 'utf-8');
+  } catch {
+    // Fallback: try to read from source location during development
     try {
-      content = await readFile(getCloseProtocolPath(), 'utf-8');
+      const __filename = fileURLToPath(import.meta.url);
+      const __dirname = dirname(__filename);
+      const devPath = join(__dirname, '..', '..', 'docs', 'tbd-closing.md');
+      return await readFile(devPath, 'utf-8');
     } catch {
-      // Fallback: try to read from source location during development
+      // Last fallback: repo-level docs
       try {
         const __filename = fileURLToPath(import.meta.url);
         const __dirname = dirname(__filename);
-        const devPath = join(__dirname, '..', '..', 'docs', 'tbd-closing.md');
-        content = await readFile(devPath, 'utf-8');
+        const repoPath = join(__dirname, '..', '..', '..', 'docs', 'tbd-closing.md');
+        return await readFile(repoPath, 'utf-8');
       } catch {
-        // Last fallback: repo-level docs
-        try {
-          const __filename = fileURLToPath(import.meta.url);
-          const __dirname = dirname(__filename);
-          const repoPath = join(__dirname, '..', '..', '..', 'docs', 'tbd-closing.md');
-          content = await readFile(repoPath, 'utf-8');
-        } catch {
-          throw new CLIError('Close protocol file not found. Please rebuild the CLI.');
-        }
+        throw new CLIError('Close protocol file not found. Please rebuild the CLI.');
       }
     }
+  }
+}
 
+class CloseProtocolHandler extends BaseCommand {
+  async run(): Promise<void> {
+    const content = await loadClosingProtocolContent();
     console.log(await renderMarkdown(content, this.ctx.color));
   }
 }

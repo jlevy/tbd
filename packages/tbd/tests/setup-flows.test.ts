@@ -449,7 +449,7 @@ describe('setup flows', { timeout: subprocessTestTimeout() }, () => {
   });
 
   describe('--surfaces selector', () => {
-    it('default (no --surfaces) installs all six surfaces', async () => {
+    it('default (no --surfaces) installs all seven default surfaces (without opt-in gemini)', async () => {
       initGitRepo();
 
       const result = runTbd(['setup', '--auto', '--prefix=test']);
@@ -461,6 +461,8 @@ describe('setup flows', { timeout: subprocessTestTimeout() }, () => {
       await access(join(tempDir, '.claude/agents/tbd-strong.md'));
       await access(join(tempDir, '.codex/hooks.json'));
       await access(join(tempDir, '.codex/agents/tbd-strong.toml'));
+      await access(join(tempDir, '.agents/hooks.json'));
+      await expect(access(join(tempDir, '.gemini/settings.json'))).rejects.toThrow();
     });
 
     it('--surfaces=portable keeps formal stack guidance without AGENTS.md', async () => {

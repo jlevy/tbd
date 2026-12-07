@@ -71,11 +71,19 @@ import {
   getCodexPaths,
   getTierAgentRel,
   AGENTS_SKILL_DISPLAY,
+  ANTIGRAVITY_HOOKS_DISPLAY,
+  GEMINI_SETTINGS_DISPLAY,
   AGENT_INTEGRATION_FORMAT,
   TBD_CLOSING_REMINDER_REL,
   TBD_SESSION_SCRIPT_REL,
   type TierAgentPlatform,
 } from '../../lib/integration-paths.js';
+import {
+  inspectAntigravityHooksSurface,
+  installAntigravityHooksSurface,
+  inspectGeminiHooksSurface,
+  installGeminiHooksSurface,
+} from '../lib/harness-hooks.js';
 import { GIT_PUSH_DETECTOR_JS } from '../lib/git-push-detector.js';
 import {
   CLAUDE_HOOK_ANCHORS,
@@ -3065,14 +3073,17 @@ interface AutoSetupResult {
  * definitions are surfaces of their own so they can be left out independently
  * of the skill and hooks for the same platform.
  */
-const SETUP_SURFACE_IDS = [
+const DEFAULT_SETUP_SURFACE_IDS = [
   'portable',
   'agents-md',
   'claude',
   'claude-agents',
   'codex',
   'codex-agents',
+  'antigravity',
 ] as const;
+const OPT_IN_SETUP_SURFACE_IDS = ['gemini'] as const;
+const SETUP_SURFACE_IDS = [...DEFAULT_SETUP_SURFACE_IDS, ...OPT_IN_SETUP_SURFACE_IDS] as const;
 type SurfaceId = (typeof SETUP_SURFACE_IDS)[number];
 const SURFACE_DISPLAY_NAME: Record<SurfaceId, string> = {
   portable: 'Portable Agent Skill',
@@ -3081,6 +3092,8 @@ const SURFACE_DISPLAY_NAME: Record<SurfaceId, string> = {
   'claude-agents': 'Claude Code tier agents',
   codex: 'Codex hooks',
   'codex-agents': 'Codex tier agents',
+  antigravity: 'Antigravity hooks',
+  gemini: 'Gemini CLI',
 };
 
 /** The surface ID of each platform's tier agent definitions. */
@@ -3091,12 +3104,13 @@ export const TIER_AGENT_SURFACE_ID: Record<TierAgentPlatform, SurfaceId> = {
 
 /**
  * Resolve the set of surfaces to install from `--surfaces=<comma-list>`. With
- * the flag omitted, every surface is installed. `all` is an alias for the full
- * set; an unknown surface ID is a hard error.
+ * the flag omitted, all default surfaces are installed (`all` is an alias for
+ * the default set); opt-in surfaces (`gemini`) are installed only when named
+ * explicitly. An unknown surface ID is a hard error.
  */
 function resolveSetupSurfaces(surfaces: string | undefined): Set<SurfaceId> {
   if (surfaces === undefined) {
-    return new Set(SETUP_SURFACE_IDS);
+    return new Set<SurfaceId>(DEFAULT_SETUP_SURFACE_IDS);
   }
   const valid = new Set<string>(SETUP_SURFACE_IDS);
   const requested = surfaces
@@ -3106,7 +3120,7 @@ function resolveSetupSurfaces(surfaces: string | undefined): Set<SurfaceId> {
   const selected = new Set<SurfaceId>();
   for (const name of requested) {
     if (name === 'all') {
-      for (const id of SETUP_SURFACE_IDS) {
+      for (const id of DEFAULT_SETUP_SURFACE_IDS) {
         selected.add(id);
       }
       continue;
@@ -3306,10 +3320,13 @@ class SetupAutoHandler extends BaseCommand {
     // and harmless, and installing them all is what makes the skill portable.
     const opts: { surfaces?: string; policies?: string } = this.cmd.optsWithGlobals();
     const { surfaces: selected, policySet } = resolveSetupRequest(opts);
+    const defaultSurfaceSet = new Set<string>(DEFAULT_SETUP_SURFACE_IDS);
     const skippedSurfaces: string[] = [];
     for (const id of SETUP_SURFACE_IDS) {
       if (!selected.has(id)) {
-        skippedSurfaces.push(SURFACE_DISPLAY_NAME[id]);
+        if (defaultSurfaceSet.has(id)) {
+          skippedSurfaces.push(SURFACE_DISPLAY_NAME[id]);
+        }
         continue;
       }
       results.push(await this.installSurface(id, cwd));
@@ -3561,6 +3578,10 @@ class SetupAutoHandler extends BaseCommand {
         return this.installCodexSurface(cwd);
       case 'codex-agents':
         return this.installTierAgentSurface('codex', cwd);
+      case 'antigravity':
+        return this.installAntigravitySurface(cwd);
+      case 'gemini':
+        return this.installGeminiSurface(cwd);
       default: {
         // Exhaustiveness guard: adding a SurfaceId without a case here is a
         // compile-time error, not a silent `undefined` return.
@@ -3878,6 +3899,84 @@ class SetupAutoHandler extends BaseCommand {
 
     return result;
   }
+
+  /** Install the Antigravity hooks surface: .agents/hooks.json + .agents/scripts/tbd-*.sh. */
+  private async installAntigravitySurface(cwd: string): Promise<AutoSetupResult> {
+    const result: AutoSetupResult = {
+      name: SURFACE_DISPLAY_NAME.antigravity,
+      detected: true,
+      installed: false,
+      alreadyInstalled: false,
+    };
+
+    try {
+      const inspection = await inspectAntigravityHooksSurface(cwd);
+      if (inspection.state === 'current') {
+        result.alreadyInstalled = true;
+        return result;
+      }
+      if (inspection.state === 'invalid') {
+        throw new CLIError(inspection.message ?? 'Invalid .agents/hooks.json');
+      }
+      if (this.ctx.dryRun) {
+        this.output.dryRun(
+          inspection.state === 'missing'
+            ? 'Would install Antigravity hooks'
+            : 'Would refresh stale Antigravity hooks',
+          { path: ANTIGRAVITY_HOOKS_DISPLAY },
+        );
+        return result;
+      }
+      await installAntigravityHooksSurface(cwd);
+      result.installed = true;
+    } catch (error) {
+      if (error instanceof SetupHardStopError) {
+        throw error;
+      }
+      result.error = (error as Error).message;
+    }
+
+    return result;
+  }
+
+  /** Install the opt-in Gemini CLI surface: .gemini/settings.json + .gemini/scripts/tbd-*.sh. */
+  private async installGeminiSurface(cwd: string): Promise<AutoSetupResult> {
+    const result: AutoSetupResult = {
+      name: SURFACE_DISPLAY_NAME.gemini,
+      detected: true,
+      installed: false,
+      alreadyInstalled: false,
+    };
+
+    try {
+      const inspection = await inspectGeminiHooksSurface(cwd);
+      if (inspection.state === 'current') {
+        result.alreadyInstalled = true;
+        return result;
+      }
+      if (inspection.state === 'invalid') {
+        throw new CLIError(inspection.message ?? 'Invalid .gemini/settings.json');
+      }
+      if (this.ctx.dryRun) {
+        this.output.dryRun(
+          inspection.state === 'missing'
+            ? 'Would install Gemini CLI hooks and context.fileName'
+            : 'Would refresh stale Gemini CLI hooks',
+          { path: GEMINI_SETTINGS_DISPLAY },
+        );
+        return result;
+      }
+      await installGeminiHooksSurface(cwd);
+      result.installed = true;
+    } catch (error) {
+      if (error instanceof SetupHardStopError) {
+        throw error;
+      }
+      result.error = (error as Error).message;
+    }
+
+    return result;
+  }
 }
 
 // Main setup command
@@ -3890,7 +3989,7 @@ export const setupCommand = new Command('setup')
   .option('--no-gh-cli', 'Disable automatic GitHub CLI installation hook')
   .option(
     '--surfaces <list>',
-    'Comma-separated agent surfaces to install: portable, agents-md, claude, claude-agents, codex, codex-agents (or "all"). Default: all',
+    'Comma-separated agent surfaces to install: portable, agents-md, claude, claude-agents, codex, codex-agents, antigravity (default: all); opt-in: gemini',
   )
   .addOption(
     new Option(
@@ -3918,7 +4017,7 @@ export const setupCommand = new Command('setup')
     console.log('');
     console.log('Initialize tbd and configure agent integrations.');
     console.log('Must be run inside a git repository. Installs .tbd/ and default agent surfaces');
-    console.log('(portable skill, AGENTS.md, Claude Code, Codex) at the git root.');
+    console.log('(portable skill, AGENTS.md, Claude Code, Codex, Antigravity) at the git root.');
     console.log('');
     console.log('Modes (one required):');
     console.log(
@@ -3933,13 +4032,18 @@ export const setupCommand = new Command('setup')
     console.log(
       '  --surfaces <list>   Agent surfaces to install: portable,agents-md,claude,claude-agents,',
     );
-    console.log('                      codex,codex-agents,all (default: all)');
+    console.log(
+      '                      codex,codex-agents,antigravity,all (default: all); opt-in: gemini',
+    );
     console.log(
       '  --policies <set>    Record policy grants for unanswered policies: recommended (implies --auto)',
     );
     console.log('');
     console.log('Examples:');
     console.log('  tbd setup --auto --prefix=tbd   # Full automatic setup with prefix');
+    console.log(
+      '  tbd setup --auto --prefix=tbd --surfaces=portable,agents-md,gemini  # Gemini CLI',
+    );
     console.log('  tbd setup --from-beads          # Migrate from Beads (uses beads prefix)');
     console.log('  tbd setup --auto --policies=recommended  # Also record the recommended grants');
     console.log('');

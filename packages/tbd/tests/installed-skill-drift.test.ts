@@ -97,7 +97,7 @@ it(
         const committed = (await readFile(join(repoRoot, path), 'utf8')).replace(/\r\n/g, '\n');
         const generated = (await readFile(join(root, path), 'utf8')).replace(/\r\n/g, '\n');
         const format = parseManagedIntegrationFormat(committed);
-        expect(['f100', AGENT_INTEGRATION_FORMAT], path).toContain(format);
+        expect(['f100', 'f101', AGENT_INTEGRATION_FORMAT], path).toContain(format);
         expect(parseManagedIntegrationFormat(generated), path).toBe(AGENT_INTEGRATION_FORMAT);
         committedFormats.add(format!);
         expect(generated.endsWith(footer), path).toBe(true);

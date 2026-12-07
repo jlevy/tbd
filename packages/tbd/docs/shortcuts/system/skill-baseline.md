@@ -50,11 +50,12 @@ user-approved cool-off exceptions on an exact version, keep `--ignore-scripts` a
 cool-off gate for transitive dependencies (`--min-release-age-exclude=get-tbd` on npm
 11.17+, never `--min-release-age=0`). A standalone upgrade PR may leave newly introduced
 policies unanswered and defer opt-in format upgrades (such as `f09`) to a separate
-coordinated PR. Setup installs six project surfaces by default: `portable`, `agents-md`,
-`claude`, `claude-agents`, `codex`, and `codex-agents`. `--surfaces=<comma-list>`
-narrows only those generated agent files; setup still performs initialization, config
-and format migration, and docs refresh.
-Bare `tbd setup` displays help.
+coordinated PR. Setup installs seven project surfaces by default: `portable`,
+`agents-md`, `claude`, `claude-agents`, `codex`, `codex-agents`, and `antigravity` (plus
+opt-in `gemini`; for a fresh Gemini CLI repo, use
+`--surfaces=portable,agents-md,gemini`). `--surfaces=<comma-list>` narrows only those
+generated agent files; setup still performs initialization, config and format migration,
+and docs refresh. Bare `tbd setup` displays help.
 `--from-beads` requires a readable `.beads/issues.jsonl` and moves `.beads/` to
 `.beads-disabled/` after a successful import.
 If the import fails, fix the reported problem and rerun `tbd setup --from-beads`.

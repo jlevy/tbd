@@ -17,6 +17,7 @@ import { findTbdRoot, readConfig } from '../../file/config.js';
 import { TIER_AGENTS_DISPLAY } from '../../lib/integration-paths.js';
 import { SYNC_BRANCH, resolveSharedTbdPaths } from '../../lib/paths.js';
 import { listGeneratedTierAgentFiles } from './setup.js';
+import { applyHarnessHookUninstall, planHarnessHookUninstall } from '../lib/harness-hooks.js';
 import {
   ManagedArtifactTargetError,
   assertSafeManagedArtifactTarget,
@@ -151,6 +152,24 @@ class UninstallHandler extends BaseCommand {
         `  - Tier agent definitions: ${tierAgentFiles.length} files ` +
           `(${TIER_AGENTS_DISPLAY.claude}, ${TIER_AGENTS_DISPLAY.codex})`,
       );
+    }
+
+    // Ownership-checked Antigravity & Gemini CLI hook scripts and managed entries.
+    const harnessHookPlan = await planHarnessHookUninstall(tbdRoot);
+    if (harnessHookPlan.ownedScripts.length > 0) {
+      items.push(
+        `  - Managed hook launcher scripts: ${harnessHookPlan.ownedScripts.length} file(s)`,
+      );
+    }
+    for (const update of harnessHookPlan.ownedSettingsUpdates) {
+      items.push(
+        `  - Managed hook entries in ${displayPath(update.path)} (user entries preserved)`,
+      );
+    }
+    for (const message of harnessHookPlan.skipped) {
+      if (!skipped.includes(message)) {
+        skipped.push(message);
+      }
     }
 
     // Show what will be removed
@@ -319,6 +338,24 @@ class UninstallHandler extends BaseCommand {
         }
       }
       console.log(`  ${colors.success('✓')} Removed ${removed} tier agent definitions`);
+    }
+
+    // 7. Remove ownership-verified Antigravity & Gemini CLI hook scripts and managed entries
+    if (
+      harnessHookPlan.ownedScripts.length > 0 ||
+      harnessHookPlan.ownedSettingsUpdates.length > 0
+    ) {
+      const cleaned = await applyHarnessHookUninstall(tbdRoot, harnessHookPlan);
+      if (cleaned.removedScripts > 0) {
+        console.log(
+          `  ${colors.success('✓')} Removed ${cleaned.removedScripts} managed hook launcher script(s)`,
+        );
+      }
+      for (const settingsPath of cleaned.updatedSettings) {
+        console.log(
+          `  ${colors.success('✓')} Removed tbd-owned hook entries from ${displayPath(settingsPath)}`,
+        );
+      }
     }
 
     console.log('');

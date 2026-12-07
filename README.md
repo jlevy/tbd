@@ -239,18 +239,29 @@ integration.
 
 ### Agent Surfaces
 
-Default setup installs all six project-local surfaces.
-Select them with `--surfaces=<comma-list>`; selection does not skip initialization,
-migrations, or docs refresh, and does not remove files installed earlier.
+Default setup installs all seven project-local surfaces (Claude Code, Codex, and
+Antigravity, plus the portable Agent Skill and `AGENTS.md`). Select them with
+`--surfaces=<comma-list>`; selection does not skip initialization, migrations, or docs
+refresh, and does not remove files installed earlier.
 
 | Surface | Project files | Purpose |
 | --- | --- | --- |
-| `portable` | `.agents/skills/tbd/SKILL.md` | Portable skill |
+| `portable` | `.agents/skills/tbd/SKILL.md` | Portable skill (Antigravity, Codex, Gemini CLI, Cursor, etc.) |
 | `agents-md` | Managed block in `AGENTS.md` | Orientation and project policies |
 | `claude` | `.claude/skills/tbd/SKILL.md`, settings, and scripts | Claude Code skill and hooks |
 | `claude-agents` | `.claude/agents/tbd-*.md` | Claude Code tier definitions |
 | `codex` | `.codex/hooks.json` and scripts | Codex hooks |
 | `codex-agents` | `.codex/agents/tbd-*.toml` | Codex tier definitions |
+| `antigravity` | `.agents/hooks.json` and `.agents/scripts/tbd-*.sh` | Antigravity hooks (`SessionStart`, `PostToolUse`, `Stop`) |
+
+**Opt-in surfaces** (not installed by default `all`; pass explicitly via `--surfaces`):
+
+| Surface | Project files | Purpose |
+| --- | --- | --- |
+| `gemini` | `.gemini/settings.json` and `.gemini/scripts/tbd-*.sh` | Gemini CLI hooks (`SessionStart`, `AfterTool`) and `context.fileName` merge for `AGENTS.md` |
+
+For a fresh Gemini CLI repository, run
+`tbd setup --auto --prefix=<name> --surfaces=portable,agents-md,gemini`.
 
 Hooks restore context and session identity and remind agents to complete their work.
 Other agents can use the portable skill, `AGENTS.md`, or `tbd prime` through the CLI.

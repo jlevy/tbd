@@ -162,12 +162,21 @@ setup. If an old selective setup ran, a current `tbd setup --auto` restores the 
 commands and removes duplicate managed handlers while preserving unrelated hooks.
 Repository data remains f08 and compatible clients can continue ordinary bead work.
 
-Publish the compatible package before committing f101 stamps in this repository.
+Publish the compatible package before committing f101 or f102 stamps in this repository.
 Keep the source checkout’s generated skill and `AGENTS.md` stamps at the published
 ceiling during release preparation.
 After publication, run the published `tbd setup --auto`, review all generated changes,
 and commit the resulting stamps and managed files together.
-Tests generate f101 surfaces in isolated repositories during preparation.
+Tests generate f102 surfaces in isolated repositories during preparation.
+
+`f102` marks the addition of the default Antigravity hooks surface (`.agents/hooks.json`
+and `.agents/scripts/tbd-*.sh`), the opt-in Gemini CLI surface (`.gemini/settings.json`
+and `.gemini/scripts/tbd-*.sh`), split portable vs.
+Claude `SKILL.md` frontmatter (omitting Claude-only `allowed-tools` from
+`.agents/skills/tbd/SKILL.md`), and capability-checked `tbd hook` JSON launchers.
+An f101 client would re-add `allowed-tools` to `.agents/skills/tbd/SKILL.md` and lacks
+`tbd hook`, so `f102` stops f101 clients at the stamped skill and `AGENTS.md` surfaces
+while JSON hook launchers emit a safe `{}` no-op when invoked under an older local CLI.
 
 ## f09: Open-Valued Kind
 

@@ -34,6 +34,8 @@ import {
   trackingRefspec,
 } from '../../file/git.js';
 import { DATA_SYNC_DIR } from '../../lib/paths.js';
+import { antigravityConversationId } from '../../lib/agent-identity.js';
+import { clearPendingPush } from '../lib/hook-state.js';
 import {
   printDocSyncDryRun,
   printDocSyncResult,
@@ -436,6 +438,18 @@ class SyncHandler extends BaseCommand {
     // A failed preview is reported as the real run reports its failure, below.
     if (this.ctx.dryRun && !options.status && failures.length === 0) {
       this.printDryRunPlan();
+    }
+
+    // Clear any pending Antigravity PostToolUse -> Stop push reminder once a real
+    // push-capable sync completes cleanly.
+    if (
+      !this.ctx.dryRun &&
+      !options.status &&
+      failures.length === 0 &&
+      syncIssues &&
+      !options.pull
+    ) {
+      await clearPendingPush(tbdRoot, antigravityConversationId()).catch(() => {});
     }
 
     // Roll up: every failure, named by surface, in one place — so an agent

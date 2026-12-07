@@ -230,15 +230,36 @@ workspace hooks, subagents, and plugin bundles:
   (global `~/.gemini/antigravity/skills/`), and always-on instructions load from
   `AGENTS.md` plus `.agents/rules/*.md`. Keep portable skills free of Claude-only
   frontmatter such as `allowed-tools`.
+
 - **Hooks:** configured in `.agents/hooks.json` as a map of named hook groups
   (`SessionStart`, `PostToolUse`, `Stop`, etc.). Hook commands run with CWD set to the
   directory containing `hooks.json` (`.agents/`), receive camelCase JSON on stdin
   (`toolCall`, `conversationId`, `terminationReason`, `continuationActive`), and return
   JSON on stdout (`injectSteps` on `SessionStart`, `{}` for passive `PostToolUse`
   observers, `{"decision":"continue","reason":"..."}` on `Stop`).
+
 - **Subagents and plugins:** persistent custom subagents live in
-  `.agents/agents/<name>.md`; installable plugins bundle `plugin.json`, `hooks.json`,
-  `skills/`, `rules/`, and `agents/`.
+  `.agents/agents/<name>.md`; installable plugins bundle a root `plugin.json` manifest
+  alongside root `hooks.json` (plus relative `./scripts/` launchers invoked with CWD set
+  to the plugin root, and `PLUGIN_ROOT`/`PLUGIN_DATA` env vars),
+  `skills/<name>/SKILL.md`, `rules/*.md`, and optional `agents/*.md`:
+
+  ```text
+  <plugin-root>/
+  ├── plugin.json           # Plugin metadata, skill/rule/agent mounts
+  ├── hooks.json            # Top-level hook names (flat SessionStart/Stop, grouped Pre/PostToolUse)
+  ├── scripts/              # Thin launchers invoked via ./scripts/...
+  ├── skills/tbd/SKILL.md   # Portable skill (no Claude-only allowed-tools)
+  ├── rules/                # Optional always-on or model-decision rules
+  └── agents/               # Optional custom subagent definitions
+  ```
+
+  Project-local installation via `tbd setup --auto` writes
+  `.agents/skills/tbd/SKILL.md`, `.agents/hooks.json`, and `.agents/scripts/tbd-*.sh`
+  directly; packaging a standalone Antigravity plugin or generated
+  `.agents/agents/tbd-*.md` files remains an explicit product decision (opt-in only if
+  adopted).
+
 - **Sandboxing and PTYs:** Antigravity executes shell commands in a PTY (`isTTY: true`)
   with `TERM=dumb`, `PAGER=cat`, and `ANTIGRAVITY_AGENT` set, under a default Seatbelt
   sandbox that allows workspace writes while blocking `.git/` writes (`EPERM`) and

@@ -48,12 +48,17 @@ import { join } from 'node:path';
  *   shell-aware push detector, the Git-root Codex wrappers). An f100 release
  *   would rewrite them to its older bodies and add its own Codex commands
  *   beside the new wrappers, so it must stop at the stamped surfaces instead.
+ * - f102: first-class Antigravity hooks surface (.agents/hooks.json +
+ *   .agents/scripts/tbd-*.sh), opt-in Gemini CLI surface (.gemini/settings.json
+ *   + .gemini/scripts/tbd-*.sh), split portable vs. Claude SKILL.md frontmatter
+ *   (no Claude-only allowed-tools in portable .agents/skills/tbd/SKILL.md), and
+ *   capability-checked `tbd hook` JSON launchers.
  *
  * Bump this constant, not CURRENT_FORMAT, when a generated surface changes so
  * that an older release rewriting it would lose data or break the surface. See
  * docs/tbd-format-versioning.md, "Generated Integration Format".
  */
-export const AGENT_INTEGRATION_FORMAT = 'f101';
+export const AGENT_INTEGRATION_FORMAT = 'f102';
 
 // =============================================================================
 // Claude Code Integration Paths (project-local)
@@ -115,6 +120,47 @@ export const AGENTS_SKILL_REL = '.agents/skills/tbd/SKILL.md';
  * (`npx skills add`) and direct GitHub browsing.
  */
 export const SKILLS_DIST_REL = 'skills/tbd/SKILL.md';
+
+// =============================================================================
+// Antigravity Integration Paths (project-local)
+// =============================================================================
+
+/** Antigravity project-local customization directory. */
+export const ANTIGRAVITY_DIR_REL = '.agents';
+
+/** Antigravity project-local hooks configuration (top-level keys are hook names). */
+export const ANTIGRAVITY_HOOKS_REL = '.agents/hooks.json';
+
+/** Antigravity project-local hook launcher scripts directory. */
+export const ANTIGRAVITY_SCRIPTS_DIR_REL = '.agents/scripts';
+
+/** Antigravity SessionStart hook launcher script. */
+export const ANTIGRAVITY_SESSION_SCRIPT_REL = '.agents/scripts/tbd-session.sh';
+
+/** Antigravity passive PostToolUse hook launcher script. */
+export const ANTIGRAVITY_POST_TOOL_SCRIPT_REL = '.agents/scripts/tbd-post-tool.sh';
+
+/** Antigravity Stop hook launcher script. */
+export const ANTIGRAVITY_STOP_SCRIPT_REL = '.agents/scripts/tbd-stop.sh';
+
+// =============================================================================
+// Gemini CLI Integration Paths (project-local, opt-in)
+// =============================================================================
+
+/** Gemini CLI project-local configuration directory. */
+export const GEMINI_DIR_REL = '.gemini';
+
+/** Gemini CLI project-local settings file (hooks + context.fileName). */
+export const GEMINI_SETTINGS_REL = '.gemini/settings.json';
+
+/** Gemini CLI project-local hook launcher scripts directory. */
+export const GEMINI_SCRIPTS_DIR_REL = '.gemini/scripts';
+
+/** Gemini CLI SessionStart hook launcher script. */
+export const GEMINI_SESSION_SCRIPT_REL = '.gemini/scripts/tbd-session.sh';
+
+/** Gemini CLI AfterTool closing reminder hook launcher script. */
+export const GEMINI_CLOSING_SCRIPT_REL = '.gemini/scripts/tbd-closing-reminder.sh';
 
 // =============================================================================
 // Codex / AGENTS.md Integration Paths (project-local)
@@ -257,6 +303,48 @@ export function getCodexPaths(projectRoot: string) {
   };
 }
 
+/**
+ * Get project-local Antigravity hook paths.
+ *
+ * @param projectRoot - The project root directory
+ */
+export function getAntigravityPaths(projectRoot: string) {
+  return {
+    /** .agents/ directory */
+    dir: join(projectRoot, ANTIGRAVITY_DIR_REL),
+    /** .agents/hooks.json */
+    hooks: join(projectRoot, ANTIGRAVITY_HOOKS_REL),
+    /** .agents/scripts/ directory */
+    scriptsDir: join(projectRoot, ANTIGRAVITY_SCRIPTS_DIR_REL),
+    /** .agents/scripts/tbd-session.sh */
+    sessionScript: join(projectRoot, ANTIGRAVITY_SESSION_SCRIPT_REL),
+    /** .agents/scripts/tbd-post-tool.sh */
+    postToolScript: join(projectRoot, ANTIGRAVITY_POST_TOOL_SCRIPT_REL),
+    /** .agents/scripts/tbd-stop.sh */
+    stopScript: join(projectRoot, ANTIGRAVITY_STOP_SCRIPT_REL),
+  };
+}
+
+/**
+ * Get project-local Gemini CLI settings and hook paths.
+ *
+ * @param projectRoot - The project root directory
+ */
+export function getGeminiPaths(projectRoot: string) {
+  return {
+    /** .gemini/ directory */
+    dir: join(projectRoot, GEMINI_DIR_REL),
+    /** .gemini/settings.json */
+    settings: join(projectRoot, GEMINI_SETTINGS_REL),
+    /** .gemini/scripts/ directory */
+    scriptsDir: join(projectRoot, GEMINI_SCRIPTS_DIR_REL),
+    /** .gemini/scripts/tbd-session.sh */
+    sessionScript: join(projectRoot, GEMINI_SESSION_SCRIPT_REL),
+    /** .gemini/scripts/tbd-closing-reminder.sh */
+    closingScript: join(projectRoot, GEMINI_CLOSING_SCRIPT_REL),
+  };
+}
+
 // =============================================================================
 // Display Paths (for user-facing output)
 // =============================================================================
@@ -285,6 +373,16 @@ export const CLAUDE_SKILL_DISPLAY = './.claude/skills/tbd/SKILL.md';
  * Display path for the Codex hooks file in status/doctor output.
  */
 export const CODEX_HOOKS_DISPLAY = './.codex/hooks.json';
+
+/**
+ * Display path for the Antigravity hooks file in status/doctor output.
+ */
+export const ANTIGRAVITY_HOOKS_DISPLAY = './.agents/hooks.json';
+
+/**
+ * Display path for the Gemini CLI settings file in status/doctor output.
+ */
+export const GEMINI_SETTINGS_DISPLAY = './.gemini/settings.json';
 
 /**
  * Display path for the distribution skill copy in status/doctor output.

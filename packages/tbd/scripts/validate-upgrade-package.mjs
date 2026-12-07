@@ -41,7 +41,7 @@ const FIRST_F09_RELEASE = '0.13.0';
  * generated skill and tier agent files, separate from the repository format since the
  * release after 0.9.0. Kept beside the scenarios for the same reason as CANDIDATE_FORMAT.
  */
-const CANDIDATE_INTEGRATION_FORMAT = 'f101';
+const CANDIDATE_INTEGRATION_FORMAT = 'f102';
 
 /**
  * The newest release whose integration format is below CANDIDATE_INTEGRATION_FORMAT

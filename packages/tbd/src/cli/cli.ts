@@ -54,6 +54,7 @@ import { guidelinesCommand } from './commands/guidelines.js';
 import { templateCommand } from './commands/template.js';
 import { setupCommand } from './commands/setup.js';
 import { policyCommand } from './commands/policy.js';
+import { hookCommand } from './commands/hook.js';
 import { saveCommand } from './commands/save.js';
 import { workspaceCommand } from './commands/workspace.js';
 import { CLIError } from './lib/errors.js';
@@ -102,6 +103,7 @@ function createProgram(): Command {
   program.addCommand(configCommand);
   program.addCommand(setupCommand);
   program.addCommand(policyCommand);
+  program.addCommand(hookCommand);
 
   program.commandsGroup('Working With Issues:');
 

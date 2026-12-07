@@ -49,10 +49,13 @@ import {
   AGENTS_MD_REL,
   AGENTS_SKILL_REL,
   CODEX_HOOKS_REL,
+  ANTIGRAVITY_HOOKS_REL,
+  GEMINI_SETTINGS_REL,
   AGENT_INTEGRATION_FORMAT,
   TIER_AGENTS_DISPLAY,
   type TierAgentPlatform,
 } from '../../lib/integration-paths.js';
+import { inspectAntigravityHooksSurface, inspectGeminiHooksSurface } from '../lib/harness-hooks.js';
 import { validateIssueId, extractUlidFromInternalId, formatDisplayId } from '../../lib/ids.js';
 import {
   findShadowedTbdBinDir,
@@ -1281,6 +1284,14 @@ class DoctorHandler extends BaseCommand {
 
     // Integration 4b: Codex tier agent definitions, a check group like 2b.
     integrationChecks.push(...(await this.checkTierAgents('codex')));
+
+    // Integration 5: Antigravity hooks (default surface)
+    integrationChecks.push(
+      await this.safeCheck('Antigravity hooks', () => this.checkAntigravityHooks()),
+    );
+
+    // Integration 5b: Gemini CLI (opt-in surface; reported only when present)
+    integrationChecks.push(...(await this.checkGeminiHooks()));
 
     // Combine for overall status
     const allChecks = [...healthChecks, ...integrationChecks];
@@ -2585,6 +2596,82 @@ class DoctorHandler extends BaseCommand {
       'codex',
       await inspectCodexHooksSurface(this.cwd),
     );
+  }
+
+  private async checkAntigravityHooks(): Promise<DiagnosticResult> {
+    const inspection = await inspectAntigravityHooksSurface(this.cwd);
+    switch (inspection.state) {
+      case 'current':
+        return {
+          name: 'Antigravity hooks',
+          status: 'ok',
+          message: 'current',
+          path: ANTIGRAVITY_HOOKS_REL,
+        };
+      case 'missing':
+        return {
+          name: 'Antigravity hooks',
+          status: 'warn',
+          message: 'missing',
+          path: ANTIGRAVITY_HOOKS_REL,
+          suggestion: 'Run: tbd setup --auto --surfaces=antigravity',
+        };
+      case 'stale':
+        return {
+          name: 'Antigravity hooks',
+          status: 'warn',
+          message: inspection.message ?? 'outdated',
+          path: ANTIGRAVITY_HOOKS_REL,
+          suggestion: 'Run: tbd setup --auto --surfaces=antigravity',
+        };
+      case 'invalid':
+        return {
+          name: 'Antigravity hooks',
+          status: 'error',
+          message: inspection.message ?? 'invalid configuration',
+          path: ANTIGRAVITY_HOOKS_REL,
+          suggestion:
+            'Repair .agents/hooks.json, then run: tbd setup --auto --surfaces=antigravity',
+        };
+    }
+  }
+
+  private async checkGeminiHooks(): Promise<DiagnosticResult[]> {
+    const inspection = await inspectGeminiHooksSurface(this.cwd);
+    if (inspection.state === 'missing') {
+      // Opt-in surface: silent when not installed.
+      return [];
+    }
+    if (inspection.state === 'current') {
+      return [
+        {
+          name: 'Gemini CLI',
+          status: 'ok',
+          message: 'current',
+          path: GEMINI_SETTINGS_REL,
+        },
+      ];
+    }
+    if (inspection.state === 'stale') {
+      return [
+        {
+          name: 'Gemini CLI',
+          status: 'warn',
+          message: inspection.message ?? 'outdated',
+          path: GEMINI_SETTINGS_REL,
+          suggestion: 'Run: tbd setup --auto --surfaces=gemini',
+        },
+      ];
+    }
+    return [
+      {
+        name: 'Gemini CLI',
+        status: 'error',
+        message: inspection.message ?? 'invalid configuration',
+        path: GEMINI_SETTINGS_REL,
+        suggestion: 'Repair .gemini/settings.json, then run: tbd setup --auto --surfaces=gemini',
+      },
+    ];
   }
 
   /**

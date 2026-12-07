@@ -42,7 +42,10 @@ import {
   AGENTS_MD_DISPLAY,
   AGENTS_SKILL_DISPLAY,
   CODEX_HOOKS_DISPLAY,
+  ANTIGRAVITY_HOOKS_DISPLAY,
+  GEMINI_SETTINGS_DISPLAY,
 } from '../../lib/integration-paths.js';
+import { hasAntigravityHooksInstalled, hasGeminiHooksInstalled } from '../lib/harness-hooks.js';
 import {
   git,
   getCurrentBranch,
@@ -103,6 +106,10 @@ interface StatusData {
     codex_path: string;
     codex_hooks: boolean;
     codex_hooks_path: string;
+    antigravity_hooks: boolean;
+    antigravity_hooks_path: string;
+    gemini_hooks: boolean;
+    gemini_hooks_path: string;
   };
 }
 
@@ -151,6 +158,10 @@ class StatusHandler extends BaseCommand {
         codex_path: AGENTS_MD_DISPLAY,
         codex_hooks: false,
         codex_hooks_path: CODEX_HOOKS_DISPLAY,
+        antigravity_hooks: false,
+        antigravity_hooks_path: ANTIGRAVITY_HOOKS_DISPLAY,
+        gemini_hooks: false,
+        gemini_hooks_path: GEMINI_SETTINGS_DISPLAY,
       },
     };
 
@@ -248,6 +259,10 @@ class StatusHandler extends BaseCommand {
       codex_path: AGENTS_MD_DISPLAY,
       codex_hooks: false,
       codex_hooks_path: CODEX_HOOKS_DISPLAY,
+      antigravity_hooks: false,
+      antigravity_hooks_path: ANTIGRAVITY_HOOKS_DISPLAY,
+      gemini_hooks: false,
+      gemini_hooks_path: GEMINI_SETTINGS_DISPLAY,
     };
 
     // Check the portable Agent Skill (.agents/skills, primary surface)
@@ -290,6 +305,10 @@ class StatusHandler extends BaseCommand {
     } catch {
       // Not installed
     }
+
+    // Check Antigravity hooks (.agents/hooks.json) and opt-in Gemini CLI hooks (.gemini/settings.json)
+    result.antigravity_hooks = await hasAntigravityHooksInstalled(projectRoot);
+    result.gemini_hooks = await hasGeminiHooksInstalled(projectRoot);
 
     return result;
   }
@@ -443,6 +462,20 @@ class StatusHandler extends BaseCommand {
         installed: data.integrations.codex_hooks,
         path: data.integrations.codex_hooks_path,
       },
+      {
+        name: 'Antigravity hooks',
+        installed: data.integrations.antigravity_hooks,
+        path: data.integrations.antigravity_hooks_path,
+      },
+      ...(data.integrations.gemini_hooks
+        ? [
+            {
+              name: 'Gemini CLI hooks',
+              installed: true,
+              path: data.integrations.gemini_hooks_path,
+            },
+          ]
+        : []),
     ];
     const hasMissingIntegrations = renderIntegrationsSection(integrationChecks, colors);
 

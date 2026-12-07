@@ -169,3 +169,326 @@ try {
 const command = input?.tool_input?.command;
 process.stdout.write(typeof command === "string" && containsGitPush(command, 0) ? "yes" : "no");
 `;
+
+// =============================================================================
+// TypeScript shell-aware command classifiers (used by `tbd hook` adapters)
+// =============================================================================
+
+const TS_SEPARATORS = new Set(['\n', ';', '&', '(', ')', '{', '|', '}']);
+const TS_DECORATORS = new Set([
+  'command',
+  'env',
+  'exec',
+  'nohup',
+  'sudo',
+  'time',
+  'timeout',
+  'nice',
+  'xargs',
+]);
+const TS_SHELLS = new Set(['bash', 'dash', 'ksh', 'sh', 'zsh']);
+const TS_KEYWORDS = new Set(['!', 'coproc', 'do', 'elif', 'else', 'if', 'then', 'until', 'while']);
+const TS_DECORATOR_VALUE_OPTIONS: Record<string, Set<string>> = {
+  nice: new Set(['-n', '--adjustment']),
+  xargs: new Set([
+    '-a',
+    '-d',
+    '-E',
+    '-e',
+    '-I',
+    '-i',
+    '-L',
+    '-l',
+    '-n',
+    '-P',
+    '-s',
+    '--arg-file',
+    '--delimiter',
+    '--eof',
+    '--replace',
+    '--max-lines',
+    '--max-args',
+    '--max-procs',
+    '--max-chars',
+  ]),
+  env: new Set(['-C', '-S', '-u', '--chdir', '--split-string', '--unset']),
+  exec: new Set(['-a', '--argv0']),
+  sudo: new Set([
+    '-C',
+    '-D',
+    '-R',
+    '-T',
+    '-g',
+    '-h',
+    '-p',
+    '-u',
+    '--chdir',
+    '--chroot',
+    '--command-timeout',
+    '--group',
+    '--host',
+    '--prompt',
+    '--user',
+  ]),
+  time: new Set(['-f', '-o', '--format', '--output']),
+  timeout: new Set(['-k', '-s', '--kill-after', '--signal']),
+};
+const TS_GIT_VALUE_OPTIONS = new Set([
+  '-C',
+  '-c',
+  '--config-env',
+  '--exec-path',
+  '--git-dir',
+  '--namespace',
+  '--super-prefix',
+  '--work-tree',
+]);
+const TS_GIT_TERMINAL_OPTIONS = new Set(['-h', '-v', '--help', '--list-cmds', '--version']);
+const TS_SHELL_VALUE_OPTIONS = new Set(['+O', '+o', '-O', '-o', '--init-file', '--rcfile']);
+const TS_TBD_GLOBAL_VALUE_OPTIONS = new Set(['--color']);
+const TS_MAX_NESTING = 4;
+const TS_TEXT_PUSH = /(?:^|[\n;&|(){}])\s*git\s+push(?:\s|$)/u;
+const TS_TEXT_TBD_SYNC = /(?:^|[\n;&|(){}])\s*tbd\s+sync(?:\s|$)/u;
+
+function tsTokenize(command: string): { tokens: (string | null)[]; unterminated: boolean } {
+  const tokens: (string | null)[] = [];
+  let word = '';
+  let quote = '';
+  let escaped = false;
+  const flush = () => {
+    if (word !== '') {
+      tokens.push(word);
+    }
+    word = '';
+  };
+  for (const char of command) {
+    if (escaped) {
+      if (char !== '\n') {
+        word += char;
+      }
+      escaped = false;
+    } else if (quote !== '') {
+      if (char === quote) {
+        quote = '';
+      } else if (quote === '"' && char === '\\') {
+        escaped = true;
+      } else {
+        word += char;
+      }
+    } else if (char === '\\') {
+      escaped = true;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+    } else if (TS_SEPARATORS.has(char)) {
+      flush();
+      tokens.push(null);
+    } else if (/\s/u.test(char)) {
+      flush();
+    } else {
+      word += char;
+    }
+  }
+  if (escaped) {
+    word += '\\';
+  }
+  flush();
+  return { tokens, unterminated: quote !== '' };
+}
+
+function tsEvalScript(words: string[]): string {
+  return (words[0] === '--' ? words.slice(1) : words).join(' ');
+}
+
+function tsShellScript(words: string[]): string {
+  let sawC = false;
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i]!;
+    if (word === '--') {
+      return sawC && i + 1 < words.length ? words[i + 1]! : '';
+    }
+    if (TS_SHELL_VALUE_OPTIONS.has(word)) {
+      i++;
+    } else if (/^-[A-Za-z]*c[A-Za-z]*$/u.test(word)) {
+      sawC = true;
+    } else if (!/^[-+]/u.test(word)) {
+      return sawC ? word : '';
+    }
+  }
+  return '';
+}
+
+interface DetectedEvents {
+  sawGitPush: boolean;
+  sawTbdSync: boolean;
+  /** True when the last relevant event in command order was `git push` (not followed by `tbd sync`). */
+  lastWasGitPush: boolean;
+}
+
+function scanCommandEvents(command: string, depth: number, out: DetectedEvents): void {
+  const { tokens, unterminated } = tsTokenize(command);
+  if (unterminated) {
+    if (TS_TEXT_PUSH.test(command)) {
+      out.sawGitPush = true;
+      out.lastWasGitPush = true;
+    }
+    if (TS_TEXT_TBD_SYNC.test(command)) {
+      out.sawTbdSync = true;
+      out.lastWasGitPush = false;
+    }
+    return;
+  }
+
+  const scanNested = (script: string) => {
+    if (depth < TS_MAX_NESTING) {
+      scanCommandEvents(script, depth + 1, out);
+    } else {
+      if (TS_TEXT_PUSH.test(script)) {
+        out.sawGitPush = true;
+        out.lastWasGitPush = true;
+      }
+      if (TS_TEXT_TBD_SYNC.test(script)) {
+        out.sawTbdSync = true;
+        out.lastWasGitPush = false;
+      }
+    }
+  };
+
+  let atCommandStart = true;
+  let scanningGit = false;
+  let scanningTbd = false;
+  let tbdHasSubcommand = false;
+  let tbdIsSync = false;
+  let tbdSyncIsReadOnly = false;
+  let decorator = '';
+  let timeoutDuration = false;
+  let skipDecoratorValue = false;
+  let skipGitValue = false;
+  let skipTbdValue = false;
+  let script: { of: (words: string[]) => string; words: string[] } | null = null;
+
+  const finalizeCommand = () => {
+    if (script !== null) {
+      scanNested(script.of(script.words));
+    }
+    if (tbdIsSync && !tbdSyncIsReadOnly) {
+      out.sawTbdSync = true;
+      out.lastWasGitPush = false;
+    }
+    atCommandStart = true;
+    scanningGit = false;
+    scanningTbd = false;
+    tbdHasSubcommand = false;
+    tbdIsSync = false;
+    tbdSyncIsReadOnly = false;
+    decorator = '';
+    timeoutDuration = false;
+    skipDecoratorValue = false;
+    skipGitValue = false;
+    skipTbdValue = false;
+    script = null;
+  };
+
+  for (const token of [...tokens, null]) {
+    if (token === null) {
+      finalizeCommand();
+    } else if (script !== null) {
+      script.words.push(token);
+    } else if (scanningGit) {
+      if (skipGitValue) {
+        skipGitValue = false;
+      } else if (token === 'push') {
+        out.sawGitPush = true;
+        out.lastWasGitPush = true;
+        scanningGit = false;
+      } else if (
+        TS_GIT_TERMINAL_OPTIONS.has(token) ||
+        /^--(help|list-cmds|version)=/u.test(token)
+      ) {
+        scanningGit = false;
+      } else if (TS_GIT_VALUE_OPTIONS.has(token)) {
+        skipGitValue = true;
+      } else if (!token.startsWith('-')) {
+        scanningGit = false;
+      }
+    } else if (scanningTbd) {
+      if (skipTbdValue) {
+        skipTbdValue = false;
+      } else if (!tbdHasSubcommand) {
+        if (token === '--dry-run') {
+          tbdSyncIsReadOnly = true;
+        } else if (TS_TBD_GLOBAL_VALUE_OPTIONS.has(token)) {
+          skipTbdValue = true;
+        } else if (token.startsWith('-')) {
+          continue;
+        } else {
+          tbdHasSubcommand = true;
+          tbdIsSync = token === 'sync';
+        }
+      } else if (tbdIsSync) {
+        if (
+          token === '--status' ||
+          token === '--dry-run' ||
+          token === '--pull' ||
+          token === '--help' ||
+          token === '-h'
+        ) {
+          tbdSyncIsReadOnly = true;
+        }
+      }
+    } else if (atCommandStart) {
+      if (skipDecoratorValue) {
+        skipDecoratorValue = false;
+      } else if (/^[A-Za-z_][A-Za-z0-9_]*=/u.test(token) || TS_KEYWORDS.has(token)) {
+        continue;
+      } else if (token === 'eval') {
+        script = { of: tsEvalScript, words: [] };
+      } else if (TS_DECORATORS.has(token)) {
+        decorator = token;
+        timeoutDuration = token === 'timeout';
+      } else if (TS_DECORATOR_VALUE_OPTIONS[decorator]?.has(token)) {
+        skipDecoratorValue = true;
+      } else if (decorator !== '' && token.startsWith('-')) {
+        continue;
+      } else if (timeoutDuration) {
+        timeoutDuration = false;
+      } else if (token === 'git' || token.endsWith('/git')) {
+        scanningGit = true;
+        atCommandStart = false;
+      } else if (token === 'tbd' || token.endsWith('/tbd')) {
+        scanningTbd = true;
+        atCommandStart = false;
+      } else if (TS_SHELLS.has(token.slice(token.lastIndexOf('/') + 1))) {
+        script = { of: tsShellScript, words: [] };
+      } else {
+        atCommandStart = false;
+      }
+    }
+  }
+}
+
+/**
+ * Shell-aware detection of whether a shell command invokes `git push`.
+ */
+export function containsGitPush(command: string): boolean {
+  const events: DetectedEvents = { sawGitPush: false, sawTbdSync: false, lastWasGitPush: false };
+  scanCommandEvents(command, 0, events);
+  return events.sawGitPush;
+}
+
+/**
+ * Classify a shell command for Antigravity's PostToolUse -> Stop closing reminder:
+ * - `'push'` when the command invokes `git push` without a subsequent non-dry-run `tbd sync`
+ * - `'sync'` when the command runs a mutating `tbd sync` (clearing any pending reminder)
+ * - `'none'` otherwise
+ */
+export function classifyHookShellCommand(command: string): 'push' | 'sync' | 'none' {
+  const events: DetectedEvents = { sawGitPush: false, sawTbdSync: false, lastWasGitPush: false };
+  scanCommandEvents(command, 0, events);
+  if (events.sawGitPush && events.lastWasGitPush) {
+    return 'push';
+  }
+  if (events.sawTbdSync) {
+    return 'sync';
+  }
+  return 'none';
+}

@@ -69,6 +69,8 @@ Setup & Configuration:
   setup [options]                    Configure tbd integration with editors and
                                      tools
   policy                             Show and record agent policy grants
+  hook                               Run coding-agent hook adapters
+                                     (session-start, post-tool, closing-check)
 
 Working With Issues:
   create [options] [title]           Create a new issue
