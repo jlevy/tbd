@@ -4,9 +4,9 @@ description: Orchestrate the PR review lifecycle for one request, per PR. Pin th
 category: review
 author: Joshua Levy (github.com/jlevy) with LLM assistance
 examples:
-  - "Review and fix PR #N (fix mode)"
-  - "Get PR #N merge-ready (merge-ready mode)"
-  - "Make sure PR #N is reviewed and merged (merge mode)"
+  - "Review and fix PR #N"
+  - "Get PR #N merge-ready"
+  - "Make sure PR #N is reviewed and merged"
 ---
 This shortcut **runs the PR review lifecycle end to end for one request**: for each PR
 it pins the head, gets the PR reviewed at that head, gets every finding addressed,

@@ -353,6 +353,4 @@ export async function runCli(): Promise<void> {
   }
 }
 
-export { DocCache, generateShortcutDirectory } from '../file/doc-cache.js';
-
 installDefaultInterruptHandler();

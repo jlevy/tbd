@@ -105,15 +105,20 @@ export async function loadSkillContent(surface: SkillSurface = 'portable'): Prom
 }
 
 /**
+ * Format raw bundled SKILL.md content for `tbd prime` (LF-normalized, frontmatter
+ * and bundled directory stripped, heading adjusted).
+ */
+function formatPrimeContent(rawSkill: string): string {
+  const content = stripShortcutDirectory(stripFrontmatter(rawSkill.replace(/\r\n?/gu, '\n')));
+  return content.replace(/^# tbd Workflow\b/, '# tbd Workflow Context');
+}
+
+/**
  * Load the prime content from the bundled SKILL.md file with fallbacks.
  * Strips frontmatter and adjusts the header for prime output.
  */
 export async function loadPrimeContent(): Promise<string> {
-  const skillContent = await loadSkillContent();
-  const content = stripShortcutDirectory(stripFrontmatter(skillContent));
-
-  // Replace header for prime output context
-  return content.replace(/^# tbd Workflow\b/, '# tbd Workflow Context');
+  return formatPrimeContent(await loadSkillContent());
 }
 
 /**
@@ -490,10 +495,7 @@ class PrimeHandler extends BaseCommand {
 
     // Full skill content + live repo directory (falling back to bundled directory if cache is empty)
     const rawSkill = await loadSkillContent();
-    const primeContent = stripShortcutDirectory(stripFrontmatter(rawSkill)).replace(
-      /^# tbd Workflow\b/,
-      '# tbd Workflow Context',
-    );
+    const primeContent = formatPrimeContent(rawSkill);
     const shortcutDir =
       (await this.getShortcutDirectory(tbdRoot)) ?? extractShortcutDirectory(rawSkill);
 

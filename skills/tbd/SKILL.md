@@ -507,7 +507,7 @@ Run `tbd shortcut <name>` to use any of these shortcuts:
 | plan-implementation-with-beads | Create implementation beads from a feature planning spec (e.g., “Break spec into beads”) |
 | pr-review-workflows | The PR review lifecycle and the review-state contract every review shortcut uses (pinned review headers and markers, lettered finding IDs, four dispositions, disposition replies), plus request routes, review coverage and rounds, roles, and a summary of the merge gate. Start here to pick the right review shortcut. |
 | precommit-process | Full pre-commit checklist including spec sync, code review, and testing |
-| review-and-merge-prs | Orchestrate the PR review lifecycle for one request, per PR. Pin the head, get the PR reviewed at that head (senior plus dedicated reviews), get every finding addressed, decide on another round, check the merge gate, and merge with the repository’s merge method. Three modes (fix, merge-ready, merge); sub-agents by role and tier, or one session; several PRs one at a time or in worktrees. Defines the merge gate. (e.g., “Review and fix PR #N (fix mode)”, “Get PR #N merge-ready (merge-ready mode)”, “Make sure PR #N is reviewed and merged (merge mode)”) |
+| review-and-merge-prs | Orchestrate the PR review lifecycle for one request, per PR. Pin the head, get the PR reviewed at that head (senior plus dedicated reviews), get every finding addressed, decide on another round, check the merge gate, and merge with the repository’s merge method. Three modes (fix, merge-ready, merge); sub-agents by role and tier, or one session; several PRs one at a time or in worktrees. Defines the merge gate. (e.g., “Review and fix PR #N”, “Get PR #N merge-ready”, “Make sure PR #N is reviewed and merged”) |
 | review-code | Comprehensive code review for uncommitted changes, branch work, or GitHub PRs (e.g., “Review this code”, “Code review”) |
 | review-code-correctness | Dedicated correctness review pass (kind=correctness) for intricate logic where a subtle error is costly and hard to detect, such as concurrency and locking, data integrity and persisted formats, migrations, sync and merge algorithms, and numerical calculations; runs on top of review-code |
 | review-code-performance | Dedicated performance review pass (kind=performance) for a change on a hot path, over large data volumes, on a latency-sensitive path, or in memory and resource use; measures rather than estimates, and runs on top of review-code |
@@ -540,7 +540,7 @@ Everything else is routed by what the change touches.*
 
 | Name | Description |
 | --- | --- |
-| general-eng-agent-principles | Core principles for AI agents acting as senior engineers—objectivity and communication conduct plus the engineering process (detailed understanding, verification, end-to-end ownership, scope discipline, tracking future work, acting versus seeking clarification, and no ceremony without benefit) (e.g., “Any engineering work (always load first)”) |
+| general-eng-agent-principles | Core principles for AI agents acting as senior engineers—objectivity and communication conduct plus the engineering process (detailed understanding, verification, end-to-end ownership, scope discipline, tracking future work, acting versus seeking clarification, and no ceremony without benefit) (e.g., “Any engineering work”) |
 
 ### Cross-cutting engineering topics
 
@@ -578,7 +578,7 @@ whole group by default.*
 | typescript-cli-tool-rules | Rules for building CLI tools with Commander.js, picocolors, and TypeScript (e.g., “Build a TypeScript CLI”) |
 | typescript-code-coverage | Best practices for code coverage in TypeScript with Vitest and v8 provider |
 | typescript-lint-format-rules | The shared lint and auto-formatting floor for all TypeScript and JavaScript projects, across pnpm and Bun and across ESLint/Prettier and Biome toolchains. Defines the rules every project enforces, the per-toolchain profiles that implement them, and the verification steps that prove the floor is real. (e.g., “Set up TS/JS lint, format, or hooks”) |
-| typescript-rules | TypeScript coding rules and best practices (e.g., “Use TypeScript best practices (load with typescript-lint-format-rules)”) |
+| typescript-rules | TypeScript coding rules and best practices (e.g., “Use TypeScript best practices”) |
 | typescript-sorting-patterns | Deterministic sorting patterns and comparison chains for TypeScript |
 | typescript-yaml-handling-rules | Best practices for parsing and serializing YAML in TypeScript |
 
@@ -606,7 +606,7 @@ default.*
 | rust-lint-format-rules | The lint and auto-formatting floor for every Rust project—the `[lints]` block, the clippy.toml, rustfmt and toolchain pinning, hooks and CI gates, and how to prove the floor is live. Includes measured adoption cost for the lints beyond the floor, taken from a real 35k-line codebase, so a project can decide with evidence rather than taste. (e.g., “Set up Rust lint, clippy, or the quality floor”) |
 | rust-project-setup | A practical setup path for Rust packages and CLIs: Cargo shape, features, pinned toolchains and MSRV, one local quality entry point, and the CI baseline |
 | rust-release-rules | Rust-specific release mechanics for Cargo and crates.io, native binary targets, optional Maturin bin wheels for uv users, compatibility floors, trusted-publisher bootstrap, and packaged-artifact tests |
-| rust-rules | General Rust coding rules for modern libraries, applications, services, and command-line tools (e.g., “Use Rust best practices (load with rust-lint-format-rules)”) |
+| rust-rules | General Rust coding rules for modern libraries, applications, services, and command-line tools (e.g., “Use Rust best practices”) |
 | rust-testing-rules | Rules for effective unit, integration, property, snapshot, and cross-platform testing in Rust |
 
 ### Convex

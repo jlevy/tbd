@@ -4,7 +4,7 @@ description: Core principles for AI agents acting as senior engineers—objectiv
 author: Joshua Levy (github.com/jlevy) with LLM assistance
 category: general
 examples:
-  - Any engineering work (always load first)
+  - "Any engineering work"
 ---
 # Engineering Agent Principles
 

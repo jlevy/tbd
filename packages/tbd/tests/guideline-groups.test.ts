@@ -252,5 +252,28 @@ describe('generateShortcutDirectory guideline routing', () => {
     const wrapped = `# Skill\n\nBody.\n\n${directory}\n\n<!-- footer -->\n`;
     expect(extractShortcutDirectory(wrapped)).toBe(directory);
     expect(stripShortcutDirectory(wrapped)).toBe('# Skill\n\nBody.\n\n<!-- footer -->\n');
+
+    // Multiple blocks and CRLF line endings are all stripped cleanly with trailing newline preserved.
+    const doubledCrlf = `# Skill\r\n\r\n${directory.replace(/\n/g, '\r\n')}\r\n\r\n${directory.replace(/\n/g, '\r\n')}\r\n`;
+    expect(extractShortcutDirectory(doubledCrlf)).toBe(directory);
+    expect(stripShortcutDirectory(doubledCrlf)).toBe('# Skill\n');
+
+    // Multiline descriptions/examples and pipes are collapsed and escaped inside table cells.
+    const multilineDoc: CachedDoc = {
+      path: '/docs/shortcuts/standard/multi.md',
+      name: 'multi',
+      frontmatter: {
+        description: 'Line one\nLine two | piped',
+        examples: ['First\nsecond', 'A | B'],
+      },
+      content: '',
+      sourceDir: 'shortcuts/standard',
+      sizeBytes: 0,
+      approxTokens: 0,
+    };
+    const multiDir = generateShortcutDirectory([multilineDoc], []);
+    expect(multiDir).toContain(
+      '| multi | Line one Line two \\| piped (e.g., “First second”, “A \\| B”) |',
+    );
   });
 });

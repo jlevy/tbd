@@ -5,7 +5,7 @@ author: Joshua Levy (github.com/jlevy) with LLM assistance
 globs: "*.ts"
 category: typescript
 examples:
-  - Use TypeScript best practices (load with typescript-lint-format-rules)
+  - "Use TypeScript best practices"
 ---
 # TypeScript Rules
 

@@ -89,12 +89,14 @@ class SkillHandler extends BaseCommand {
    */
   private async composeFullSkill(): Promise<string> {
     // Load portable header (agent-neutral YAML frontmatter)
-    const header = await loadDocContent('install/portable-header.md');
+    const header = (await loadDocContent('install/portable-header.md')).replace(/\r\n?/gu, '\n');
 
     // Load base skill content. The header already provides the document
     // frontmatter, so strip the baseline's own frontmatter to avoid a stray
     // `---` block mid-document (which renders wrong and is not flowmark-stable).
-    const baseSkill = stripFrontmatter(await loadDocContent('shortcuts/system/skill-baseline.md'));
+    const baseSkill = stripFrontmatter(
+      (await loadDocContent('shortcuts/system/skill-baseline.md')).replace(/\r\n?/gu, '\n'),
+    ).trimEnd();
 
     // Get live repo shortcut directory, falling back to bundled directory outside a tbd repo
     let directory = await this.getShortcutDirectory();
@@ -106,10 +108,20 @@ class SkillHandler extends BaseCommand {
       }
     }
 
-    // Compose: header + base skill + (optional) shortcut directory
-    let result = header + baseSkill;
+    // Place the shortcut directory before the common-doc-guidelines footer (matching setup/copy-docs).
+    const footerMarker =
+      '<!-- This document follows common-doc-guidelines.md.\nSee github.com/jlevy/practical-prose and review guidelines before editing.\n-->';
+    const hasFooter = baseSkill.endsWith(footerMarker);
+    const bodyWithoutFooter = hasFooter
+      ? baseSkill.slice(0, -footerMarker.length).trimEnd()
+      : baseSkill;
+
+    let result = header.replace(/\n+$/u, '\n') + bodyWithoutFooter;
     if (directory) {
-      result = result.trimEnd() + '\n\n' + directory;
+      result += '\n\n' + directory;
+    }
+    if (hasFooter) {
+      result += '\n\n' + footerMarker;
     }
 
     return result;

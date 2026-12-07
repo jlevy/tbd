@@ -301,6 +301,12 @@ export class DocCache {
 
     try {
       const parsed = parseMarkdownMatter(content).data as Record<string, unknown>;
+      const parsedExamples = Array.isArray(parsed.examples)
+        ? parsed.examples
+            .filter((e): e is string => typeof e === 'string')
+            .map((e) => e.replace(/\s+/gu, ' ').trim())
+            .filter((e) => e.length > 0)
+        : undefined;
       return {
         title: typeof parsed.title === 'string' ? parsed.title : undefined,
         description: typeof parsed.description === 'string' ? parsed.description : undefined,
@@ -308,12 +314,7 @@ export class DocCache {
         tags: Array.isArray(parsed.tags)
           ? parsed.tags.filter((t) => typeof t === 'string')
           : undefined,
-        examples: Array.isArray(parsed.examples)
-          ? parsed.examples
-              .filter((e): e is string => typeof e === 'string')
-              .map((e) => e.trim())
-              .filter((e) => e.length > 0)
-          : undefined,
+        examples: parsedExamples && parsedExamples.length > 0 ? parsedExamples : undefined,
       };
     } catch {
       // Invalid YAML in frontmatter - return undefined
@@ -384,6 +385,7 @@ export class DocCache {
     const nameLower = doc.name.toLowerCase();
     const titleLower = doc.frontmatter?.title?.toLowerCase() ?? '';
     const descLower = doc.frontmatter?.description?.toLowerCase() ?? '';
+    const examplesLower = (doc.frontmatter?.examples ?? []).join(' ').toLowerCase();
 
     // Exact match on name
     if (nameLower === queryLower) {
@@ -397,7 +399,7 @@ export class DocCache {
 
     // Split query into words for multi-word matching
     const queryWords = queryLower.split(/\s+/).filter((w) => w.length > 0);
-    const searchableText = `${nameLower} ${titleLower} ${descLower}`;
+    const searchableText = `${nameLower} ${titleLower} ${descLower} ${examplesLower}`;
 
     // Check if all query words are contained
     const allWordsMatch = queryWords.every((word) => searchableText.includes(word));
@@ -616,43 +618,55 @@ export function withoutUnavailableDocRows(directory: string, unavailable: Set<st
 }
 
 /**
- * Remove a pre-rendered `<!-- BEGIN SHORTCUT DIRECTORY --> ... <!-- END SHORTCUT DIRECTORY -->`
- * block from a skill document so live setup/prime callers can splice in the repository's
+ * Remove all pre-rendered `<!-- BEGIN SHORTCUT DIRECTORY --> ... <!-- END SHORTCUT DIRECTORY -->`
+ * blocks from a skill document so live setup/prime callers can splice in the repository's
  * current directory without duplicating it.
  */
 export function stripShortcutDirectory(content: string): string {
-  const start = content.indexOf(SHORTCUT_DIRECTORY_BEGIN);
-  if (start < 0) {
-    return content;
+  const normalized = content.replace(/\r\n?/gu, '\n');
+  const hadTrailingNewline = normalized.endsWith('\n');
+  let current = normalized;
+  let stripped = false;
+  for (;;) {
+    const start = current.indexOf(SHORTCUT_DIRECTORY_BEGIN);
+    if (start < 0) {
+      break;
+    }
+    const endMarker = current.indexOf(SHORTCUT_DIRECTORY_END, start);
+    if (endMarker < 0) {
+      break;
+    }
+    stripped = true;
+    const before = current.slice(0, start).trimEnd();
+    const after = current.slice(endMarker + SHORTCUT_DIRECTORY_END.length).trimStart();
+    if (!before) {
+      current = after;
+    } else if (!after) {
+      current = before;
+    } else {
+      current = `${before}\n\n${after}`;
+    }
   }
-  const endMarker = content.indexOf(SHORTCUT_DIRECTORY_END, start);
-  if (endMarker < 0) {
-    return content;
+  if (stripped && hadTrailingNewline && current.length > 0 && !current.endsWith('\n')) {
+    return `${current}\n`;
   }
-  const before = content.slice(0, start).trimEnd();
-  const after = content.slice(endMarker + SHORTCUT_DIRECTORY_END.length).trimStart();
-  if (!before) {
-    return after;
-  }
-  if (!after) {
-    return before;
-  }
-  return `${before}\n\n${after}`;
+  return current;
 }
 
 /**
  * Extract an embedded shortcut directory block if present, or null otherwise.
  */
 export function extractShortcutDirectory(content: string): string | null {
-  const start = content.indexOf(SHORTCUT_DIRECTORY_BEGIN);
+  const normalized = content.replace(/\r\n?/gu, '\n');
+  const start = normalized.indexOf(SHORTCUT_DIRECTORY_BEGIN);
   if (start < 0) {
     return null;
   }
-  const endMarker = content.indexOf(SHORTCUT_DIRECTORY_END, start);
+  const endMarker = normalized.indexOf(SHORTCUT_DIRECTORY_END, start);
   if (endMarker < 0) {
     return null;
   }
-  return content.slice(start, endMarker + SHORTCUT_DIRECTORY_END.length);
+  return normalized.slice(start, endMarker + SHORTCUT_DIRECTORY_END.length);
 }
 
 /**
@@ -670,8 +684,10 @@ function buildTableRows(docs: CachedDoc[], skipNames: string[] = []): string[] {
     }
 
     const name = doc.name;
-    const description = (doc.frontmatter?.description ?? '').trim();
-    const examples = doc.frontmatter?.examples ?? [];
+    const description = (doc.frontmatter?.description ?? '').replace(/\s+/gu, ' ').trim();
+    const examples = (doc.frontmatter?.examples ?? [])
+      .map((ex) => ex.replace(/\s+/gu, ' ').trim())
+      .filter((ex) => ex.length > 0);
     const examplesSuffix =
       examples.length > 0 ? `e.g., ${examples.map((ex) => `“${ex}”`).join(', ')}` : '';
     let cell = description;

@@ -5,7 +5,7 @@ author: Joshua Levy (github.com/jlevy) with LLM assistance
 globs: "*.rs"
 category: rust
 examples:
-  - Use Rust best practices (load with rust-lint-format-rules)
+  - "Use Rust best practices"
 ---
 # Rust Rules
 
