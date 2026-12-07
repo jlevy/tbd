@@ -77,8 +77,9 @@ or working-tree copy is a proposal, and `tbd policy show` reports the effective 
 - `subagents`: granted
 - `pr-review-requirements`: standard
 - `linear`: epics + specs
+- `pr-delivery`: autonomous
 
-Recorded 2026-09-17.
+Recorded 2026-12-07.
 <!-- END TBD POLICY GRANTS -->
 <!-- END TBD INTEGRATION -->
 
