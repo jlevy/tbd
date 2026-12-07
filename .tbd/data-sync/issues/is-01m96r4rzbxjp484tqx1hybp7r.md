@@ -3,9 +3,9 @@ type: is
 id: is-01m96r4rzbxjp484tqx1hybp7r
 title: Antigravity, Gemini CLI, and agent ergonomics
 kind: epic
-status: in_progress
+status: closed
 priority: 1
-version: 19
+version: 20
 spec_path: docs/project/specs/active/plan-2026-12-06-antigravity-gemini-and-agent-ergonomics.md
 delegate: antigravity-neon
 labels: []
@@ -30,8 +30,13 @@ child_order_hints:
   - is-01m977yxpvyjqc2pwsd0q52v4y
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-06T22:38:40.616Z
-updated_at: 2026-12-07T03:15:06.073Z
+updated_at: 2026-12-07T03:50:55.418Z
 started_at: 2026-12-06T22:45:33.437Z
+closed_at: 2026-12-07T03:50:55.418Z
+close_reason: Completed and pushed Q2 SKILL.md directory unification and Phase 1-4 stack on feat/phase4-unify-skill-directory (d06a5859)
+resolution: null
+duplicate_of: null
 ---
 End-to-end implementation of Phases 1-3 from plan-2026-12-06-antigravity-gemini-and-agent-ergonomics.md: runtime unblock and dry-run/fork/identity/sync fixes (Phase 1), multi-harness sub-agent guidance and self-documentation (Phase 2), and default Antigravity plus opt-in Gemini CLI surfaces with CLI-native hook adapters (Phase 3).
