@@ -149,7 +149,7 @@ describeUnix('generated hook scripts', { timeout: subprocessTestTimeout(60_000) 
               '  --version) echo "${HOOK_TEST_TBD_VERSION:-0.12.0}"; exit 0 ;;\n' +
               '  config) [ "$2 $3" = "get tbd_format" ] && exit "${HOOK_TEST_TBD_READ_STATUS:-0}"; exit 1 ;;\n' +
               '  whoami) exit 0 ;;\n' +
-              '  prime|closing) printf "tbd %s\\n" "$*" >> "$HOOK_TEST_LOG"; exit "${HOOK_TEST_TBD_STATUS:-0}" ;;\n' +
+              '  prime|closing) printf "tbd %s\\n" "$*" >> "$HOOK_TEST_LOG"; printf "%s" "$HOOK_TEST_CLOSING_OUT"; exit "${HOOK_TEST_TBD_STATUS:-0}" ;;\n' +
               'esac\n' +
               'exit 1\n',
           );
@@ -159,6 +159,7 @@ describeUnix('generated hook scripts', { timeout: subprocessTestTimeout(60_000) 
             path,
             '#!/bin/bash\n' +
               'printf "%s\\n" "$@" > "$HOOK_TEST_NPX_ARGV"\n' +
+              'printf "%s" "$HOOK_TEST_CLOSING_OUT"\n' +
               'exit "${HOOK_TEST_NPX_STATUS:-0}"\n',
           );
           break;
@@ -634,6 +635,22 @@ describeUnix('generated hook scripts', { timeout: subprocessTestTimeout(60_000) 
         expect(await tbdLog(), JSON.stringify(command)).toBe('tbd closing');
       }
     });
+
+    it.each([false, true])(
+      'emits model-visible PostToolUse JSON (fallback=%s)',
+      async (fallback) => {
+        const dir = await makeFixture(fixtureName + '-json-' + String(fallback), PIN_CONFIG);
+        const additionalContext = '# Session Closing Protocol\n\nRun "tbd sync".';
+        const result = run(join(dir, rel), fallback ? bins.npxOnly : bins.full, {
+          input: hookInput('git push'),
+          env: { HOOK_TEST_CLOSING_OUT: additionalContext },
+        });
+        expect(result.status, result.stderr).toBe(0);
+        expect(JSON.parse(result.stdout)).toEqual({
+          hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext },
+        });
+      },
+    );
 
     it('stays quiet for commands that do not push', async () => {
       const dir = await makeFixture(`${fixtureName}-no-push`, PIN_CONFIG);

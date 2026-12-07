@@ -26,6 +26,7 @@ import {
 } from '../../lib/paths.js';
 import { readEffectiveFormat } from '../../file/common-dir-layout.js';
 import { identityFor } from '../lib/acting-identity.js';
+import type { AgentIdentity } from '../../lib/agent-identity.js';
 import { getClaudePaths, getCodexPaths } from '../../lib/integration-paths.js';
 import { hasAntigravityHooksInstalled, hasGeminiHooksInstalled } from '../lib/harness-hooks.js';
 import { assertSafeManagedArtifactTarget } from '../lib/managed-artifact.js';
@@ -336,6 +337,13 @@ export function formatPolicyGrantsLines(reading: PrimeGrantsReading): string[] |
 }
 
 class PrimeHandler extends BaseCommand {
+  constructor(
+    command: Command,
+    private readonly sessionIdentity?: AgentIdentity,
+  ) {
+    super(command);
+  }
+
   async run(options: PrimeOptions): Promise<void> {
     const cwd = process.cwd();
 
@@ -434,8 +442,11 @@ class PrimeHandler extends BaseCommand {
 
     // Acting agent identity
     try {
-      const identity = await identityFor(tbdRoot);
-      console.log(`Identity: ${identity.name} (${identity.harness}, via ${identity.source})`);
+      const identity = this.sessionIdentity ?? (await identityFor(tbdRoot));
+      const model = identity.model ? `, model: ${identity.model}` : '';
+      console.log(
+        `Identity: ${identity.name} (${identity.harness}, via ${identity.source}${model})`,
+      );
     } catch {
       // Non-critical
     }
@@ -742,10 +753,13 @@ export async function runPrime(command: Command, options: PrimeOptions = {}): Pr
  * Capture plain, non-colored `tbd prime` output as a string (used by `tbd hook session-start`
  * to embed clean UTF-8 text inside harness JSON envelopes without ANSI escape codes).
  */
-export async function collectPrimeOutput(options: PrimeOptions = {}): Promise<string> {
+export async function collectPrimeOutput(
+  options: PrimeOptions = {},
+  identity?: AgentIdentity,
+): Promise<string> {
   const synthetic = new Command('prime').option('--color <when>', '', 'never');
   synthetic.setOptionValue('color', 'never');
-  const handler = new PrimeHandler(synthetic);
+  const handler = new PrimeHandler(synthetic, identity);
   const lines: string[] = [];
   const originalLog = console.log;
   console.log = (...args: unknown[]) => {

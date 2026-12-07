@@ -333,23 +333,25 @@ shared, harness-neutral primitives underneath:
     - `antigravity`: `{"injectSteps":[{"systemMessage":{"systemMessage":"..."}}]}`.
     - `gemini-cli`: `{"hookSpecificOutput":{"additionalContext":"..."}}` (guaranteed
       pure JSON on stdout; diagnostics only on stderr).
-  - `tbd hook post-tool --format=antigravity`: passive `PostToolUse` observer for
-    Antigravity `run_command`. Reads camelCase stdin (`toolCall.name`,
-    `toolCall.args.CommandLine`, `conversationId`), runs `git-push-detector.ts`, records
-    per-conversation/turn pending closing-reminder state under machine-local
-    `$GIT_COMMON_DIR/tbd/` (or session temp state when `.git/` is read-only in sandbox)
-    when `git push` runs, clears that pending state when `tbd sync` succeeds, and always
-    returns `{}` so tool output is never overwritten.
+  - `tbd hook post-tool --format=antigravity` observes completed `run_command` calls and
+    always returns `{}`. It records a pending reminder by conversation under
+    `.tbd/hook-state/`, with a process temp directory fallback for read-only checkouts.
+    A successful issue sync clears the reminder when the shell result establishes that
+    the sync ran. A failed or masked sync can leave a real push in need of follow-up, so
+    an ambiguous command keeps the reminder pending.
   - `tbd hook closing-check --format=<claude|codex|antigravity|gemini-cli>`:
-    - `antigravity` (`Stop` event): reads `conversationId`, `terminationReason`, and
-      `continuationActive` (remembering `Stop` carries no `toolCall`). Returns `{}` on
-      `continuationActive === true`, `terminationReason === 'USER_CANCELED'`, or when no
-      pending push exists for that conversation; otherwise clears/marks the pending
-      state and emits `{"decision":"continue","reason":"..."}` once.
-    - `gemini-cli` (`AfterTool` on `run_shell_command`): extracts `tool_input.command`,
-      runs `git-push-detector.ts`, and returns
-      `{"hookSpecificOutput":{"additionalContext":"..."}}` on `git push`, else `{}`.
-    - `claude` / `codex`: existing behavior preserved.
+    - Antigravity’s `Stop` event receives the conversation ID, idle and continuation
+      flags, and termination reason.
+      It emits `{"decision":"continue","reason":"..."}` once for a pending push when the
+      agent is fully idle.
+      Background work, cancellations, errors, and an active continuation allow the agent
+      to stop.
+    - Gemini CLI’s `AfterTool` event supplies the shell input and tool response.
+      A successful push returns `{"hookSpecificOutput":{"additionalContext":"..."}}`.
+      Other calls return `{}`.
+    - Claude Code and Codex receive `PostToolUse` reminders through
+      `hookSpecificOutput.additionalContext`. The generated launchers can wrap
+      `tbd closing` from a compatible older fallback.
 - **Launcher capability and mixed-version compatibility contract (B3):**
   - Checking `tbd_format` readability alone (`setup.ts:599-608`, `config.ts:130-164`)
     does **not** guarantee `tbd hook` exists: a teammate on `v0.13.0` (or a checkout
@@ -577,15 +579,11 @@ rules.
 
 ## Rollout Plan
 
-1. Ship **Phase 1** as a patch release (for example, `v0.13.1`) once CI and
-   `pnpm qa:upgrade-package` pass—immediately unblocking Antigravity users and fixing
-   the upgrade/fork/sync field-report bugs with zero surface churn.
-2. Ship **Phase 2** in the next patch or minor release alongside refreshed bundled docs
-   and updated `tbd setup --auto` skill output.
-3. Ship **Phase 3** as a minor release (new `tbd hook` command and new `--surfaces`
-   targets), bumping `AGENT_INTEGRATION_FORMAT` only if generated markers change, and
-   validating the packed tarball in a fresh downstream repository per
-   `docs/development.md` before release.
+Ship all three phases in `v0.14.0`. The new `tbd hook` commands and setup surfaces
+warrant a minor release.
+Generated files use integration format `f102`. Validate the packed candidate in fresh
+downstream checkouts and require green CI on the release commit before tagging.
+See [development](../../../development.md).
 
 ## Open Questions
 

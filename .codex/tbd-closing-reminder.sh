@@ -69,7 +69,7 @@ const GIT_VALUE_OPTIONS = new Set([
 const GIT_TERMINAL_OPTIONS = new Set(["-h", "-v", "--help", "--list-cmds", "--version"]);
 const SHELL_VALUE_OPTIONS = new Set(["+O", "+o", "-O", "-o", "--init-file", "--rcfile"]);
 const MAX_NESTING = 4;
-const TEXT_PUSH = /(?:^|[\n;&|(){}])\s*git\s+push(?:\s|$)/u;
+const TEXT_PUSH = /(?:^|[\r\n;&|(){}])[ \t]*git[ \t]+push(?:\s|$)/u;
 
 function tokenize(command) {
   const tokens = [];
@@ -120,7 +120,7 @@ function shellScript(words) {
     const word = words[i];
     if (word === "--") return sawC && i + 1 < words.length ? words[i + 1] : "";
     if (SHELL_VALUE_OPTIONS.has(word)) i++;
-    else if (/^-[A-Za-z]*c[A-Za-z]*$/u.test(word)) sawC = true;
+    else if (/^-[A-Za-z]+$/u.test(word) && word.includes("c")) sawC = true;
     else if (!/^[-+]/u.test(word)) return sawC ? word : "";
   }
   return "";
@@ -393,9 +393,17 @@ tbd_require_node || exit $?
 # Same local-first selection and cool-off fallback as tbd-session.sh. Failures propagate,
 # so a reminder that cannot run is visible instead of silently skipped.
 if tbd_local_can_read_repository; then
-  tbd closing
-  exit $?
+  closing_text=$(tbd closing) || exit "$?"
+else
+  closing_text=$(tbd_run_configured_fallback closing) || exit "$?"
 fi
 
-tbd_run_configured_fallback closing
-exit $?
+# Both clients deliver structured PostToolUse feedback to the agent.
+if [ -n "$closing_text" ]; then
+  printf '%s' "$closing_text" | node -e '
+    const additionalContext = require("node:fs").readFileSync(0, "utf8");
+    console.log(JSON.stringify({
+      hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext }
+    }));
+  '
+fi

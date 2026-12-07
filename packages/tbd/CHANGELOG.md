@@ -1,5 +1,47 @@
 # get-tbd
 
+## 0.14.0
+
+Run `tbd setup --auto` after upgrading to refresh the project’s agent integrations.
+Fresh repositories still use `f08`, with explicit `f09` activation available.
+Generated agent integrations use `f102`. Use get-tbd 0.14.0 or later to refresh those
+files in a shared checkout.
+
+### Features
+
+- **Antigravity.** Default setup installs session orientation and a closing reminder
+  alongside the portable skill.
+  Conversation IDs let concurrent Antigravity sessions claim beads under distinct
+  identities. The new `tbd hook` commands provide the adapters used by the generated
+  launchers.
+- **Gemini CLI.** Add `gemini` to `--surfaces` to enable startup context and a closing
+  reminder. The Antigravity and Gemini CLI hooks use a hook-capable local tbd or a
+  compatible pinned fallback that meets the package cool-off policy.
+- **Agent diagnostics.** `tbd prime --status` shows the active format, identity, and
+  policy grants without rereading the skill.
+  `tbd status` reports installed hook surfaces, `tbd sync` shows phase timings, and
+  `tbd doctor` helps diagnose protected Git directories and shadowed global installs.
+
+### Fixes
+
+- Claude Code and Codex receive the closing checklist as context after a Git push.
+- Agent tool terminals avoid pagers, spinners, and automatic color when conditions
+  indicate noninteractive output.
+- `tbd docs unfork --dry-run` preserves forked files and the manifest.
+  `tbd docs status` reports when resolved conflict markers still need a
+  `tbd docs update` to clear the manifest flag.
+
+### Guidelines and Content
+
+- The installed skill routes requests through one command index and includes examples
+  from the bundled shortcuts.
+  Claude Code retains its own skill permissions header.
+- Delegation and setup guidance covers Antigravity, Gemini CLI, Claude Code, and Codex.
+  GitHub review shortcuts pin formal reviews to the reviewed commit and describe how to
+  retrieve formal reviews, inline findings, and conversation comments.
+
+[Full commit history](https://github.com/jlevy/tbd/compare/v0.13.0...v0.14.0)
+
 ## 0.13.0
 
 This release reads repository formats through `f09`. Fresh setup and automatic migration

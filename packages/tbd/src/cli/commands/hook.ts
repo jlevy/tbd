@@ -10,7 +10,11 @@ import { Command, Option } from 'commander';
 import { readSync } from 'node:fs';
 
 import { findTbdRoot } from '../../file/config.js';
-import { antigravityConversationId } from '../../lib/agent-identity.js';
+import {
+  antigravityConversationId,
+  resolveAgentIdentity,
+  type AgentIdentity,
+} from '../../lib/agent-identity.js';
 import { BaseCommand } from '../lib/base-command.js';
 import { CLIError } from '../lib/errors.js';
 import { classifyHookShellCommand, containsGitPush } from '../lib/git-push-detector.js';
@@ -152,10 +156,17 @@ export function extractAntigravityRunCommand(payload: Record<string, unknown>): 
 }
 
 /**
- * Determine whether an Antigravity PostToolUse payload represents a failed tool call.
+ * Detect failure in Antigravity PostToolUse and Gemini CLI AfterTool payloads.
  */
 function isFailedToolCall(payload: Record<string, unknown>): boolean {
   if (typeof payload.error === 'string' && payload.error.trim().length > 0) {
+    return true;
+  }
+  const toolResponse = asRecord(payload.tool_response) ?? asRecord(payload.toolResponse);
+  const responseError = toolResponse?.error;
+  if (
+    typeof responseError === 'string' ? responseError.trim().length > 0 : Boolean(responseError)
+  ) {
     return true;
   }
   const toolOutput = asRecord(payload.toolOutput) ?? asRecord(payload.tool_output);
@@ -169,6 +180,42 @@ function isFailedToolCall(payload: Record<string, unknown>): boolean {
     return true;
   }
   return false;
+}
+
+/**
+ * Gemini CLI 0.62 forwards shell exit status only in llmContent's generated trailer.
+ * Match after the displayed stdout so command output cannot impersonate that status.
+ */
+function isFailedGeminiShellCall(payload: Record<string, unknown>): boolean {
+  if (stringField(payload, 'tool_name', 'toolName') !== 'run_shell_command') {
+    return false;
+  }
+  const response = asRecord(payload.tool_response) ?? asRecord(payload.toolResponse);
+  const content = stringField(response, 'llmContent');
+  const display = stringField(response, 'returnDisplay');
+  if (!content || !display) {
+    return false;
+  }
+  const output =
+    /^(?:Command exited with code: -?\d+|Command terminated by signal: SIG[A-Z0-9]+)$/u.test(
+      display,
+    ) && content.startsWith('<untrusted_context>\nOutput: (empty)\n')
+      ? '(empty)'
+      : display;
+  const prefix = `<untrusted_context>\nOutput: ${output.replaceAll('</untrusted_context>', '&lt;/untrusted_context&gt;')}\n`;
+  const suffix = '\n</untrusted_context>';
+  if (!content.startsWith(prefix) || !content.endsWith(suffix)) {
+    return false;
+  }
+  const trailer = content.slice(prefix.length, -suffix.length);
+  const status =
+    /^(?:Exit Code: (-?\d+)(?:\n|$))?(?:Signal: (SIG[A-Z0-9]+|\d+)(?:\n|$))?(?:Background PIDs: \d+(?:, \d+)*(?:\n|$))?(?:Process Group PGID: \d+)?$/u.exec(
+      trailer,
+    );
+  return (
+    status !== null &&
+    ((status[1] !== undefined && Number(status[1]) !== 0) || status[2] !== undefined)
+  );
 }
 
 const NON_CONTINUABLE_STOP_REASONS = new Set([
@@ -189,26 +236,48 @@ interface SessionStartOptions {
 class HookSessionStartHandler extends BaseCommand {
   async run(options: SessionStartOptions): Promise<void> {
     let stdinConvId: string | undefined;
-    if (options.format === 'antigravity' && !antigravityConversationId() && !process.stdin.isTTY) {
+    let stdinModel: string | undefined;
+    if (options.format === 'antigravity' && !process.stdin.isTTY) {
       const parsed = readHookStdinJson();
       if (parsed.ok) {
         stdinConvId = stringField(parsed.data, 'conversationId', 'conversation_id');
+        stdinModel = stringField(parsed.data, 'modelName', 'model_name');
       }
     }
     const tbdRoot = await findTbdRoot(process.cwd());
+    let identity: AgentIdentity | undefined;
     if (tbdRoot) {
-      // Idempotent identity minting; failures are non-fatal so orientation still runs.
+      // Conversation identities are ephemeral: another harness may share this checkout.
       try {
-        await ensureSessionIdentity(tbdRoot, undefined, stdinConvId);
+        const conversationId = stdinConvId ?? antigravityConversationId();
+        if (options.format === 'antigravity' && conversationId) {
+          identity = resolveAgentIdentity({
+            env: {
+              ...process.env,
+              CLAUDECODE: undefined,
+              CLAUDE_CODE_ENTRYPOINT: undefined,
+              ANTIGRAVITY_CONVERSATION_ID: conversationId,
+              TBD_AGENT_MODEL:
+                stringField(process.env, 'TBD_AGENT_MODEL') ??
+                stdinModel ??
+                stringField(process.env, 'ANTHROPIC_MODEL', 'CODEX_MODEL', 'GEMINI_MODEL'),
+            },
+          });
+        } else {
+          identity = await ensureSessionIdentity(tbdRoot);
+        }
       } catch {
-        // Non-fatal
+        // Identity resolution is non-fatal so orientation still runs.
       }
     }
-    const text = await collectPrimeOutput({
-      brief: options.brief,
-      status: options.status,
-      export: options.export,
-    });
+    const text = await collectPrimeOutput(
+      {
+        brief: options.brief,
+        status: options.status,
+        export: options.export,
+      },
+      identity,
+    );
     process.stdout.write(formatSessionStartEnvelope(options.format, text));
   }
 }
@@ -226,10 +295,10 @@ class HookPostToolHandler extends BaseCommand {
     // Antigravity PostToolUse is strictly passive: ALWAYS output `{}` on stdout and exit 0.
     try {
       const parsed = readHookStdinJson();
-      if (parsed.ok && !isFailedToolCall(parsed.data)) {
+      if (parsed.ok) {
         const command = extractAntigravityRunCommand(parsed.data);
         if (command) {
-          const kind = classifyHookShellCommand(command);
+          const kind = classifyHookShellCommand(command, !isFailedToolCall(parsed.data));
           if (kind !== 'none') {
             const projectRoot = (await findTbdRoot(process.cwd())) ?? process.cwd();
             const convId =
@@ -274,6 +343,8 @@ class HookClosingCheckHandler extends BaseCommand {
       );
       const terminationReason = stringField(parsed.data, 'terminationReason', 'termination_reason');
       if (
+        parsed.data.fullyIdle === false ||
+        parsed.data.fully_idle === false ||
         continuationActive ||
         (terminationReason && NON_CONTINUABLE_STOP_REASONS.has(terminationReason))
       ) {
@@ -305,7 +376,7 @@ class HookClosingCheckHandler extends BaseCommand {
         process.stdout.write('{}\n');
         return;
       }
-      if (isFailedToolCall(parsed.data)) {
+      if (isFailedToolCall(parsed.data) || isFailedGeminiShellCall(parsed.data)) {
         process.stdout.write('{}\n');
         return;
       }
@@ -324,7 +395,7 @@ class HookClosingCheckHandler extends BaseCommand {
       return;
     }
 
-    // Claude Code and Codex plain-text closing check
+    // Claude Code and Codex inject PostToolUse context through their JSON envelope.
     if (!parsed.ok) {
       throw new CLIError('The closing hook received invalid hook JSON on stdin.');
     }
@@ -332,7 +403,14 @@ class HookClosingCheckHandler extends BaseCommand {
     const command = stringField(toolInput, 'command');
     if (command && containsGitPush(command)) {
       const closingText = (await loadClosingProtocolContent()).trimEnd();
-      process.stdout.write(closingText + '\n');
+      process.stdout.write(
+        JSON.stringify({
+          hookSpecificOutput: {
+            hookEventName: 'PostToolUse',
+            additionalContext: closingText,
+          },
+        }) + '\n',
+      );
     }
   }
 }

@@ -246,11 +246,19 @@ const TS_GIT_VALUE_OPTIONS = new Set([
 const TS_GIT_TERMINAL_OPTIONS = new Set(['-h', '-v', '--help', '--list-cmds', '--version']);
 const TS_SHELL_VALUE_OPTIONS = new Set(['+O', '+o', '-O', '-o', '--init-file', '--rcfile']);
 const TS_TBD_GLOBAL_VALUE_OPTIONS = new Set(['--color']);
+const TS_TBD_GLOBAL_FLAG_OPTIONS = new Set(['--verbose', '--quiet', '--json', '--debug']);
 const TS_MAX_NESTING = 4;
 const TS_TEXT_PUSH = /(?:^|[\r\n;&|(){}])[ \t]*git[ \t]+push(?:\s|$)/u;
 
-function tsTokenize(command: string): { tokens: (string | null)[]; unterminated: boolean } {
+function tsTokenize(command: string): {
+  tokens: (string | null)[];
+  unterminated: boolean;
+  hasShellControl: boolean;
+  successProvesAllCommands: boolean;
+} {
   const tokens: (string | null)[] = [];
+  let hasShellControl = false;
+  let successProvesAllCommands = true;
   let word = '';
   let quote = '';
   let escaped = false;
@@ -260,7 +268,9 @@ function tsTokenize(command: string): { tokens: (string | null)[]; unterminated:
     }
     word = '';
   };
-  for (const char of command) {
+  const trimmed = command.trim();
+  for (let i = 0; i < trimmed.length; i++) {
+    const char = trimmed[i]!;
     if (escaped) {
       if (char !== '\n') {
         word += char;
@@ -281,6 +291,13 @@ function tsTokenize(command: string): { tokens: (string | null)[]; unterminated:
     } else if (TS_SEPARATORS.has(char)) {
       flush();
       tokens.push(null);
+      hasShellControl = true;
+      // Only an && chain makes a successful aggregate exit prove every command succeeded.
+      if (char === '&' && trimmed[i + 1] === '&') {
+        i++;
+      } else {
+        successProvesAllCommands = false;
+      }
     } else if (/\s/u.test(char)) {
       flush();
     } else {
@@ -291,7 +308,7 @@ function tsTokenize(command: string): { tokens: (string | null)[]; unterminated:
     word += '\\';
   }
   flush();
-  return { tokens, unterminated: quote !== '' };
+  return { tokens, unterminated: quote !== '', hasShellControl, successProvesAllCommands };
 }
 
 function tsEvalScript(words: string[]): string {
@@ -317,6 +334,8 @@ function tsShellScript(words: string[]): string {
 }
 
 interface DetectedEvents {
+  hasShellControl: boolean;
+  successProvesAllCommands: boolean;
   sawGitPush: boolean;
   sawTbdSync: boolean;
   /** True when the last relevant event in command order was `git push` (not followed by `tbd sync`). */
@@ -324,14 +343,19 @@ interface DetectedEvents {
 }
 
 function scanCommandEvents(command: string, depth: number, out: DetectedEvents): void {
-  const { tokens, unterminated } = tsTokenize(command);
+  const { tokens, unterminated, hasShellControl, successProvesAllCommands } = tsTokenize(command);
+  out.hasShellControl ||= hasShellControl;
+  out.successProvesAllCommands &&= successProvesAllCommands && !unterminated;
 
   const scanNested = (script: string) => {
     if (depth < TS_MAX_NESTING) {
       scanCommandEvents(script, depth + 1, out);
-    } else if (TS_TEXT_PUSH.test(script)) {
-      out.sawGitPush = true;
-      out.lastWasGitPush = true;
+    } else {
+      out.successProvesAllCommands = false;
+      if (TS_TEXT_PUSH.test(script)) {
+        out.sawGitPush = true;
+        out.lastWasGitPush = true;
+      }
     }
   };
 
@@ -410,8 +434,11 @@ function scanCommandEvents(command: string, depth: number, out: DetectedEvents):
           tbdSyncIsReadOnly = true;
         } else if (TS_TBD_GLOBAL_VALUE_OPTIONS.has(token)) {
           skipTbdValue = true;
-        } else if (token.startsWith('-')) {
+        } else if (TS_TBD_GLOBAL_FLAG_OPTIONS.has(token) || token.startsWith('--color=')) {
           continue;
+        } else if (token.startsWith('-')) {
+          // Help/version and unknown options do not establish that a sync executed.
+          tbdSyncIsReadOnly = true;
         } else {
           tbdHasSubcommand = true;
           tbdIsSync = token === 'sync';
@@ -422,6 +449,7 @@ function scanCommandEvents(command: string, depth: number, out: DetectedEvents):
           token === '--dry-run' ||
           token === '--pull' ||
           token === '--help' ||
+          token === '--version' ||
           token === '-h'
         ) {
           tbdSyncIsReadOnly = true;
@@ -436,11 +464,17 @@ function scanCommandEvents(command: string, depth: number, out: DetectedEvents):
     } else if (atCommandStart) {
       if (skipDecoratorValue) {
         skipDecoratorValue = false;
-      } else if (/^[A-Za-z_][A-Za-z0-9_]*=/u.test(token) || TS_KEYWORDS.has(token)) {
+      } else if (TS_KEYWORDS.has(token)) {
+        out.successProvesAllCommands = false;
+      } else if (/^[A-Za-z_][A-Za-z0-9_]*=/u.test(token)) {
         continue;
       } else if (token === 'eval') {
+        out.successProvesAllCommands = false;
         script = { of: tsEvalScript, words: [] };
       } else if (TS_DECORATORS.has(token)) {
+        // Wrappers can inspect commands without running them (command -v, env --help,
+        // sudo -l). Keep push detection broad, but only direct syncs may clear state.
+        out.successProvesAllCommands = false;
         decorator = token;
         timeoutDuration = token === 'timeout';
       } else if (TS_DECORATOR_VALUE_OPTIONS[decorator]?.has(token)) {
@@ -456,6 +490,7 @@ function scanCommandEvents(command: string, depth: number, out: DetectedEvents):
         scanningTbd = true;
         atCommandStart = false;
       } else if (TS_SHELLS.has(token.slice(token.lastIndexOf('/') + 1))) {
+        out.successProvesAllCommands = false;
         script = { of: tsShellScript, words: [] };
       } else {
         atCommandStart = false;
@@ -475,25 +510,39 @@ function scanCommandEvents(command: string, depth: number, out: DetectedEvents):
  * Shell-aware detection of whether a shell command invokes `git push`.
  */
 export function containsGitPush(command: string): boolean {
-  const events: DetectedEvents = { sawGitPush: false, sawTbdSync: false, lastWasGitPush: false };
+  const events: DetectedEvents = {
+    hasShellControl: false,
+    successProvesAllCommands: true,
+    sawGitPush: false,
+    sawTbdSync: false,
+    lastWasGitPush: false,
+  };
   scanCommandEvents(command, 0, events);
   return events.sawGitPush;
 }
 
 /**
- * Classify a shell command for Antigravity's PostToolUse -> Stop closing reminder:
- * - `'push'` when the command invokes `git push` without a subsequent non-dry-run `tbd sync`
- * - `'sync'` when the command runs a mutating `tbd sync` (clearing any pending reminder)
- * - `'none'` otherwise
+ * Classify a completed shell command for closing reminders. A compound command may
+ * push before failing, and a masked sync failure must not clear an earlier push.
+ * Only direct invocations in a successful command or && chain prove sync succeeded.
  */
-export function classifyHookShellCommand(command: string): 'push' | 'sync' | 'none' {
-  const events: DetectedEvents = { sawGitPush: false, sawTbdSync: false, lastWasGitPush: false };
+export function classifyHookShellCommand(
+  command: string,
+  succeeded = true,
+): 'push' | 'sync' | 'none' {
+  const events: DetectedEvents = {
+    hasShellControl: false,
+    successProvesAllCommands: true,
+    sawGitPush: false,
+    sawTbdSync: false,
+    lastWasGitPush: false,
+  };
   scanCommandEvents(command, 0, events);
-  if (events.sawGitPush && events.lastWasGitPush) {
-    return 'push';
+  const syncSucceeded = succeeded && events.successProvesAllCommands && events.sawTbdSync;
+  if (events.sawGitPush && (events.lastWasGitPush || !syncSucceeded)) {
+    return succeeded || events.hasShellControl || !events.successProvesAllCommands
+      ? 'push'
+      : 'none';
   }
-  if (events.sawTbdSync) {
-    return 'sync';
-  }
-  return 'none';
+  return syncSucceeded ? 'sync' : 'none';
 }
