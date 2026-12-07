@@ -58,6 +58,13 @@ Project-specific specifications, architecture, and research docs:
     tier agent definitions, and the delegation procedure, with a final list of
     documentation updates.
 
+  - [Antigravity, Gemini CLI, and agent ergonomics](project/specs/active/plan-2026-12-06-antigravity-gemini-and-agent-ergonomics.md)
+    plans PTY/sandbox runtime fixes, fork-conflict and upgrade ergonomics, multi-harness
+    sub-agent and self-documentation updates, and promoting Antigravity to a primary
+    default surface alongside Claude Code and Codex (with opt-in Gemini CLI support),
+    backed by
+    [review-2026-12-06-antigravity-gemini-and-agent-ergonomics.md](project/reviews/review-2026-12-06-antigravity-gemini-and-agent-ergonomics.md).
+
 - @docs/project/architecture/—System design references and long-lived architecture docs
   (templates and output go here)
 
