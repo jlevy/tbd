@@ -5,15 +5,17 @@ title: Gemini CLI closing hook treats a failed push as successful
 kind: bug
 status: in_progress
 priority: 2
-version: 2
+version: 3
 spec_path: docs/project/specs/active/plan-2026-12-06-antigravity-gemini-and-agent-ergonomics.md
 delegate: claude-code@spud10.local
 labels: []
-dependencies: []
+dependencies:
+  - type: blocks
+    target: is-01m98sv4df5k592efydm0xc9pa
 hold: null
 hold_until: null
 created_at: 2026-12-07T17:39:01.492Z
-updated_at: 2026-12-07T17:45:23.353Z
+updated_at: 2026-12-07T17:46:50.666Z
 started_at: 2026-12-07T17:45:23.350Z
 ---
 Release review at 24badcc7. A generated AfterTool launcher invoked with tool_response.error returned additionalContext for a failed git push. The failure helper checks Antigravity-shaped fields and never checks Gemini CLI’s documented tool_response.error. Cover the real wire format and keep the successful push reminder. See hook.ts lines 157-171 and 302-322, and https://geminicli.com/docs/hooks/reference/#aftertool.
