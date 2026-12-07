@@ -28,8 +28,17 @@ import {
   ANTIGRAVITY_STOP_CMD,
   GEMINI_CLOSING_CMD,
   GEMINI_SESSION_CMD,
+  applyHarnessHookUninstall,
+  hasAntigravityHooksInstalled,
+  inspectAntigravityHooksSurface,
+  inspectGeminiHooksSurface,
+  installAntigravityHooksSurface,
+  installGeminiHooksSurface,
   mergeGeminiContextFileName,
+  planHarnessHookUninstall,
 } from '../src/cli/lib/harness-hooks.js';
+import { consumePendingPush, recordPendingPush } from '../src/cli/lib/hook-state.js';
+import { SetupHardStopError } from '../src/cli/lib/managed-artifact.js';
 import { subprocessTestTimeout } from './test-helpers.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -40,9 +49,29 @@ describe('hook shell command classifier', () => {
   it('distinguishes git push, tbd sync, combined commands, and read-only commands', () => {
     expect(containsGitPush('git push origin HEAD')).toBe(true);
     expect(containsGitPush('git -C sub push')).toBe(true);
+    expect(containsGitPush("git -C repo push && echo 'unterminated")).toBe(true);
     expect(containsGitPush('echo git push')).toBe(false);
 
     expect(classifyHookShellCommand('git push origin main')).toBe('push');
+    expect(classifyHookShellCommand("tbd sync && git push && echo 'unterminated")).toBe('push');
+    expect(classifyHookShellCommand("git push && tbd sync --status && echo 'unterminated")).toBe(
+      'push',
+    );
+    expect(classifyHookShellCommand('git push && tbd sync --docs')).toBe('push');
+    expect(classifyHookShellCommand('tbd sync --integrations')).toBe('none');
+    expect(classifyHookShellCommand('git push && tbd sync --docs --issues')).toBe('sync');
+  });
+
+  it('stays linear-time on large newline runs and long shell flag tokens (ReDoS immunity)', () => {
+    const newlines = `${'\n'.repeat(20_000)}'`;
+    const manyCs = `bash -${'c'.repeat(20_000)}!`;
+    const start = performance.now();
+    expect(classifyHookShellCommand(newlines)).toBe('none');
+    expect(classifyHookShellCommand(manyCs)).toBe('none');
+    expect(performance.now() - start).toBeLessThan(500);
+  });
+
+  it('keeps basic git push and tbd sync classification intact', () => {
     expect(classifyHookShellCommand('tbd sync')).toBe('sync');
     expect(classifyHookShellCommand('git push && tbd sync')).toBe('sync');
     expect(classifyHookShellCommand('tbd sync && git push')).toBe('push');
@@ -435,12 +464,16 @@ describe(
           await mkdir(binDir, { recursive: true });
           await symlink(process.execPath, join(binDir, 'node'));
 
-          // Shim local `tbd` simulating v0.13.0: reads f08 config, but fails `tbd hook --help`
+          // Shim local `tbd` simulating real Commander v0.13.0:
+          // `tbd hook --help` exits 0 (Commander intercepts --help on root!),
+          // while `tbd help hook` exits 1 because `hook` does not exist in 0.13.0.
           const oldTbdPath = join(binDir, 'tbd');
           await writeFile(
             oldTbdPath,
             '#!/bin/bash\n' +
               'if [ "$1" = "config" ] && [ "$2" = "get" ]; then echo "f08"; exit 0; fi\n' +
+              'if [ "$1" = "help" ] && [ "$2" = "hook" ]; then echo "error: unknown command \'hook\'" >&2; exit 1; fi\n' +
+              'if [ "$1" = "hook" ] && [ "$2" = "--help" ]; then echo "Usage: tbd [options]"; exit 0; fi\n' +
               'if [ "$1" = "hook" ]; then echo "error: unknown command \'hook\'" >&2; exit 1; fi\n' +
               'exit 0\n',
           );
@@ -525,5 +558,79 @@ describe(
         });
       },
     );
+
+    it('enforces too-new/user-owned guards, order-independent Gemini inspection, safe hook-state, and non-destructive uninstall', async () => {
+      expect(
+        runTbd(['setup', '--auto', '--prefix=hk', '--surfaces=antigravity,gemini']).status,
+      ).toBe(0);
+      // Re-install via in-process helpers so script Function.prototype.toString() formatting
+      // matches in-process inspect* helpers (dist/bin.mjs uses bundled formatting).
+      await installAntigravityHooksSurface(tempDir);
+      await installGeminiHooksSurface(tempDir);
+
+      // B1: recordPendingPush persists only pushedAt (never raw commands/PATs)
+      await recordPendingPush(tempDir, 'sec-conv');
+      const stateDir = join(tempDir, '.tbd', 'hook-state');
+      const record = await consumePendingPush(tempDir, 'sec-conv');
+      expect(record).not.toBeNull();
+      expect(Object.keys(record!)).toEqual(['pushedAt']);
+      expect(await consumePendingPush(tempDir, 'sec-conv')).toBeNull();
+      expect(stateDir).toContain('.tbd');
+
+      // A4: too-new script stamp hard-stops setup
+      const stopPath = join(tempDir, '.agents', 'scripts', 'tbd-stop.sh');
+      const stopContent = await readFile(stopPath, 'utf-8');
+      await writeFile(stopPath, stopContent.replace(/format=f\d+/u, 'format=f999'));
+      expect((await inspectAntigravityHooksSurface(tempDir)).state).toBe('too-new');
+      await expect(installAntigravityHooksSurface(tempDir)).rejects.toThrow(SetupHardStopError);
+      await writeFile(stopPath, stopContent);
+
+      // A4: enabled: false is preserved on Antigravity setup
+      const agyHooksPath = join(tempDir, '.agents', 'hooks.json');
+      const agyHooks = JSON.parse(await readFile(agyHooksPath, 'utf-8')) as {
+        tbd: Record<string, unknown>;
+      };
+      agyHooks.tbd.enabled = false;
+      await writeFile(agyHooksPath, JSON.stringify(agyHooks, null, 2) + '\n');
+      const agyCheck = await inspectAntigravityHooksSurface(tempDir);
+      expect(agyCheck.state, agyCheck.message).toBe('current');
+      await installAntigravityHooksSurface(tempDir);
+      const afterAgy = JSON.parse(await readFile(agyHooksPath, 'utf-8')) as {
+        tbd: { enabled?: boolean };
+      };
+      expect(afterAgy.tbd.enabled).toBe(false);
+
+      // A7: order-independent Gemini inspection when user appends hook after tbd entry
+      const gemSettingsPath = join(tempDir, '.gemini', 'settings.json');
+      const gemSettings = JSON.parse(await readFile(gemSettingsPath, 'utf-8')) as {
+        hooks: { SessionStart: unknown[]; AfterTool: unknown };
+      };
+      gemSettings.hooks.SessionStart.push({
+        matcher: '',
+        hooks: [{ type: 'command', command: './user-after.sh' }],
+      });
+      await writeFile(gemSettingsPath, JSON.stringify(gemSettings, null, 2) + '\n');
+      expect((await inspectGeminiHooksSurface(tempDir)).state).toBe('current');
+
+      // B5: non-array AfterTool is preserved untouched during Gemini uninstall
+      gemSettings.hooks.AfterTool = { customUserShape: true };
+      await writeFile(gemSettingsPath, JSON.stringify(gemSettings, null, 2) + '\n');
+      const plan = await planHarnessHookUninstall(tempDir);
+      await applyHarnessHookUninstall(tempDir, plan);
+      const afterUninstallGem = JSON.parse(await readFile(gemSettingsPath, 'utf-8')) as {
+        hooks: { AfterTool?: unknown };
+      };
+      expect(afterUninstallGem.hooks.AfterTool).toEqual({ customUserShape: true });
+
+      // B4: symlinked .agents/hooks.json outside project root is rejected
+      if (platform() !== 'win32') {
+        const outside = join(tempDir, '..', 'outside-hooks.json');
+        await writeFile(outside, JSON.stringify({ tbd: { SessionStart: [] } }));
+        await rm(agyHooksPath, { force: true });
+        await symlink(outside, agyHooksPath);
+        expect(await hasAntigravityHooksInstalled(tempDir)).toBe(false);
+        await rm(agyHooksPath, { force: true });
+      }
+    });
   },
 );

@@ -356,6 +356,9 @@ class UninstallHandler extends BaseCommand {
           `  ${colors.success('✓')} Removed tbd-owned hook entries from ${displayPath(settingsPath)}`,
         );
       }
+      for (const warning of cleaned.warnings) {
+        console.log(`  ${colors.warn('⚠')} ${warning}`);
+      }
     }
 
     console.log('');

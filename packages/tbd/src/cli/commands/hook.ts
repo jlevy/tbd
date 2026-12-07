@@ -7,7 +7,7 @@
  */
 
 import { Command, Option } from 'commander';
-import { readFileSync } from 'node:fs';
+import { readSync } from 'node:fs';
 
 import { findTbdRoot } from '../../file/config.js';
 import { antigravityConversationId } from '../../lib/agent-identity.js';
@@ -23,11 +23,43 @@ export const HOOK_FORMATS = ['claude', 'codex', 'antigravity', 'gemini-cli'] as 
 export type HookFormat = (typeof HOOK_FORMATS)[number];
 
 const MAX_HOOK_STDIN_BYTES = 1024 * 1024;
+const STDIN_CHUNK_BYTES = 16 * 1024;
+
+/**
+ * Read stdin with a hard byte cap so oversized hook payloads cannot exhaust memory
+ * before rejection.
+ */
+function readBoundedStdinUtf8(maxBytes: number): string | null {
+  const chunks: Buffer[] = [];
+  let totalBytes = 0;
+  const buf = Buffer.allocUnsafe(STDIN_CHUNK_BYTES);
+  for (;;) {
+    let bytesRead: number;
+    try {
+      bytesRead = readSync(0, buf, 0, buf.length, null);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'EAGAIN') {
+        continue;
+      }
+      return null;
+    }
+    if (bytesRead === 0) {
+      break;
+    }
+    totalBytes += bytesRead;
+    if (totalBytes > maxBytes) {
+      return null;
+    }
+    chunks.push(Buffer.from(buf.subarray(0, bytesRead)));
+  }
+  return Buffer.concat(chunks, totalBytes).toString('utf-8');
+}
 
 function readHookStdinJson(): { ok: true; data: Record<string, unknown> } | { ok: false } {
   try {
-    const raw = readFileSync(0, 'utf-8');
-    if (raw.length > MAX_HOOK_STDIN_BYTES || raw.trim() === '') {
+    const raw = readBoundedStdinUtf8(MAX_HOOK_STDIN_BYTES);
+    if (raw === null || raw.trim() === '') {
       return { ok: false };
     }
     const parsed: unknown = JSON.parse(raw);
@@ -156,11 +188,18 @@ interface SessionStartOptions {
 
 class HookSessionStartHandler extends BaseCommand {
   async run(options: SessionStartOptions): Promise<void> {
+    let stdinConvId: string | undefined;
+    if (options.format === 'antigravity' && !antigravityConversationId() && !process.stdin.isTTY) {
+      const parsed = readHookStdinJson();
+      if (parsed.ok) {
+        stdinConvId = stringField(parsed.data, 'conversationId', 'conversation_id');
+      }
+    }
     const tbdRoot = await findTbdRoot(process.cwd());
     if (tbdRoot) {
       // Idempotent identity minting; failures are non-fatal so orientation still runs.
       try {
-        await ensureSessionIdentity(tbdRoot);
+        await ensureSessionIdentity(tbdRoot, undefined, stdinConvId);
       } catch {
         // Non-fatal
       }
@@ -197,7 +236,7 @@ class HookPostToolHandler extends BaseCommand {
               stringField(parsed.data, 'conversationId', 'conversation_id') ??
               antigravityConversationId();
             if (kind === 'push') {
-              await recordPendingPush(projectRoot, convId, command);
+              await recordPendingPush(projectRoot, convId);
             } else {
               await clearPendingPush(projectRoot, convId);
             }
@@ -266,9 +305,13 @@ class HookClosingCheckHandler extends BaseCommand {
         process.stdout.write('{}\n');
         return;
       }
+      if (isFailedToolCall(parsed.data)) {
+        process.stdout.write('{}\n');
+        return;
+      }
       const toolInput = asRecord(parsed.data.tool_input) ?? asRecord(parsed.data.toolInput);
       const command = stringField(toolInput, 'command');
-      if (!command || !containsGitPush(command)) {
+      if (!command || classifyHookShellCommand(command) !== 'push') {
         process.stdout.write('{}\n');
         return;
       }

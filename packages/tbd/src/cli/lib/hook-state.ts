@@ -2,25 +2,34 @@
  * Machine-local per-conversation hook state for Antigravity PostToolUse -> Stop
  * closing-protocol reminders.
  *
- * State is stored under `$GIT_COMMON_DIR/tbd/hook-state/` when writable, with an
- * automatic fallback to `<tmpdir>/tbd-hook-state/<repo-hash>/` if `.git/tbd/` is
- * read-only (e.g. under a sandbox). Both locations are checked on read and cleared
- * on consume/sync so sandboxed and unsandboxed hook invocations stay consistent.
+ * State is stored primarily under workspace-local `.tbd/hook-state/` (gitignored
+ * and writable under Seatbelt sandboxes that restrict `.git/`), with a UID-scoped
+ * `0o700` fallback under `<tmpdir>/tbd-hook-state-<uid>/<canonical-repo-hash>/`.
+ * Only `{ pushedAt }` is persisted (never raw shell commands or credentials),
+ * files are written with `0o600`, stale records expire after 24 hours, and
+ * reads/removals verify non-symlink parents, regular files, UID ownership, and
+ * bounded file size.
  */
 
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, rm } from 'node:fs/promises';
+import type { Stats } from 'node:fs';
+import { lstat, mkdir, readFile, realpath, rename, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { writeFile } from 'atomically';
 
-import { resolveSharedTbdPaths } from '../../lib/paths.js';
+import { TBD_DIR } from '../../lib/paths.js';
 import { now } from '../../utils/time-utils.js';
 
 export interface PendingPushRecord {
   pushedAt: string;
-  command: string;
 }
+
+/** Maximum acceptable state file size in bytes (guards against FIFO/oversized reads). */
+const MAX_STATE_FILE_BYTES = 4096;
+
+/** Pending-push records older than 24 hours are treated as stale and discarded. */
+const PENDING_PUSH_TTL_MS = 24 * 60 * 60 * 1000;
 
 function hashKey(value: string): string {
   return createHash('sha256').update(value.trim().toLowerCase(), 'utf8').digest('hex').slice(0, 16);
@@ -32,54 +41,180 @@ function stateFileName(conversationId: string | undefined): string {
   return `pending-push-${suffix}.json`;
 }
 
-async function resolveStatePaths(
-  projectRoot: string,
-  conversationId: string | undefined,
-): Promise<{ primary: string | null; fallback: string }> {
-  const file = stateFileName(conversationId);
-  const fallback = join(tmpdir(), 'tbd-hook-state', hashKey(projectRoot), file);
+function currentUidSuffix(): string {
+  if (typeof process.getuid === 'function') {
+    return String(process.getuid());
+  }
+  return 'user';
+}
+
+async function canonicalRoot(projectRoot: string): Promise<string> {
   try {
-    const shared = await resolveSharedTbdPaths(projectRoot);
-    return {
-      primary: join(shared.sharedTbdDir, 'hook-state', file),
-      fallback,
-    };
+    return await realpath(projectRoot);
   } catch {
-    return { primary: null, fallback };
+    return resolve(projectRoot);
   }
 }
 
-async function tryWriteState(filePath: string, payload: string): Promise<boolean> {
+interface StateLocation {
+  baseDir: string;
+  filePath: string;
+}
+
+async function resolveStateLocations(
+  projectRoot: string,
+  conversationId: string | undefined,
+): Promise<{ primary: StateLocation; fallback: StateLocation }> {
+  const file = stateFileName(conversationId);
+  const canonRoot = await canonicalRoot(projectRoot);
+  const primaryDir = join(canonRoot, TBD_DIR, 'hook-state');
+  const fallbackBase = await canonicalRoot(tmpdir());
+  const fallbackDir = join(
+    fallbackBase,
+    `tbd-hook-state-${currentUidSuffix()}`,
+    hashKey(canonRoot),
+  );
+  return {
+    primary: { baseDir: canonRoot, filePath: join(primaryDir, file) },
+    fallback: { baseDir: fallbackBase, filePath: join(fallbackDir, file) },
+  };
+}
+
+function isOwnedByCurrentUser(stats: Stats): boolean {
+  if (typeof process.getuid !== 'function') {
+    return true;
+  }
+  return stats.uid === process.getuid();
+}
+
+/**
+ * Verify every existing directory component from `baseDir` down to `dirname(filePath)`
+ * is a real, non-symlink directory owned by the current user (on POSIX).
+ */
+async function verifySafeParents(baseDir: string, filePath: string): Promise<boolean> {
+  const root = resolve(baseDir);
+  const rel = relative(root, dirname(resolve(filePath)));
+  if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+    return false;
+  }
+  let cur = root;
+  for (const part of rel.split(sep).filter(Boolean)) {
+    cur = join(cur, part);
+    try {
+      const stats = await lstat(cur);
+      if (stats.isSymbolicLink() || !stats.isDirectory() || !isOwnedByCurrentUser(stats)) {
+        return false;
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        return true;
+      }
+      return false;
+    }
+  }
+  return true;
+}
+
+async function verifySafeStateFile(baseDir: string, filePath: string): Promise<boolean> {
+  if (!(await verifySafeParents(baseDir, filePath))) {
+    return false;
+  }
   try {
-    await mkdir(join(filePath, '..'), { recursive: true });
-    await writeFile(filePath, payload, 'utf-8');
+    const stats = await lstat(filePath);
+    if (
+      stats.isSymbolicLink() ||
+      !stats.isFile() ||
+      !isOwnedByCurrentUser(stats) ||
+      stats.size > MAX_STATE_FILE_BYTES
+    ) {
+      return false;
+    }
     return true;
   } catch {
     return false;
   }
 }
 
-async function tryReadState(filePath: string): Promise<PendingPushRecord | null> {
+function parsePendingPushRecord(raw: string): PendingPushRecord | null {
   try {
-    const raw = await readFile(filePath, 'utf-8');
     const parsed = JSON.parse(raw) as Partial<PendingPushRecord>;
-    if (typeof parsed.pushedAt === 'string') {
-      return {
-        pushedAt: parsed.pushedAt,
-        command: typeof parsed.command === 'string' ? parsed.command : '',
-      };
+    if (typeof parsed.pushedAt !== 'string') {
+      return null;
     }
-    return null;
+    const ts = Date.parse(parsed.pushedAt);
+    if (!Number.isFinite(ts) || Date.now() - ts > PENDING_PUSH_TTL_MS) {
+      return null;
+    }
+    return { pushedAt: parsed.pushedAt };
   } catch {
     return null;
   }
 }
 
-async function tryRemoveState(filePath: string): Promise<void> {
+async function tryWriteState(loc: StateLocation, payload: string): Promise<boolean> {
   try {
-    await rm(filePath, { force: true });
+    if (!(await verifySafeParents(loc.baseDir, loc.filePath))) {
+      return false;
+    }
+    const dir = dirname(loc.filePath);
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    if (!(await verifySafeParents(loc.baseDir, loc.filePath))) {
+      return false;
+    }
+    try {
+      const existing = await lstat(loc.filePath);
+      if (existing.isSymbolicLink() || !existing.isFile() || !isOwnedByCurrentUser(existing)) {
+        return false;
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        return false;
+      }
+    }
+    await writeFile(loc.filePath, payload, { encoding: 'utf-8', mode: 0o600 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function tryRemoveState(loc: StateLocation): Promise<void> {
+  try {
+    if (!(await verifySafeStateFile(loc.baseDir, loc.filePath))) {
+      return;
+    }
+    await rm(loc.filePath, { force: true });
   } catch {
     // Best-effort cleanup
+  }
+}
+
+/**
+ * Atomically claim a state file by renaming it to a unique sibling before reading
+ * and removing it. If the file cannot be renamed (e.g. ENOENT or read-only EPERM),
+ * returns null so a read-only file never causes an infinite reminder loop.
+ */
+async function tryConsumeState(loc: StateLocation): Promise<PendingPushRecord | null> {
+  if (!(await verifySafeStateFile(loc.baseDir, loc.filePath))) {
+    return null;
+  }
+  const claimedPath = `${loc.filePath}.claim-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+  try {
+    await rename(loc.filePath, claimedPath);
+  } catch {
+    return null;
+  }
+  try {
+    const raw = await readFile(claimedPath, 'utf-8');
+    return parsePendingPushRecord(raw);
+  } catch {
+    return null;
+  } finally {
+    try {
+      await rm(claimedPath, { force: true });
+    } catch {
+      // Best-effort cleanup of claimed sibling
+    }
   }
 }
 
@@ -89,14 +224,10 @@ async function tryRemoveState(filePath: string): Promise<void> {
 export async function recordPendingPush(
   projectRoot: string,
   conversationId: string | undefined,
-  command: string,
 ): Promise<void> {
-  const { primary, fallback } = await resolveStatePaths(projectRoot, conversationId);
-  const payload = JSON.stringify({
-    pushedAt: now(),
-    command: command.slice(0, 200),
-  });
-  if (primary && (await tryWriteState(primary, payload))) {
+  const { primary, fallback } = await resolveStateLocations(projectRoot, conversationId);
+  const payload = JSON.stringify({ pushedAt: now() });
+  if (await tryWriteState(primary, payload)) {
     return;
   }
   await tryWriteState(fallback, payload);
@@ -109,28 +240,21 @@ export async function clearPendingPush(
   projectRoot: string,
   conversationId: string | undefined,
 ): Promise<void> {
-  const { primary, fallback } = await resolveStatePaths(projectRoot, conversationId);
-  if (primary) {
-    await tryRemoveState(primary);
-  }
+  const { primary, fallback } = await resolveStateLocations(projectRoot, conversationId);
+  await tryRemoveState(primary);
   await tryRemoveState(fallback);
 }
 
 /**
  * Atomically read and clear any pending `git push` reminder for the given repository
- * and conversation. Returns the record if one was pending, or `null` otherwise.
+ * and conversation. Returns the record if a fresh one was pending, or `null` otherwise.
  */
 export async function consumePendingPush(
   projectRoot: string,
   conversationId: string | undefined,
 ): Promise<PendingPushRecord | null> {
-  const { primary, fallback } = await resolveStatePaths(projectRoot, conversationId);
-  const record = (primary ? await tryReadState(primary) : null) ?? (await tryReadState(fallback));
-  if (record) {
-    if (primary) {
-      await tryRemoveState(primary);
-    }
-    await tryRemoveState(fallback);
-  }
-  return record;
+  const { primary, fallback } = await resolveStateLocations(projectRoot, conversationId);
+  const primaryRecord = await tryConsumeState(primary);
+  const fallbackRecord = await tryConsumeState(fallback);
+  return primaryRecord ?? fallbackRecord;
 }

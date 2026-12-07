@@ -28,6 +28,7 @@ import { readEffectiveFormat } from '../../file/common-dir-layout.js';
 import { identityFor } from '../lib/acting-identity.js';
 import { getClaudePaths, getCodexPaths } from '../../lib/integration-paths.js';
 import { hasAntigravityHooksInstalled, hasGeminiHooksInstalled } from '../lib/harness-hooks.js';
+import { assertSafeManagedArtifactTarget } from '../lib/managed-artifact.js';
 import type { Issue } from '../../lib/types.js';
 import { blockerReleases } from '../../lib/issue-selection.js';
 import { isUndecided } from '../../lib/issue-stats.js';
@@ -576,23 +577,33 @@ class PrimeHandler extends BaseCommand {
     // Claude Code (.claude/settings.json)
     const { settings } = getClaudePaths(projectRoot);
     try {
+      await assertSafeManagedArtifactTarget(settings, {
+        projectRoot,
+        allowMissing: false,
+        operation: 'inspect',
+      });
       const content = await readFile(settings, 'utf-8');
       if (content.includes('tbd')) {
         installed.push('Claude Code');
       }
     } catch {
-      // Not installed
+      // Not installed or unsafe symlink
     }
 
     // Codex (.codex/hooks.json)
     const { hooks: codexHooks } = getCodexPaths(projectRoot);
     try {
+      await assertSafeManagedArtifactTarget(codexHooks, {
+        projectRoot,
+        allowMissing: false,
+        operation: 'inspect',
+      });
       const content = await readFile(codexHooks, 'utf-8');
       if (content.includes('tbd')) {
         installed.push('Codex');
       }
     } catch {
-      // Not installed
+      // Not installed or unsafe symlink
     }
 
     // Antigravity (.agents/hooks.json)

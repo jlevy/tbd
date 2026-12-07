@@ -45,15 +45,19 @@ const CANDIDATE_INTEGRATION_FORMAT = 'f102';
 
 /**
  * The newest release whose integration format is below CANDIDATE_INTEGRATION_FORMAT
- * (0.10.0 and 0.11.0 stamp f100). It refuses to rewrite a surface this candidate stamped,
+ * (0.13.0 stamps f101). It refuses to rewrite a surface this candidate stamped,
  * which is what keeps it from restoring its older hook launchers, so its `setup --auto`
  * must stop on a repository this candidate set up. Update it with
  * CANDIDATE_INTEGRATION_FORMAT.
  */
-const LAST_RELEASE_BELOW_CANDIDATE_INTEGRATION_FORMAT = '0.11.0';
+const LAST_RELEASE_BELOW_CANDIDATE_INTEGRATION_FORMAT = '0.13.0';
 
 /** Hook files this candidate generates and an older integration format would rewrite. */
 const HARDENED_HOOK_FILES = [
+  '.agents/hooks.json',
+  '.agents/scripts/tbd-post-tool.sh',
+  '.agents/scripts/tbd-session.sh',
+  '.agents/scripts/tbd-stop.sh',
   '.claude/hooks/tbd-closing-reminder.sh',
   '.claude/scripts/tbd-session.sh',
   '.codex/hooks.json',
@@ -103,6 +107,10 @@ const previousFormatBaseline = process.env.TBD_UPGRADE_PREVIOUS_FORMAT_FROM ?? '
 // post-split release publishes.
 const preSplitBaseline = process.env.TBD_UPGRADE_PRE_SPLIT_FROM ?? LAST_PRE_SPLIT_RELEASE;
 const managedUpgradePaths = new Set([
+  '.agents/hooks.json',
+  '.agents/scripts/tbd-post-tool.sh',
+  '.agents/scripts/tbd-session.sh',
+  '.agents/scripts/tbd-stop.sh',
   '.agents/skills/tbd/SKILL.md',
   '.claude/.gitignore',
   '.claude/agents/tbd-fast.md',

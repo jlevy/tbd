@@ -1169,7 +1169,8 @@ describe('withPolicyBlock', () => {
   });
 
   it('refuses a tbd block stamped by a newer tbd', () => {
-    const newerLine = `${INTEGRATION_BEGIN_MARKER} format=f102 surface=agents-md -->`;
+    const newerFormat = `f${Number(AGENT_INTEGRATION_FORMAT.slice(1)) + 1}`;
+    const newerLine = `${INTEGRATION_BEGIN_MARKER} format=${newerFormat} surface=agents-md -->`;
     expect(() => withPolicyBlock(agentsMdWith('', newerLine), GUIDELINE_BLOCK)).toThrow(
       /newer tbd/,
     );

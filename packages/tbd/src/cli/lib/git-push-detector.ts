@@ -51,7 +51,7 @@ const GIT_VALUE_OPTIONS = new Set([
 const GIT_TERMINAL_OPTIONS = new Set(["-h", "-v", "--help", "--list-cmds", "--version"]);
 const SHELL_VALUE_OPTIONS = new Set(["+O", "+o", "-O", "-o", "--init-file", "--rcfile"]);
 const MAX_NESTING = 4;
-const TEXT_PUSH = /(?:^|[\n;&|(){}])\s*git\s+push(?:\s|$)/u;
+const TEXT_PUSH = /(?:^|[\r\n;&|(){}])[ \t]*git[ \t]+push(?:\s|$)/u;
 
 function tokenize(command) {
   const tokens = [];
@@ -102,7 +102,7 @@ function shellScript(words) {
     const word = words[i];
     if (word === "--") return sawC && i + 1 < words.length ? words[i + 1] : "";
     if (SHELL_VALUE_OPTIONS.has(word)) i++;
-    else if (/^-[A-Za-z]*c[A-Za-z]*$/u.test(word)) sawC = true;
+    else if (/^-[A-Za-z]+$/u.test(word) && word.includes("c")) sawC = true;
     else if (!/^[-+]/u.test(word)) return sawC ? word : "";
   }
   return "";
@@ -247,8 +247,7 @@ const TS_GIT_TERMINAL_OPTIONS = new Set(['-h', '-v', '--help', '--list-cmds', '-
 const TS_SHELL_VALUE_OPTIONS = new Set(['+O', '+o', '-O', '-o', '--init-file', '--rcfile']);
 const TS_TBD_GLOBAL_VALUE_OPTIONS = new Set(['--color']);
 const TS_MAX_NESTING = 4;
-const TS_TEXT_PUSH = /(?:^|[\n;&|(){}])\s*git\s+push(?:\s|$)/u;
-const TS_TEXT_TBD_SYNC = /(?:^|[\n;&|(){}])\s*tbd\s+sync(?:\s|$)/u;
+const TS_TEXT_PUSH = /(?:^|[\r\n;&|(){}])[ \t]*git[ \t]+push(?:\s|$)/u;
 
 function tsTokenize(command: string): { tokens: (string | null)[]; unterminated: boolean } {
   const tokens: (string | null)[] = [];
@@ -308,7 +307,7 @@ function tsShellScript(words: string[]): string {
     }
     if (TS_SHELL_VALUE_OPTIONS.has(word)) {
       i++;
-    } else if (/^-[A-Za-z]*c[A-Za-z]*$/u.test(word)) {
+    } else if (/^-[A-Za-z]+$/u.test(word) && word.includes('c')) {
       sawC = true;
     } else if (!/^[-+]/u.test(word)) {
       return sawC ? word : '';
@@ -326,30 +325,19 @@ interface DetectedEvents {
 
 function scanCommandEvents(command: string, depth: number, out: DetectedEvents): void {
   const { tokens, unterminated } = tsTokenize(command);
-  if (unterminated) {
-    if (TS_TEXT_PUSH.test(command)) {
-      out.sawGitPush = true;
-      out.lastWasGitPush = true;
-    }
-    if (TS_TEXT_TBD_SYNC.test(command)) {
-      out.sawTbdSync = true;
-      out.lastWasGitPush = false;
-    }
-    return;
+  if (unterminated && TS_TEXT_PUSH.test(command)) {
+    // Match GIT_PUSH_DETECTOR_JS: record an additive git-push hit without returning early,
+    // and never let a coarse regex fallback clear a push reminder.
+    out.sawGitPush = true;
+    out.lastWasGitPush = true;
   }
 
   const scanNested = (script: string) => {
     if (depth < TS_MAX_NESTING) {
       scanCommandEvents(script, depth + 1, out);
-    } else {
-      if (TS_TEXT_PUSH.test(script)) {
-        out.sawGitPush = true;
-        out.lastWasGitPush = true;
-      }
-      if (TS_TEXT_TBD_SYNC.test(script)) {
-        out.sawTbdSync = true;
-        out.lastWasGitPush = false;
-      }
+    } else if (TS_TEXT_PUSH.test(script)) {
+      out.sawGitPush = true;
+      out.lastWasGitPush = true;
     }
   };
 
@@ -359,6 +347,9 @@ function scanCommandEvents(command: string, depth: number, out: DetectedEvents):
   let tbdHasSubcommand = false;
   let tbdIsSync = false;
   let tbdSyncIsReadOnly = false;
+  let tbdSyncSawDocs = false;
+  let tbdSyncSawIntegrations = false;
+  let tbdSyncSawIssues = false;
   let decorator = '';
   let timeoutDuration = false;
   let skipDecoratorValue = false;
@@ -370,7 +361,11 @@ function scanCommandEvents(command: string, depth: number, out: DetectedEvents):
     if (script !== null) {
       scanNested(script.of(script.words));
     }
-    if (tbdIsSync && !tbdSyncIsReadOnly) {
+    const syncsIssues =
+      tbdIsSync &&
+      !tbdSyncIsReadOnly &&
+      (tbdSyncSawIssues || (!tbdSyncSawDocs && !tbdSyncSawIntegrations));
+    if (syncsIssues) {
       out.sawTbdSync = true;
       out.lastWasGitPush = false;
     }
@@ -380,6 +375,9 @@ function scanCommandEvents(command: string, depth: number, out: DetectedEvents):
     tbdHasSubcommand = false;
     tbdIsSync = false;
     tbdSyncIsReadOnly = false;
+    tbdSyncSawDocs = false;
+    tbdSyncSawIntegrations = false;
+    tbdSyncSawIssues = false;
     decorator = '';
     timeoutDuration = false;
     skipDecoratorValue = false;
@@ -433,6 +431,12 @@ function scanCommandEvents(command: string, depth: number, out: DetectedEvents):
           token === '-h'
         ) {
           tbdSyncIsReadOnly = true;
+        } else if (token === '--docs') {
+          tbdSyncSawDocs = true;
+        } else if (token === '--integrations') {
+          tbdSyncSawIntegrations = true;
+        } else if (token === '--issues') {
+          tbdSyncSawIssues = true;
         }
       }
     } else if (atCommandStart) {
