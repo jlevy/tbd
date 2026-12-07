@@ -222,7 +222,7 @@ Several PRs when the request names more than one):
 
      ```bash
      gh api --paginate repos/$REPO/pulls/<N>/reviews \
-       --jq '.[] | select(.body | contains("<!-- tbd:review v=1 id=<letter> ")) | {commit_id, html_url, body}'
+       --jq '.[] | select(.body | contains("<!-- tbd:review v=1 id=<letter> ")) | {commit_id, state, html_url, body}'
      gh api --paginate repos/$REPO/issues/<N>/comments \
        --jq '.[] | select(.body | contains("<!-- tbd:review v=1 id=<letter> ")) | {html_url, body}'
      ```
@@ -235,9 +235,11 @@ Several PRs when the request names more than one):
      ```
 
      For the default formal-review channel, verify the review landed in
-     `pulls/<N>/reviews` with `commit_id` equal to `HEAD_SHA`; accept
-     `issues/<N>/comments` only when the user requested a PR comment or the reviewer
-     reported a 403/permission fallback (do not silently accept a channel downgrade).
+     `pulls/<N>/reviews` with `commit_id` equal to `HEAD_SHA` and `state` not equal to
+     `"PENDING"` (expected `"COMMENTED"` by default, so an omitted `event` draft is
+     never accepted as published); accept `issues/<N>/comments` only when the user
+     requested a PR comment or the reviewer reported a 403/permission fallback (do not
+     silently accept a channel downgrade).
      For another reported channel, retrieve the actual issue body, comment, or committed
      review document at its reported URL and verify the same complete marker.
      A scratch or worktree file is not publication.

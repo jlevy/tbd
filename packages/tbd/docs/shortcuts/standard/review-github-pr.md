@@ -268,8 +268,9 @@ Create a to-do list with the following items then perform all of them:
       not formal PR reviews, cannot pin `commit_id`, and skew separate review vs.
       comment counts), and prefer this API call over `gh pr review` so `commit_id` stays
       pinned to `$HEAD_SHA`. If adding inline diff findings, batch them in `comments[]`
-      inside this single `POST .../reviews` call rather than calling
-      `POST .../pulls/<PR_NUMBER>/comments` in a loop.
+      inside this single `POST .../reviews` call using a JSON file via
+      `--input <payload.json>` (with integer `line`/`start_line` and required `body` on
+      each comment) rather than calling `POST .../pulls/<PR_NUMBER>/comments` in a loop.
 
       If that call returns 403 (or another permission error), post the same marked body
       on a working channel, typically a PR comment (`gh pr comment`, or the platform’s

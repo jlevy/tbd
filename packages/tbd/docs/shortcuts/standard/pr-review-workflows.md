@@ -277,9 +277,9 @@ API works: issue comments are not formal GitHub reviews and cannot pin `commit_i
 Prefer the reviews API over `gh pr review` because `gh pr review` cannot pin `commit_id`
 to the reviewed head or attach batched inline comments.
 When leaving inline diff findings, batch them in `comments[]` (`path`, `line`, `side`,
-optional `start_line`/`start_side`) inside the single `POST .../reviews` call instead of
-calling `POST .../pulls/<PR_NUMBER>/comments` in a loop (each standalone call fires a
-separate notification and spawns an empty-body `COMMENTED` review wrapper).
+`body`, optional `start_line`/`start_side`) inside the single `POST .../reviews` call
+instead of calling `POST .../pulls/<PR_NUMBER>/comments` in a loop (each standalone call
+fires a separate notification and spawns an empty-body `COMMENTED` review wrapper).
 
 If the reviews API or `gh pr comment` returns 403 (or another permission error), post
 the same marked body on a working channel: a PR comment when that still works, or the

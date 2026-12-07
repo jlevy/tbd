@@ -397,7 +397,7 @@ describe('review lifecycle contract', () => {
       const prose = collapse(reviewStep);
       expect(reviewStep).toContain('repos/$REPO/pulls/<N>/reviews');
       expect(reviewStep).toContain('repos/$REPO/issues/<N>/comments');
-      expect(reviewStep).toContain('{commit_id, html_url, body}');
+      expect(reviewStep).toContain('{commit_id, state, html_url, body}');
       expect(reviewStep).toContain('{html_url, body}');
       expect(
         markers(reviewStep).some((marker) => marker.name === 'review' && marker.complete),
@@ -993,6 +993,7 @@ describe('review lifecycle contract', () => {
 
       const reviewStep = collapse(step(await shortcutDoc('review-and-merge-prs'), 2));
       expect(reviewStep).toContain('do not silently accept a channel downgrade');
+      expect(reviewStep).toContain('`state` not equal to `"PENDING"`');
 
       const dispositions = collapse(step(await shortcutDoc('address-pr-review'), 8));
       expect(dispositions).toContain('not as a new formal review');
