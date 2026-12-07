@@ -5,7 +5,7 @@ title: Antigravity, Gemini CLI, and agent ergonomics
 kind: epic
 status: in_progress
 priority: 1
-version: 16
+version: 19
 spec_path: docs/project/specs/active/plan-2026-12-06-antigravity-gemini-and-agent-ergonomics.md
 delegate: antigravity-neon
 labels: []
@@ -25,10 +25,13 @@ child_order_hints:
   - is-01m96rfk46823p6y5s2dyvxtt2
   - is-01m96rfyvxg0nddxcc50xsbkdr
   - is-01m9766yzxr2yrtpkd4tfscgbe
+  - is-01m977y7x742ecmr27yf6dgv97
+  - is-01m977ym5ycc8nemafaqjdqvsd
+  - is-01m977yxpvyjqc2pwsd0q52v4y
 hold: null
 hold_until: null
 created_at: 2026-12-06T22:38:40.616Z
-updated_at: 2026-12-07T02:44:32.379Z
+updated_at: 2026-12-07T03:15:06.073Z
 started_at: 2026-12-06T22:45:33.437Z
 ---
 End-to-end implementation of Phases 1-3 from plan-2026-12-06-antigravity-gemini-and-agent-ergonomics.md: runtime unblock and dry-run/fork/identity/sync fixes (Phase 1), multi-harness sub-agent guidance and self-documentation (Phase 2), and default Antigravity plus opt-in Gemini CLI surfaces with CLI-native hook adapters (Phase 3).
