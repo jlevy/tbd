@@ -721,7 +721,9 @@ describe('tier agent definitions match the agent-model-tiers guideline', () => {
 
     const table = guideline.slice(heading!.index);
     for (const tier of ['strong', 'moderate', 'fast'] as const) {
-      const row = new RegExp(`^\\| ${tier} \\| (.+?) \\| (.+?) \\|$`, 'mu').exec(table);
+      const row = new RegExp(`^\\| ${tier} \\| ([^|]+?) \\| ([^|]+?) \\| ([^|]+?) \\|$`, 'mu').exec(
+        table,
+      );
       expect(row, `${tier} row`).not.toBeNull();
       const [, anthropic, openai] = row!;
       const identifiers = (cell: string) => [...cell.matchAll(/`([^`]+)`/gu)].map((m) => m[1]);

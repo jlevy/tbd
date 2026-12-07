@@ -464,6 +464,12 @@ describe('integration file formats', () => {
       const claudeComposed = await readDoc(join(docsDir, 'SKILL-claude.md'));
       const claudeFrontmatter = parseFrontmatter(claudeComposed);
       expect(claudeFrontmatter).toContain('allowed-tools: Bash(tbd:*) Read Write');
+
+      // Portable and Claude headers must stay in lockstep aside from Claude-only allowed-tools.
+      const portableHeader = await readDoc(join(docsDir, 'install', 'portable-header.md'));
+      const claudeHeader = await readDoc(join(docsDir, 'install', 'claude-header.md'));
+      const claudeWithoutAllowedTools = claudeHeader.replace(/^allowed-tools:.*\r?\n/mu, '');
+      expect(portableHeader).toBe(claudeWithoutAllowedTools);
     });
   });
 

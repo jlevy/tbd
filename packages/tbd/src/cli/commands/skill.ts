@@ -79,13 +79,13 @@ class SkillHandler extends BaseCommand {
 
   /**
    * Compose the full skill output by combining:
-   * 1. Claude header (YAML frontmatter)
+   * 1. Portable header (YAML frontmatter, without Claude-only allowed-tools)
    * 2. Base skill content (skill-baseline.md from shortcuts/system)
    * 3. Shortcut directory (from cache or generated on-the-fly)
    */
   private async composeFullSkill(): Promise<string> {
-    // Load header (YAML frontmatter for Claude)
-    const header = await loadDocContent('install/claude-header.md');
+    // Load portable header (agent-neutral YAML frontmatter)
+    const header = await loadDocContent('install/portable-header.md');
 
     // Load base skill content. The header already provides the document
     // frontmatter, so strip the baseline's own frontmatter to avoid a stray

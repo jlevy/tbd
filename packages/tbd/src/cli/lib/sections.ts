@@ -133,7 +133,14 @@ export function renderConfigSection(
   data: ConfigSectionData,
   colors: ReturnType<typeof createColors>,
 ): void {
-  if (!data.syncBranch && !data.remote && !data.displayPrefix) {
+  if (
+    !data.syncBranch &&
+    !data.remote &&
+    !data.displayPrefix &&
+    !data.format &&
+    !data.identity &&
+    !data.policies
+  ) {
     return;
   }
 

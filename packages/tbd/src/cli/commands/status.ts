@@ -82,6 +82,7 @@ interface StatusData {
     source: string;
   } | null;
   policies_summary: {
+    status: 'ok' | 'missing' | 'malformed' | 'unknown-version' | 'unresolved';
     answered: number;
     unanswered: number;
     source: string | null;
@@ -332,13 +333,15 @@ class StatusHandler extends BaseCommand {
       const effective = await readEffectiveGrants(cwd);
       const answered = effective.policies.filter((p) => p.answered).length;
       const unanswered = effective.policies.length - answered;
+      const status: NonNullable<StatusData['policies_summary']>['status'] =
+        effective.source?.kind === 'unresolved' ? 'unresolved' : effective.parse.status;
       const source =
         effective.source?.kind === 'remote-tracking' || effective.source?.kind === 'local'
           ? effective.source.branch
           : effective.source?.kind === 'head'
             ? 'HEAD'
             : null;
-      data.policies_summary = { answered, unanswered, source };
+      data.policies_summary = { status, answered, unanswered, source };
     } catch {
       // Policy check failed
     }
@@ -387,10 +390,20 @@ class StatusHandler extends BaseCommand {
     }
 
     // CONFIG section (shared with doctor)
-    const policiesText = data.policies_summary
-      ? `${data.policies_summary.answered} answered, ${data.policies_summary.unanswered} unanswered` +
-        (data.policies_summary.source ? ` (${data.policies_summary.source})` : '')
-      : null;
+    let policiesText: string | null = null;
+    if (data.policies_summary) {
+      const { status, answered, unanswered, source } = data.policies_summary;
+      if (status === 'unresolved') {
+        policiesText = `${answered} answered, ${unanswered} unanswered (default branch unresolved; run tbd policy show)`;
+      } else if (status === 'malformed') {
+        policiesText = `${answered} answered, ${unanswered} unanswered (malformed; run tbd doctor)`;
+      } else if (status === 'unknown-version') {
+        policiesText = `${answered} answered, ${unanswered} unanswered (unsupported version; upgrade tbd)`;
+      } else {
+        policiesText =
+          `${answered} answered, ${unanswered} unanswered` + (source ? ` (${source})` : '');
+      }
+    }
     const identityText = data.identity
       ? `${data.identity.name} (${data.identity.harness}, via ${data.identity.source})`
       : null;

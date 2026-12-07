@@ -1405,7 +1405,7 @@ export async function inspectCodexHooksSurface(cwd: string): Promise<ManagedArti
  * provider's lineup changes. Setup refreshes the generated files on the next
  * run, which is how an upgrade of tbd updates a project's definitions.
  */
-export const TIER_MODEL_SUGGESTIONS_AS_OF = '2026-09-30';
+export const TIER_MODEL_SUGGESTIONS_AS_OF = '2026-12-06';
 
 /** The provider-neutral tiers defined in `agent-model-tiers`. */
 export type AgentTier = 'strong' | 'moderate' | 'fast';

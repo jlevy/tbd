@@ -107,11 +107,11 @@ appears automatically.
   `.tbd/workspaces/outbox/`) are permitted where their shortcuts instruct them.
 - In sandboxed harnesses that restrict writes under `.git/`, steady-state read-only
   commands (`status`, `list`, `show`, `ready`, `search`, `stats`, `prime`,
-  `policy show`, `docs list/status/show`, `docs update --dry-run`,
-  `docs unfork --dry-run`) need no `.git/tbd/` write access; mutating commands
-  (`create`, `start`, `update`, `close`, `sync`, `doctor`, `setup`, mutating `docs`
-  verbs) require write access to `.git/tbd/`. `tbd web --open` runs as a long-running
-  background process.
+  `policy show`, `sync --dry-run`, `sync --status`, `docs list/status/show`,
+  `docs fork/update/unfork --dry-run`) need no `.git/tbd/` write access; mutating
+  commands (`create`, `start`, `update`, `close`, `sync`, `doctor`, `setup`, mutating
+  `docs` verbs) require write access to `.git/tbd/`. `tbd web --open` runs as a
+  long-running background process.
 
 **Welcoming a user:** When users ask “what is tbd?”
 or want help → run `tbd shortcut welcome-user`
@@ -311,8 +311,8 @@ tracker enabled it also syncs that tracker, under that tracker’s own grant.
 **Remote/proxied session where GitHub seems blocked?** Run
 `tbd shortcut setup-github-cli` and follow “Proxied Remote Sessions” before concluding
 `gh` is unavailable (including `NO_PROXY` guidance, ref-scoped tag push 403s where
-`git push --dry-run` can pass, and proxy-manufactured 403s without
-`x-github-request-id`).
+`git push --dry-run` can pass—never bypass tag push 403s via `gh api .../git/refs`, and
+proxy-manufactured 403s without `x-github-request-id`).
 
 ## Bead Tracking Rules
 
