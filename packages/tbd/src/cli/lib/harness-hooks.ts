@@ -87,7 +87,7 @@ async function inspectHookScript(
     }
     throw error;
   }
-  const actual = raw.replace(/\r\n/gu, '\n');
+  const actual = raw.replace(/\r\n?/gu, '\n');
   if (!actual.includes(HOOK_SCRIPT_OWNERSHIP_MARKER)) {
     return { state: 'user-owned' };
   }
@@ -98,7 +98,9 @@ async function inspectHookScript(
   ) {
     return { state: 'too-new', format };
   }
-  return actual === expectedContent ? { state: 'current' } : { state: 'stale' };
+  return actual === expectedContent.replace(/\r\n?/gu, '\n')
+    ? { state: 'current' }
+    : { state: 'stale' };
 }
 
 async function assertHookScriptsWritableForSetup(
@@ -315,7 +317,7 @@ if output=$(npx --yes --before="$cutoff" --ignore-scripts --cache="\${XDG_CACHE_
 fi
 
 tbd_json_noop "Fallback get-tbd@$configured_fallback_version could not run (it may still be inside the ${HOOK_FALLBACK_COOL_OFF_DAYS}-day cool-off). Upgrade local tbd to ${MIN_HOOK_COMMAND_VERSION}+ to enable hooks."
-`;
+`.replace(/\r\n?/gu, '\n');
 }
 
 // =============================================================================
