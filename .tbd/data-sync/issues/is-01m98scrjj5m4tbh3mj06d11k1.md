@@ -3,13 +3,17 @@ type: is
 id: is-01m98scrjj5m4tbh3mj06d11k1
 title: Use the Antigravity SessionStart payload when resolving orientation identity
 kind: bug
-status: open
+status: in_progress
 priority: 2
-version: 1
+version: 2
 spec_path: docs/project/specs/active/plan-2026-12-06-antigravity-gemini-and-agent-ergonomics.md
+delegate: claude-code@spud10.local
 labels: []
 dependencies: []
+hold: null
+hold_until: null
 created_at: 2026-12-07T17:38:59.784Z
-updated_at: 2026-12-07T17:38:59.784Z
+updated_at: 2026-12-07T17:45:22.321Z
+started_at: 2026-12-07T17:45:22.320Z
 ---
 Release review at 24badcc7. With Google’s documented SessionStart conversationId and modelName in stdin and no harness environment override, the generated launcher injected Identity: unknown@host. The fallback ID returned by ensureSessionIdentity is discarded before collectPrimeOutput resolves identity independently. Use the payload for the hook orientation’s ephemeral identity, including the conversation name, and cover the no-env case and precedence over a cached identity. See hook.ts lines 189-211.
