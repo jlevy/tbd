@@ -13,8 +13,10 @@
  * - prebuild: Copy README.md to package root for npm publishing
  * - postbuild: Copy source docs to dist/docs/ and compose SKILL.md
  *
- * Note: SKILL.md is composed here for `tbd prime --full`. The full skill
- * file with shortcuts is dynamically generated at `tbd setup` time.
+ * Note: SKILL.md is composed here with the bundled shortcut & guideline directory
+ * for `skills/tbd/SKILL.md` (static installs) and `tbd prime --full`. At `tbd setup`
+ * time, any bundled directory is replaced with a repo-aware directory that also
+ * includes project-local shortcuts and guidelines.
  *
  * Uses atomic writes to prevent partial/corrupted files if process crashes.
  */

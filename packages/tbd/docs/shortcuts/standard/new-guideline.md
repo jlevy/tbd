@@ -68,8 +68,11 @@ Create a to-do list with the following items then perform all of them:
    ```
 
 5. **Required elements**:
-   - YAML frontmatter with `title`, `description`, `author`, and `category`. `category`
-     must be one of the values in `DOC_CATEGORIES`
+   - YAML frontmatter with `title`, `description`, `author`, and `category` (plus
+     optional `examples:` list of 1–3 concise natural-language request cues when the
+     guideline is frequently invoked from user phrases; rendered inline as
+     `(e.g., “...”)` in the generated skill directory).
+     `category` must be one of the values in `DOC_CATEGORIES`
      (`packages/tbd/src/lib/doc-categories.ts`); a new category needs adding there *and*
      in `doc-categories.test.ts`, which deliberately keeps its own copy of the
      vocabulary.
