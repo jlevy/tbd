@@ -1,0 +1,15 @@
+---
+type: is
+id: is-01m98sckecpcm2amz1mnwjs27w
+title: Antigravity can lose a closing reminder after a push and failed sync
+kind: bug
+status: open
+priority: 1
+version: 1
+spec_path: docs/project/specs/active/plan-2026-12-06-antigravity-gemini-and-agent-ergonomics.md
+labels: []
+dependencies: []
+created_at: 2026-12-07T17:38:54.538Z
+updated_at: 2026-12-07T17:38:54.538Z
+---
+Release review at 24badcc7. The Antigravity PostToolUse handler gates the entire compound shell command on the final tool error, and the parser assumes a textually later tbd sync completed. A successful git push followed by a failing sync loses the reminder both with an overall error and when the failure is masked by a shell fallback. The generated launcher fixture returned no continuation after git push && tbd sync || true. Preserve pending pushes when sync success cannot be established. Add fixtures for a push that succeeds before a failing sync, an overall failure, and a masked failure. See hook.ts lines 226-242 and git-push-detector.ts lines 354-365.
