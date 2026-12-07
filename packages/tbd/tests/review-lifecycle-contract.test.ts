@@ -29,7 +29,8 @@ const DOCS_DIR = join(__dirname, '..', 'docs');
 const STANDARD_DIR = join(DOCS_DIR, 'shortcuts', 'standard');
 const SYSTEM_DIR = join(DOCS_DIR, 'shortcuts', 'system');
 const GUIDELINES_DIR = join(DOCS_DIR, 'guidelines');
-const README_PATH = join(__dirname, '..', '..', '..', 'README.md');
+const REPO_ROOT = join(__dirname, '..', '..', '..');
+const README_PATH = join(REPO_ROOT, 'README.md');
 
 const REVIEW_KINDS = ['senior', 'security', 'performance', 'correctness', 'follow-up'];
 const DEDICATED_KINDS = ['security', 'performance', 'correctness'];
@@ -66,9 +67,9 @@ const ALL_REQUESTS: RequestRoute[] = [
   { phrase: 'You can use sub-agents', shortcut: 'delegate-to-subagents' },
 ];
 
-/** Surfaces that route every request phrase: the skill tiers and the README request table. */
+/** Surfaces that route every request phrase: the full skill (with unified directory), compact skill tiers, and README. */
 const ROUTING_SURFACES = [
-  { label: 'skill-baseline', path: join(SYSTEM_DIR, 'skill-baseline.md') },
+  { label: 'skills/tbd/SKILL.md', path: join(REPO_ROOT, 'skills', 'tbd', 'SKILL.md') },
   { label: 'skill-brief', path: join(SYSTEM_DIR, 'skill-brief.md') },
   { label: 'skill-minimal', path: join(SYSTEM_DIR, 'skill-minimal.md') },
   { label: 'README', path: README_PATH },
@@ -542,9 +543,12 @@ describe('review lifecycle contract', () => {
       async ({ path }) => {
         const units = textUnits(await read(path));
         const missing = ALL_REQUESTS.filter(({ phrase, shortcut }) => {
-          const route = new RegExp(`tbd shortcut ${escapeRegExp(shortcut)}(?![\\w-])`, 'u');
+          const explicitRoute = new RegExp(`tbd shortcut ${escapeRegExp(shortcut)}(?![\\w-])`, 'u');
+          const directoryRow = new RegExp(`^\\|\\s*${escapeRegExp(shortcut)}\\s*\\|`, 'u');
           return !units.some(
-            (unit) => unit.toLowerCase().includes(phrase.toLowerCase()) && route.test(unit),
+            (unit) =>
+              unit.toLowerCase().includes(phrase.toLowerCase()) &&
+              (explicitRoute.test(unit) || directoryRow.test(unit)),
           );
         }).map(({ phrase, shortcut }) => `"${phrase}" -> ${shortcut}`);
         expect(missing).toEqual([]);

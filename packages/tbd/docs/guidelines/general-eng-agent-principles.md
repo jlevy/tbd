@@ -3,6 +3,8 @@ title: Engineering Agent Principles
 description: Core principles for AI agents acting as senior engineers—objectivity and communication conduct plus the engineering process (detailed understanding, verification, end-to-end ownership, scope discipline, tracking future work, acting versus seeking clarification, and no ceremony without benefit)
 author: Joshua Levy (github.com/jlevy) with LLM assistance
 category: general
+examples:
+  - Any engineering work (always load first)
 ---
 # Engineering Agent Principles
 

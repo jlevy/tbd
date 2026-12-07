@@ -3,6 +3,9 @@ title: Sync Failure Recovery
 description: Handle tbd sync failures by saving to workspace and recovering later
 category: session
 author: Joshua Levy (github.com/jlevy) with LLM assistance
+examples:
+  - tbd sync failed
+  - Recover sync conflict
 ---
 When `tbd sync` fails to push (e.g., permission issues, branch restrictions), tbd
 automatically handles recovery in most cases.

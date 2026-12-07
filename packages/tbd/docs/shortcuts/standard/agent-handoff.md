@@ -3,6 +3,8 @@ title: Agent Handoff
 description: Generate a concise handoff prompt for another coding agent to continue work
 category: session
 author: Joshua Levy (github.com/jlevy) with LLM assistance
+examples:
+  - Hand off to another agent
 ---
 Generate a high-signal handoff prompt for the next agent.
 Focus on what’s specific and non-obvious.

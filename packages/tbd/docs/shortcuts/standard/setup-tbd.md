@@ -3,6 +3,9 @@ title: Setup tbd
 description: Set up tbd in a new project, and review the setup after every tbd upgrade. Install or upgrade the CLI, run setup, ask the user once about each unanswered agent policy grant (offering all recommended, with PR delivery and Linear asked separately), record the answers in AGENTS.md, set up the gh authentication, stack tooling, and Linear sync the grants need, then verify and report
 category: session
 author: Joshua Levy (github.com/jlevy) with LLM assistance
+examples:
+  - Set up tbd
+  - Review tbd setup after upgrade
 ---
 Use this to set up tbd in a new project, and again after every tbd upgrade in a project
 that already uses it.

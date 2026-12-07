@@ -96,7 +96,12 @@ import { initWorktree, isInGitRepo, findGitRoot, checkWorktreeHealth } from '../
 import { readForkManifest } from '../../file/fork-manifest.js';
 import { computeForkDriftSummary } from '../../file/doc-fork.js';
 import { docsPostureMenuLines } from '../lib/docs-menu.js';
-import { DocCache, generateShortcutDirectory } from '../../file/doc-cache.js';
+import {
+  DocCache,
+  extractShortcutDirectory,
+  generateShortcutDirectory,
+  stripShortcutDirectory,
+} from '../../file/doc-cache.js';
 import {
   ensureCommonDirLayout,
   readEffectiveFormat,
@@ -205,7 +210,9 @@ export async function buildSkillPayload(
   if (skillContent.endsWith(COMMON_DOC_FOOTER)) {
     skillContent = skillContent.slice(0, -COMMON_DOC_FOOTER.length).trimEnd();
   }
-  const directory = await getShortcutDirectory(quiet, readOnly);
+  const bundledDirectory = extractShortcutDirectory(skillContent);
+  skillContent = stripShortcutDirectory(skillContent).trimEnd();
+  const directory = (await getShortcutDirectory(quiet, readOnly)) ?? bundledDirectory;
   if (directory) {
     skillContent += '\n\n' + directory;
   }

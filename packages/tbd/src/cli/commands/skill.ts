@@ -13,7 +13,11 @@ import { BaseCommand } from '../lib/base-command.js';
 import { shouldUseInteractiveOutput } from '../lib/context.js';
 import { renderMarkdownWithFrontmatter, paginateOutput } from '../lib/output.js';
 import { findTbdRoot } from '../../file/config.js';
-import { DocCache, generateShortcutDirectory } from '../../file/doc-cache.js';
+import {
+  DocCache,
+  extractShortcutDirectory,
+  generateShortcutDirectory,
+} from '../../file/doc-cache.js';
 import { stripFrontmatter } from '../../utils/markdown-utils.js';
 import { DEFAULT_SHORTCUT_PATHS, DEFAULT_GUIDELINES_PATHS } from '../../lib/paths.js';
 
@@ -92,8 +96,15 @@ class SkillHandler extends BaseCommand {
     // `---` block mid-document (which renders wrong and is not flowmark-stable).
     const baseSkill = stripFrontmatter(await loadDocContent('shortcuts/system/skill-baseline.md'));
 
-    // Get shortcut directory
-    const directory = await this.getShortcutDirectory();
+    // Get live repo shortcut directory, falling back to bundled directory outside a tbd repo
+    let directory = await this.getShortcutDirectory();
+    if (!directory) {
+      try {
+        directory = extractShortcutDirectory(await loadDocContent('SKILL.md'));
+      } catch {
+        // Fallback unavailable
+      }
+    }
 
     // Compose: header + base skill + (optional) shortcut directory
     let result = header + baseSkill;

@@ -3,6 +3,8 @@ title: Implement Beads
 description: Implement beads from a spec, following TDD and project rules
 category: planning
 author: Joshua Levy (github.com/jlevy) with LLM assistance
+examples:
+  - Implement these beads
 ---
 We track work as beads using tbd.
 Run `tbd prime` for more on using tbd and current status.

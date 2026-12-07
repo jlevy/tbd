@@ -3,6 +3,9 @@ title: Delegate to Sub-Agents
 description: Delegate parts of any task to sub-agents on any platform. When to delegate and when not to, sizing, counts, and cost; check the subagents grant, split the work by role and order, assign model tiers and spawn fresh named sub-agents (Claude Code, Codex, other platforms), write self-contained briefs, wait and continue, verify every claim, handle failures, and clean up; or do every step in one session when sub-agents are not used.
 category: session
 author: Joshua Levy (github.com/jlevy) with LLM assistance
+examples:
+  - You can use sub-agents
+  - Delegate this work
 ---
 Follow this shortcut whenever part of a task could go to sub-agents: reviewing or fixing
 PRs, implementing beads in parallel, research, or bookkeeping.

@@ -3,6 +3,9 @@ title: Review GitHub PR
 description: Review a GitHub pull request at a pinned head and publish the review with its header and marker, as a formal GitHub review by default or on the channel the user chose. Covers senior, dedicated (security, performance, correctness), and follow-up reviews. To fix the findings, see address-pr-review.
 category: review
 author: Joshua Levy (github.com/jlevy) with LLM assistance
+examples:
+  - "Review PR #N"
+  - Review this PR
 ---
 This shortcut **reviews a GitHub pull request at a pinned head and publishes the
 review** as a durable artifact.

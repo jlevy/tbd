@@ -8,8 +8,10 @@ import type { CachedDoc } from '../src/file/doc-cache.js';
 import {
   ALWAYS_LOAD_GUIDELINES,
   EXPLICITLY_GROUPED_GUIDELINES,
+  extractShortcutDirectory,
   generateShortcutDirectory,
   guidelineGroupFor,
+  stripShortcutDirectory,
 } from '../src/file/doc-cache.js';
 
 const GUIDELINES_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'docs', 'guidelines');
@@ -228,5 +230,27 @@ describe('generateShortcutDirectory guideline routing', () => {
   it('falls back to the catch-all when a guideline declares no category', () => {
     const directory = generateShortcutDirectory([], [doc('some-unknown-guideline')]);
     expect(headingFor(directory, 'some-unknown-guideline')).toBe('Docs, process & tooling');
+  });
+
+  it('renders frontmatter examples inside directory rows and supports strip/extract round-trips', () => {
+    const shortcutWithExamples: CachedDoc = {
+      path: '/docs/shortcuts/standard/review-github-pr.md',
+      name: 'review-github-pr',
+      frontmatter: {
+        description: 'Review a GitHub PR at a pinned head',
+        examples: ['Review PR #N', 'Review this PR'],
+      },
+      content: '',
+      sourceDir: 'shortcuts/standard',
+      sizeBytes: 0,
+      approxTokens: 0,
+    };
+    const directory = generateShortcutDirectory([shortcutWithExamples], []);
+    expect(directory).toContain(
+      '| review-github-pr | Review a GitHub PR at a pinned head (e.g., “Review PR #N”, “Review this PR”) |',
+    );
+    const wrapped = `# Skill\n\nBody.\n\n${directory}\n\n<!-- footer -->\n`;
+    expect(extractShortcutDirectory(wrapped)).toBe(directory);
+    expect(stripShortcutDirectory(wrapped)).toBe('# Skill\n\nBody.\n\n<!-- footer -->\n');
   });
 });

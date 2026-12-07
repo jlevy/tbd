@@ -3,6 +3,10 @@ title: Review and Merge PRs
 description: Orchestrate the PR review lifecycle for one request, per PR. Pin the head, get the PR reviewed at that head (senior plus dedicated reviews), get every finding addressed, decide on another round, check the merge gate, and merge with the repository’s merge method. Three modes (fix, merge-ready, merge); sub-agents by role and tier, or one session; several PRs one at a time or in worktrees. Defines the merge gate.
 category: review
 author: Joshua Levy (github.com/jlevy) with LLM assistance
+examples:
+  - "Review and fix PR #N (fix mode)"
+  - "Get PR #N merge-ready (merge-ready mode)"
+  - "Make sure PR #N is reviewed and merged (merge mode)"
 ---
 This shortcut **runs the PR review lifecycle end to end for one request**: for each PR
 it pins the head, gets the PR reviewed at that head, gets every finding addressed,

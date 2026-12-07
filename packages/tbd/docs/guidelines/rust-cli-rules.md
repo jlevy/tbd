@@ -3,6 +3,8 @@ title: Rust CLI Rules
 description: Rules for composable, testable, and cross-platform Rust command-line applications
 author: Joshua Levy (github.com/jlevy) with LLM assistance
 category: rust
+examples:
+  - Build a Rust CLI
 ---
 # Rust CLI Rules
 

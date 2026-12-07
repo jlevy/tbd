@@ -62,6 +62,8 @@ export interface DocFrontmatter {
   category?: string;
   /** Optional categorization tags */
   tags?: string[];
+  /** Optional sample user requests routed to this document */
+  examples?: string[];
 }
 
 /**
@@ -305,6 +307,12 @@ export class DocCache {
         category: typeof parsed.category === 'string' ? parsed.category : undefined,
         tags: Array.isArray(parsed.tags)
           ? parsed.tags.filter((t) => typeof t === 'string')
+          : undefined,
+        examples: Array.isArray(parsed.examples)
+          ? parsed.examples
+              .filter((e): e is string => typeof e === 'string')
+              .map((e) => e.trim())
+              .filter((e) => e.length > 0)
           : undefined,
       };
     } catch {
@@ -608,7 +616,49 @@ export function withoutUnavailableDocRows(directory: string, unavailable: Set<st
 }
 
 /**
+ * Remove a pre-rendered `<!-- BEGIN SHORTCUT DIRECTORY --> ... <!-- END SHORTCUT DIRECTORY -->`
+ * block from a skill document so live setup/prime callers can splice in the repository's
+ * current directory without duplicating it.
+ */
+export function stripShortcutDirectory(content: string): string {
+  const start = content.indexOf(SHORTCUT_DIRECTORY_BEGIN);
+  if (start < 0) {
+    return content;
+  }
+  const endMarker = content.indexOf(SHORTCUT_DIRECTORY_END, start);
+  if (endMarker < 0) {
+    return content;
+  }
+  const before = content.slice(0, start).trimEnd();
+  const after = content.slice(endMarker + SHORTCUT_DIRECTORY_END.length).trimStart();
+  if (!before) {
+    return after;
+  }
+  if (!after) {
+    return before;
+  }
+  return `${before}\n\n${after}`;
+}
+
+/**
+ * Extract an embedded shortcut directory block if present, or null otherwise.
+ */
+export function extractShortcutDirectory(content: string): string | null {
+  const start = content.indexOf(SHORTCUT_DIRECTORY_BEGIN);
+  if (start < 0) {
+    return null;
+  }
+  const endMarker = content.indexOf(SHORTCUT_DIRECTORY_END, start);
+  if (endMarker < 0) {
+    return null;
+  }
+  return content.slice(start, endMarker + SHORTCUT_DIRECTORY_END.length);
+}
+
+/**
  * Build table rows from docs (shared helper for shortcuts and guidelines).
+ * When a doc declares `examples` in frontmatter, appends them cleanly inside the
+ * Description cell so natural-language requests stay unified with the directory.
  */
 function buildTableRows(docs: CachedDoc[], skipNames: string[] = []): string[] {
   const sortedDocs = [...docs].sort((a, b) => a.name.localeCompare(b.name));
@@ -620,10 +670,17 @@ function buildTableRows(docs: CachedDoc[], skipNames: string[] = []): string[] {
     }
 
     const name = doc.name;
-    const description = doc.frontmatter?.description ?? '';
-    const escapedDescription = description.replace(/\|/g, '\\|');
+    const description = (doc.frontmatter?.description ?? '').trim();
+    const examples = doc.frontmatter?.examples ?? [];
+    const examplesSuffix =
+      examples.length > 0 ? `e.g., ${examples.map((ex) => `“${ex}”`).join(', ')}` : '';
+    let cell = description;
+    if (examplesSuffix) {
+      cell = cell ? `${cell} (${examplesSuffix})` : examplesSuffix;
+    }
+    const escapedCell = cell.replace(/\|/g, '\\|');
 
-    rows.push(`| ${name} | ${escapedDescription} |`);
+    rows.push(`| ${name} | ${escapedCell} |`);
   }
 
   return rows;

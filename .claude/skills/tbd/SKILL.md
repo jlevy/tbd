@@ -123,75 +123,15 @@ appears automatically.
   long-running background process.
 
 **Welcoming a user:** When users ask “what is tbd?”
-or want help → run `tbd shortcut welcome-user`
+or want help → run `tbd shortcut welcome-user`.
 
-## User Request → Agent Action
+For CLI operations, see [Commands](#commands) below.
+For workflow shortcuts and coding guidelines (with example user requests), see the
+shortcut and guideline directory at the end of this document.
 
-| User Says | You (the Agent) Run |
-| --- | --- |
-| **Issues/Beads** |  |
-| “There’s a bug where …” | `tbd create "..." --type=bug` |
-| “Create a task/feature for …” | `tbd create "..." --type=task` or `--type=feature` |
-| “Let’s work on issues/beads” | `tbd ready` |
-| “Show my beads in a browser” | Start `tbd web --open` yourself, wait for its URL, and keep it running |
-| “Show me issue X” (or several) | `tbd show <id1> [<id2> …]` (one call, never a loop; `--max-lines <n>` caps output per issue) |
-| “Where do things stand on spec X?” | `tbd list --spec <path-or-filename>` (all specs at once: `tbd list --specs`) |
-| “Close this issue” | `tbd close <id>` (several: `tbd close <id1> <id2> …` — one call, never a loop) |
-| “Search issues for X” | `tbd search "X"` (matches content and issue IDs, so partial IDs work) |
-| “Add label X to issue” | `tbd label add <id> <label>` (several beads: `tbd update <id1> <id2> … --add-label <label>`) |
-| “What issues are stale?” | `tbd stale` |
-| **Planning & Specs** |  |
-| “Plan a new feature” / “Create a spec” | `tbd shortcut new-plan-spec` |
-| “Break spec into beads” | `tbd shortcut plan-implementation-with-beads` |
-| “Implement these beads” | `tbd shortcut implement-beads` |
-| **Code Review & Commits** |  |
-| “Review this code” / “Code review” | `tbd shortcut review-code` |
-| “Review PR #N” / “Review this PR” | `tbd shortcut review-github-pr` |
-| “Address the reviews on PR #N” | `tbd shortcut address-pr-review` |
-| “Review and fix PR #N” | `tbd shortcut review-and-merge-prs` (fix mode) |
-| “Get PR #N merge-ready” | `tbd shortcut review-and-merge-prs` (merge-ready mode) |
-| “Make sure PR #N is reviewed and merged” | `tbd shortcut review-and-merge-prs` (merge mode) |
-| “Commit this” / “Use the commit shortcut” | `tbd shortcut code-review-and-commit` |
-| “Create a PR” / “File a PR” | `tbd shortcut create-or-update-pr-simple` |
-| “Create a stacked PR” / “Stack this” / “Create dependent PRs” | `tbd shortcut stacked-prs` |
-| “Merge main into my branch” | `tbd shortcut merge-upstream` |
-| **Guidelines & Knowledge** |  |
-| *(any engineering work)* | Load the **General engineering** group first (see below) |
-| “Use TypeScript best practices” | `tbd guidelines typescript-rules typescript-lint-format-rules` |
-| “Use Python best practices” | `tbd guidelines python-rules` |
-| “Use Rust best practices” | `tbd guidelines rust-rules rust-lint-format-rules` |
-| “Set up TS/JS lint, format, or hooks” | `tbd guidelines typescript-lint-format-rules` |
-| “Set up Rust lint, clippy, or the quality floor” | `tbd guidelines rust-lint-format-rules` |
-| “Build a Rust CLI” | `tbd guidelines rust-cli-rules` |
-| “Build a TypeScript CLI” | `tbd guidelines typescript-cli-tool-rules` |
-| “Improve monorepo setup” | `tbd guidelines pnpm-monorepo-patterns` or `bun-monorepo-patterns` |
-| “Add golden/e2e testing” | `tbd guidelines golden-testing-guidelines` |
-| “Use TDD” / “Test-driven development” | `tbd guidelines general-tdd-guidelines` |
-| “Convex best practices” | `tbd guidelines convex-rules` |
-| **Documentation** |  |
-| “Research this topic” | `tbd shortcut new-research-brief` |
-| “Document architecture” | `tbd shortcut new-architecture-doc` |
-| “What guidelines/docs are there?” | `tbd docs list` |
-| “Make the guidelines visible / customize doc X” | `tbd docs fork --category=general --category=<lang>` (recommended: general + the repo’s languages), or `tbd docs fork <name>` / `--all`; then edit in `docs/tbd/` |
-| “Update the guidelines to the latest” | `tbd docs update`; on conflicts ask the user, then `--merge` or `--keep-ours` |
-| “I deleted a forked doc file” | `tbd docs status` shows it `missing`; restore with `tbd docs fork <name> --force` or finalize with `tbd docs unfork <name>` |
-| **Setup** |  |
-| “Set up tbd” / *(after upgrading tbd)* | Follow Installation above; initialize a fresh project before `tbd shortcut setup-tbd` |
-| **External Trackers** |  |
-| “Set up Linear” / “Connect this repo to Linear” | `tbd shortcut setup-linear` |
-| “My Linear sync isn’t working” / “Add my Linear key” | `tbd shortcut setup-linear` |
-| “Look at FIN-123” / *(a pasted tracker issue URL)* / “Work on this Linear issue” | `tbd integration sync --pull --external <key or URL>`, then `tbd show <bead>`; never call the tracker API or open the tracker in a browser |
-| **Cleanup & Maintenance** |  |
-| “Clean up this code” / “Remove dead code” | `tbd shortcut code-cleanup-all` |
-| “Fix repository problems” | `tbd doctor --fix` |
-| **Sessions & Handoffs** |  |
-| “Hand off to another agent” | `tbd shortcut agent-handoff` |
-| “You can use sub-agents” / *(delegating any work)* | `tbd shortcut delegate-to-subagents` |
-| “Coordinate several collaborators on beads” | `tbd shortcut coordinate-collaborators` |
-| “Check out this library’s source” | `tbd shortcut checkout-third-party-repo` |
-| *(your choice whenever appropriate)* | `tbd list`, `tbd dep add`, `tbd close`, `tbd sync`, etc. |
-
-For explicit stacked or dependent PR intent, run `tbd shortcut stacked-prs` first.
+**Pull requests and stacked PRs:** For ordinary PR creation or updates, run
+`tbd shortcut create-or-update-pr-simple`. For explicit stacked PR intent, run
+`tbd shortcut stacked-prs` first.
 Creating or submitting a new stack needs the `github-stacked-prs` grant, or a request
 for a stack in this conversation, which authorizes that one stack; without either,
 propose PRs that each target the trunk, or one folded PR, never a `--base` chain.
@@ -207,8 +147,12 @@ Chained branch bases alone are not a formal GitHub stack; link and verify the PR
    tbd guidelines general-eng-agent-principles
    ```
 
-2. **The language documents** that match the changed surface.
-   Do not load an entire language group by default.
+2. **The language documents** that match the changed surface—for TypeScript, pair the
+   language rules with the lint/format floor
+   (`tbd guidelines typescript-rules typescript-lint-format-rules`, or
+   `tbd guidelines typescript-lint-format-rules` for lint/format/hooks work); for Rust,
+   pair `tbd guidelines rust-rules rust-lint-format-rules`. Do not load an entire
+   language group by default.
 
 3. **Cross-cutting topics, by what the change actually touches**—errors, tests and
    goldens, code and comment policy, dependencies, published interfaces, commits,
@@ -337,22 +281,23 @@ proxy-manufactured 403s without `x-github-request-id`).
 
 | Command | Purpose |
 | --- | --- |
-| `tbd ready` | Beads ready to work (open and not pending review; no delegate, hold, future deferral, or blocker that has not released it: a blocker releases when closed or pending review, and a closed duplicate only when the bead it duplicates does) |
+| `tbd ready` | Beads ready to work (open and not pending review; no delegate, hold, future deferral, or blocker that has not released it: a blocker releases when closed or pending review, and a closed duplicate only when the bead it duplicates does; e.g., “Let’s work on issues/beads”) |
+| `tbd web --open` | Live, read-only browser viewer (`tbd web <path> --open` for another repo); start it yourself, wait for its URL, and keep it running (e.g., “Show my beads in a browser”) |
 | `tbd list --status open` | All open beads |
 | `tbd list --status in_progress` | All in-progress work |
-| `tbd list --spec <path>` | Beads tracking a spec (filename or suffix is enough) |
+| `tbd list --spec <path>` | Beads tracking a spec (filename or suffix is enough; `--specs` for all specs at once; e.g., “Where do things stand on spec X?”) |
 | `tbd list --sort updated --limit 10` | Recent activity; `--count` for totals |
 | `tbd list --review pending` | Outcomes awaiting sign-off |
-| `tbd show <id1> [<id2> …]` | Bead details with dependencies (bulk: delimited per issue; `--max-lines <n>` caps each) |
+| `tbd show <id1> [<id2> …]` | Bead details with dependencies (bulk: delimited per issue; `--max-lines <n>` caps each; e.g., “Show me issue X”) |
 
 ### Creating & Updating
 
 | Command | Purpose |
 | --- | --- |
-| `tbd create "title" --type=bug --priority=1` | New bead; run `tbd create --help` for all types and priorities (P0-P4, not “high/medium/low”) |
+| `tbd create "title" --type=bug --priority=1` | New bead (`--type=bug`, `--type=task`, or `--type=feature`; run `tbd create --help` for all types and priorities P0–P4, not “high/medium/low”; e.g., “There’s a bug where …”) |
 | `tbd create "title" --parent <epic> --depends-on <id>` | Create fully wired: parent and blockers in one call (`--depends-on` is repeatable) |
 | `tbd start <id>` | Claim work |
-| `tbd close <id> [--reason "..."]` | Mark complete |
+| `tbd close <id> [--reason "..."]` | Mark complete (e.g., “Close this issue”) |
 | `tbd close <id1> <id2> <id3> --reason "..."` | Close several at once (always preferred over one-at-a-time) |
 | `tbd review request <id>` | Outcome awaits someone’s sign-off; work it blocks may proceed. Settle with `tbd review accept <id>` or `tbd review reject <id> --reason "..."` |
 | `tbd update <id1> <id2> <id3> --priority 1` | Bulk-update shared fields on several beads |
@@ -441,17 +386,17 @@ group.
 | `tbd sync` | Sync with git remote (run at session end) |
 | `tbd stats` | Project statistics |
 | `tbd doctor` | Check for problems |
-| `tbd doctor --fix` | Auto-fix repository problems |
+| `tbd doctor --fix` | Auto-fix repository problems (e.g., “Fix repository problems”) |
 
 ### Labels & Search
 
 | Command | Purpose |
 | --- | --- |
-| `tbd search <query>` | Search issues by text or (partial) issue ID |
-| `tbd label add <id> <label>` | Add label to issue (several beads: `tbd update <ids…> --add-label`) |
+| `tbd search <query>` | Search issues by text or (partial) issue ID (e.g., “Search issues for X”) |
+| `tbd label add <id> <label>` | Add label to issue (several beads: `tbd update <ids…> --add-label`; e.g., “Add label X to issue”) |
 | `tbd label remove <id> <label>` | Remove label from issue |
 | `tbd label list` | List all labels in use |
-| `tbd stale` | List issues not updated recently |
+| `tbd stale` | List issues not updated recently (e.g., “What issues are stale?”) |
 
 ### External Trackers (Linear)
 
@@ -462,14 +407,14 @@ group.
 | `tbd --dry-run integration sync --push` | Preview which beads would go outward |
 | `tbd integration sync --push` | Outbound only: create/update tracker issues (idempotent) |
 | `tbd integration sync --pull` | Inbound only: tracker changes into beads, no external writes |
-| `tbd integration sync --pull --external <ref...>` | Read or start work on named tracker issues (`FIN-123`, `linear:FIN-123`, or an issue URL): imports each as a linked bead, independent of policy, with no tracker writes |
+| `tbd integration sync --pull --external <ref...>` | Read or start work on named tracker issues (`FIN-123`, `linear:FIN-123`, or an issue URL): imports each as a linked bead, then `tbd show <bead>`; never call the tracker API or open the tracker in a browser (e.g., “Look at FIN-123”, “Work on this Linear issue”) |
 | `tbd integration sync` | Both directions; converges to `nothing to do` |
 | `tbd integration link/unlink <bead> [ref]` | Bind or sever a bead and an existing tracker item; unlink safely cancels pending writes for that pair before clearing the link |
 | `tbd integration comment <bead> "text"` | Author a provider comment offline; attempted on next `tbd integration sync` |
 
-**Setting Linear up at all — including “add my key” — is `tbd shortcut setup-linear`.**
-Run it rather than improvising; it detects which case applies and walks the user through
-only that case.
+**Setting Linear up at all — including “Add my Linear key” — is
+`tbd shortcut setup-linear`.** Run it rather than improvising; it detects which case
+applies and walks the user through only that case.
 
 The mental model it encodes: **config is shared, credentials are personal.** The
 `integrations` block in `.tbd/config.yml` (team, project, policy) is committed, so a
@@ -503,13 +448,15 @@ for tracker health.
 
 | Command | Purpose |
 | --- | --- |
-| `tbd shortcut <name>` | Run a shortcut |
+| `tbd shortcut <name>` | Run a shortcut (see the shortcut directory below) |
 | `tbd shortcut --list` | List shortcuts |
-| `tbd guidelines <name> [<name> …]` | Load coding guidelines (several names in one call) |
+| `tbd guidelines <name> [<name> …]` | Load coding guidelines (several names in one call; see the guideline directory below) |
 | `tbd guidelines --list` | List guidelines |
 | `tbd template <name>` | Output a template |
-| `tbd docs` / `tbd docs list` | Managed-docs overview / cross-kind list with state markers |
-| `tbd docs fork/unfork/update <name>` | Fork docs into `docs/tbd/`, return to upstream, pull upstream updates |
+| `tbd docs` / `tbd docs list` | Managed-docs overview / cross-kind list with state markers (e.g., “What guidelines/docs are there?”) |
+| `tbd docs fork <name>` / `--category=<cat>` / `--all` | Fork docs into `docs/tbd/` to make visible and edit (recommended: `--category=general --category=<lang>`; e.g., “Make the guidelines visible / customize doc X”) |
+| `tbd docs update` | Pull upstream doc updates into forks; on conflicts ask the user, then `--merge` or `--keep-ours`, and re-run `tbd docs update` to clear conflict state (e.g., “Update the guidelines to the latest”) |
+| `tbd docs status` / `tbd docs unfork <name>` | Inspect fork states; if a forked file was deleted (`missing`), restore with `tbd docs fork <name> --force` or finalize with `tbd docs unfork <name>` (e.g., “I deleted a forked doc file”) |
 
 ## Quick Reference
 
@@ -526,50 +473,50 @@ Run `tbd shortcut <name>` to use any of these shortcuts:
 
 | Name | Description |
 | --- | --- |
-| address-pr-review | Address existing PR reviews from any channel. Track every finding as a bead, give each one of four dispositions (fixed, rebutted, declined, deferred) with its evidence, post a marked disposition reply per review, and get CI green |
-| agent-handoff | Generate a concise handoff prompt for another coding agent to continue work |
-| checkout-third-party-repo | Get source code for libraries and third-party repos using git. Essential for reliable source code review. Prefer this to web searches or fetching of web pages from github.com as it is far more effective (github.com blocks web scraping from main website). |
-| code-cleanup-all | Full cleanup cycle including duplicate removal, dead code, and code quality improvements |
+| address-pr-review | Address existing PR reviews from any channel. Track every finding as a bead, give each one of four dispositions (fixed, rebutted, declined, deferred) with its evidence, post a marked disposition reply per review, and get CI green (e.g., “Address the reviews on PR #N”) |
+| agent-handoff | Generate a concise handoff prompt for another coding agent to continue work (e.g., “Hand off to another agent”) |
+| checkout-third-party-repo | Get source code for libraries and third-party repos using git. Essential for reliable source code review. Prefer this to web searches or fetching of web pages from github.com as it is far more effective (github.com blocks web scraping from main website). (e.g., “Check out this library’s source”) |
+| code-cleanup-all | Full cleanup cycle including duplicate removal, dead code, and code quality improvements (e.g., “Clean up this code”, “Remove dead code”) |
 | code-cleanup-docstrings | Review and add concise docstrings to major functions and types |
 | code-cleanup-tests | Review and remove tests that do not add meaningful coverage |
-| code-review-and-commit | Run pre-commit checks, review changes, and commit code |
+| code-review-and-commit | Run pre-commit checks, review changes, and commit code (e.g., “Commit this”, “Use the commit shortcut”) |
 | coding-spike | Prototype to validate a spec through hands-on implementation |
-| coordinate-collaborators | Opt-in claim protocol for several agents or people working in one clone or in separate clones |
-| create-or-update-pr-simple | Create or update a pull request with a concise summary |
+| coordinate-collaborators | Opt-in claim protocol for several agents or people working in one clone or in separate clones (e.g., “Coordinate several collaborators on beads”) |
+| create-or-update-pr-simple | Create or update a pull request with a concise summary (e.g., “Create a PR”, “File a PR”) |
 | create-or-update-pr-with-validation-plan | Create or update a pull request with a detailed test/validation plan |
-| delegate-to-subagents | Delegate parts of any task to sub-agents on any platform. When to delegate and when not to, sizing, counts, and cost; check the subagents grant, split the work by role and order, assign model tiers and spawn fresh named sub-agents (Claude Code, Codex, other platforms), write self-contained briefs, wait and continue, verify every claim, handle failures, and clean up; or do every step in one session when sub-agents are not used. |
-| implement-beads | Implement beads from a spec, following TDD and project rules |
-| merge-upstream | Merge origin/main into the current branch with conflict resolution, then verify, push, and watch CI |
-| new-architecture-doc | Create an architecture document for a system or component design |
+| delegate-to-subagents | Delegate parts of any task to sub-agents on any platform. When to delegate and when not to, sizing, counts, and cost; check the subagents grant, split the work by role and order, assign model tiers and spawn fresh named sub-agents (Claude Code, Codex, other platforms), write self-contained briefs, wait and continue, verify every claim, handle failures, and clean up; or do every step in one session when sub-agents are not used. (e.g., “You can use sub-agents”, “Delegate this work”) |
+| implement-beads | Implement beads from a spec, following TDD and project rules (e.g., “Implement these beads”) |
+| merge-upstream | Merge origin/main into the current branch with conflict resolution, then verify, push, and watch CI (e.g., “Merge main into my branch”) |
+| new-architecture-doc | Create an architecture document for a system or component design (e.g., “Document architecture”) |
 | new-guideline | Create a new coding guideline document for tbd |
-| new-plan-spec | Create a new feature planning specification document |
-| new-qa-playbook | Create a QA test playbook for manual validation workflows |
-| new-research-brief | Create a research document for investigating a topic or technology |
+| new-plan-spec | Create a new feature planning specification document (e.g., “Plan a new feature”, “Create a spec”) |
+| new-qa-playbook | Create a QA test playbook for manual validation workflows (e.g., “Create a QA playbook”) |
+| new-research-brief | Create a research document for investigating a topic or technology (e.g., “Research this topic”) |
 | new-shortcut | Create a new shortcut (reusable instruction template) for tbd |
-| new-validation-plan | Create a validation/test plan showing what’s tested and what remains |
-| plan-implementation-with-beads | Create implementation beads from a feature planning spec |
+| new-validation-plan | Create a validation/test plan showing what’s tested and what remains (e.g., “Create a validation plan”) |
+| plan-implementation-with-beads | Create implementation beads from a feature planning spec (e.g., “Break spec into beads”) |
 | pr-review-workflows | The PR review lifecycle and the review-state contract every review shortcut uses (pinned review headers and markers, lettered finding IDs, four dispositions, disposition replies), plus request routes, review coverage and rounds, roles, and a summary of the merge gate. Start here to pick the right review shortcut. |
 | precommit-process | Full pre-commit checklist including spec sync, code review, and testing |
-| review-and-merge-prs | Orchestrate the PR review lifecycle for one request, per PR. Pin the head, get the PR reviewed at that head (senior plus dedicated reviews), get every finding addressed, decide on another round, check the merge gate, and merge with the repository’s merge method. Three modes (fix, merge-ready, merge); sub-agents by role and tier, or one session; several PRs one at a time or in worktrees. Defines the merge gate. |
-| review-code | Comprehensive code review for uncommitted changes, branch work, or GitHub PRs |
+| review-and-merge-prs | Orchestrate the PR review lifecycle for one request, per PR. Pin the head, get the PR reviewed at that head (senior plus dedicated reviews), get every finding addressed, decide on another round, check the merge gate, and merge with the repository’s merge method. Three modes (fix, merge-ready, merge); sub-agents by role and tier, or one session; several PRs one at a time or in worktrees. Defines the merge gate. (e.g., “Review and fix PR #N (fix mode)”, “Get PR #N merge-ready (merge-ready mode)”, “Make sure PR #N is reviewed and merged (merge mode)”) |
+| review-code | Comprehensive code review for uncommitted changes, branch work, or GitHub PRs (e.g., “Review this code”, “Code review”) |
 | review-code-correctness | Dedicated correctness review pass (kind=correctness) for intricate logic where a subtle error is costly and hard to detect, such as concurrency and locking, data integrity and persisted formats, migrations, sync and merge algorithms, and numerical calculations; runs on top of review-code |
 | review-code-performance | Dedicated performance review pass (kind=performance) for a change on a hot path, over large data volumes, on a latency-sensitive path, or in memory and resource use; measures rather than estimates, and runs on top of review-code |
 | review-code-python | Python-focused code review (language-specific rules only) |
 | review-code-rust | Rust-focused code review (language-specific rules only) |
 | review-code-security | Dedicated security review pass (kind=security) for a change that touches authentication or authorization, secrets, untrusted input, network exposure, sandboxing and permissions, file-system mutation, or dependency and build-time execution; runs on top of review-code |
 | review-code-typescript | TypeScript-focused code review (language-specific rules only) |
-| review-github-pr | Review a GitHub pull request at a pinned head and publish the review with its header and marker, as a formal GitHub review by default or on the channel the user chose. Covers senior, dedicated (security, performance, correctness), and follow-up reviews. To fix the findings, see address-pr-review. |
+| review-github-pr | Review a GitHub pull request at a pinned head and publish the review with its header and marker, as a formal GitHub review by default or on the channel the user chose. Covers senior, dedicated (security, performance, correctness), and follow-up reviews. To fix the findings, see address-pr-review. (e.g., “Review PR #N”, “Review this PR”) |
 | revise-all-architecture-docs | Comprehensive revision of all current architecture documents |
 | revise-architecture-doc | Update an architecture document to reflect current codebase state |
-| setup-github-cli | Ensure GitHub CLI (gh) is installed and working |
-| setup-linear | Set up the Linear integration end to end—the linear policy grant, first-time configuration for a repository with the epics selection as the default, or adding your own API key to a repository your team already configured |
-| setup-tbd | Set up tbd in a new project, and review the setup after every tbd upgrade. Install or upgrade the CLI, run setup, ask the user once about each unanswered agent policy grant (offering all recommended, with PR delivery and Linear asked separately), record the answers in AGENTS.md, set up the gh authentication, stack tooling, and Linear sync the grants need, then verify and report |
-| stacked-prs | When to use formal GitHub PR stacks, how they align with beads, and how to link and verify them with gh stack; chained branch bases alone do not count |
-| suggest-upstream-improvements | Review local doc-fork customizations and contribute the generally useful changes back upstream |
-| sync-failure-recovery | Handle tbd sync failures by saving to workspace and recovering later |
+| setup-github-cli | Ensure GitHub CLI (gh) is installed and working (e.g., “Set up gh CLI”, “GitHub is blocked in proxy”) |
+| setup-linear | Set up the Linear integration end to end—the linear policy grant, first-time configuration for a repository with the epics selection as the default, or adding your own API key to a repository your team already configured (e.g., “Set up Linear”, “Connect this repo to Linear”, “Add my Linear key”, “My Linear sync isn’t working”) |
+| setup-tbd | Set up tbd in a new project, and review the setup after every tbd upgrade. Install or upgrade the CLI, run setup, ask the user once about each unanswered agent policy grant (offering all recommended, with PR delivery and Linear asked separately), record the answers in AGENTS.md, set up the gh authentication, stack tooling, and Linear sync the grants need, then verify and report (e.g., “Set up tbd”, “Review tbd setup after upgrade”) |
+| stacked-prs | When to use formal GitHub PR stacks, how they align with beads, and how to link and verify them with gh stack; chained branch bases alone do not count (e.g., “Create a stacked PR”, “Stack this”, “Create dependent PRs”) |
+| suggest-upstream-improvements | Review local doc-fork customizations and contribute the generally useful changes back upstream (e.g., “Contribute forked doc improvements upstream”) |
+| sync-failure-recovery | Handle tbd sync failures by saving to workspace and recovering later (e.g., “tbd sync failed”, “Recover sync conflict”) |
 | update-specs-status | Reconcile active specs, the top-level work index (e.g. TODO.md), and tbd beads into one current status map |
-| watch-beads | Wake an agent when selected remote bead state changes |
-| welcome-user | Welcome message for users after tbd installation or setup |
+| watch-beads | Wake an agent when selected remote bead state changes (e.g., “Wait for bead updates from another agent”) |
+| welcome-user | Welcome message for users after tbd installation or setup (e.g., “What is tbd?”, “Help me get started”) |
 
 ## Available Guidelines
 
@@ -583,7 +530,7 @@ Everything else is routed by what the change touches.*
 
 | Name | Description |
 | --- | --- |
-| general-eng-agent-principles | Core principles for AI agents acting as senior engineers—objectivity and communication conduct plus the engineering process (detailed understanding, verification, end-to-end ownership, scope discipline, tracking future work, acting versus seeking clarification, and no ceremony without benefit) |
+| general-eng-agent-principles | Core principles for AI agents acting as senior engineers—objectivity and communication conduct plus the engineering process (detailed understanding, verification, end-to-end ownership, scope discipline, tracking future work, acting versus seeking clarification, and no ceremony without benefit) (e.g., “Any engineering work (always load first)”) |
 
 ### Cross-cutting engineering topics
 
@@ -602,12 +549,12 @@ Everything else is routed by what the change touches.*
 | filesystem-rules | Language-neutral rules for code that reads directory trees or mutates files—atomic publication of completed output files, atomic visibility versus crash durability, explicit metadata and collision policy, cross-device moves, deterministic traversal, symlink and root boundaries, honest partial failure, and failure injection at commit boundaries. Load whenever a change touches file mutation, traversal, or path handling, alongside the language-specific filesystem document if one exists. |
 | general-coding-rules | Rules for constants, magic numbers, cryptographic hash checks, and general coding practices |
 | general-comment-rules | Language-agnostic rules for writing clean, maintainable comments |
-| general-tdd-guidelines | Test-Driven Development methodology and best practices |
+| general-tdd-guidelines | Test-Driven Development methodology and best practices (e.g., “Use TDD”, “Test-driven development”) |
 | general-testing-rules | Rules for keeping test volume low while preserving broad evidence—rejecting vacuous tests, choosing portable black-box tests when they preserve coverage, keeping the inner loop fast, controlling nondeterminism, and never letting an empty or skipped selection look like a pass. |
-| golden-testing-guidelines | Guidelines for implementing golden/snapshot testing for complex systems |
+| golden-testing-guidelines | Guidelines for implementing golden/snapshot testing for complex systems (e.g., “Add golden/e2e testing”) |
 | release-engineering-rules | Language-neutral release orchestration: immutable identity, rehearsable state transitions, build-once artifact promotion, least-privilege publishing, independent channel recovery, and separate artifact and publication evidence |
 | release-notes-guidelines | Rules for release notes that describe the published delta and exclude defects introduced and corrected before release from separate Fixes entries |
-| supply-chain-hardening | Strongly recommended for EVERY repo—apply it if a repo has not been hardened yet. Cross-ecosystem policy for installing dependencies safely (the 14-day cool-off, disabled install scripts, lockfile discipline, untrusted-repo handling). Use whenever a user mentions hardening, security, supply chain, or setting up a new repo; before adding/upgrading dependencies; when auditing for compromised packages; or when reviewing install/build/run commands across npm/pnpm, PyPI, Cargo, or Go. |
+| supply-chain-hardening | Strongly recommended for EVERY repo—apply it if a repo has not been hardened yet. Cross-ecosystem policy for installing dependencies safely (the 14-day cool-off, disabled install scripts, lockfile discipline, untrusted-repo handling). Use whenever a user mentions hardening, security, supply chain, or setting up a new repo; before adding/upgrading dependencies; when auditing for compromised packages; or when reviewing install/build/run commands across npm/pnpm, PyPI, Cargo, or Go. (e.g., “Harden dependencies / supply chain”, “Add a new dependency safely”) |
 
 ### TypeScript & JS ecosystem
 
@@ -616,12 +563,12 @@ whole group by default.*
 
 | Name | Description |
 | --- | --- |
-| bun-monorepo-patterns | Modern patterns for Bun-based TypeScript monorepo architecture |
-| pnpm-monorepo-patterns | Modern patterns for pnpm-based TypeScript monorepo architecture |
-| typescript-cli-tool-rules | Rules for building CLI tools with Commander.js, picocolors, and TypeScript |
+| bun-monorepo-patterns | Modern patterns for Bun-based TypeScript monorepo architecture (e.g., “Improve Bun monorepo setup”) |
+| pnpm-monorepo-patterns | Modern patterns for pnpm-based TypeScript monorepo architecture (e.g., “Improve pnpm monorepo setup”) |
+| typescript-cli-tool-rules | Rules for building CLI tools with Commander.js, picocolors, and TypeScript (e.g., “Build a TypeScript CLI”) |
 | typescript-code-coverage | Best practices for code coverage in TypeScript with Vitest and v8 provider |
-| typescript-lint-format-rules | The shared lint and auto-formatting floor for all TypeScript and JavaScript projects, across pnpm and Bun and across ESLint/Prettier and Biome toolchains. Defines the rules every project enforces, the per-toolchain profiles that implement them, and the verification steps that prove the floor is real. |
-| typescript-rules | TypeScript coding rules and best practices |
+| typescript-lint-format-rules | The shared lint and auto-formatting floor for all TypeScript and JavaScript projects, across pnpm and Bun and across ESLint/Prettier and Biome toolchains. Defines the rules every project enforces, the per-toolchain profiles that implement them, and the verification steps that prove the floor is real. (e.g., “Set up TS/JS lint, format, or hooks”) |
+| typescript-rules | TypeScript coding rules and best practices (e.g., “Use TypeScript best practices (load with typescript-lint-format-rules)”) |
 | typescript-sorting-patterns | Deterministic sorting patterns and comparison chains for TypeScript |
 | typescript-yaml-handling-rules | Best practices for parsing and serializing YAML in TypeScript |
 
@@ -634,7 +581,7 @@ default.*
 | --- | --- |
 | python-cli-patterns | Modern Python CLI architecture, with a clear boundary between Python programs and Rust executables distributed through Python wheels |
 | python-modern-guidelines | Guidelines for modern Python projects using uv, with a few more opinionated practices |
-| python-rules | General Python coding rules and best practices |
+| python-rules | General Python coding rules and best practices (e.g., “Use Python best practices”) |
 
 ### Rust
 
@@ -643,13 +590,13 @@ default.*
 
 | Name | Description |
 | --- | --- |
-| rust-cli-rules | Rules for composable, testable, and cross-platform Rust command-line applications |
+| rust-cli-rules | Rules for composable, testable, and cross-platform Rust command-line applications (e.g., “Build a Rust CLI”) |
 | rust-code-review-rules | The Rust-specific half of review—which guideline owns each changed surface, the unsafe and FFI checklist, and a Rust quick-scan table of investigative questions and possible consequences. The severity vocabulary, review baseline, and risk ordering live in code-review-rules. |
 | rust-filesystem-rules | The Rust-specific half of filesystem work—path and string types, intent-specific write boundaries, the tempfile atomic-replacement sequence, traversal crate choice and error propagation, and platform metadata. The behavior contract itself lives in filesystem-rules. |
-| rust-lint-format-rules | The lint and auto-formatting floor for every Rust project—the `[lints]` block, the clippy.toml, rustfmt and toolchain pinning, hooks and CI gates, and how to prove the floor is live. Includes measured adoption cost for the lints beyond the floor, taken from a real 35k-line codebase, so a project can decide with evidence rather than taste. |
+| rust-lint-format-rules | The lint and auto-formatting floor for every Rust project—the `[lints]` block, the clippy.toml, rustfmt and toolchain pinning, hooks and CI gates, and how to prove the floor is live. Includes measured adoption cost for the lints beyond the floor, taken from a real 35k-line codebase, so a project can decide with evidence rather than taste. (e.g., “Set up Rust lint, clippy, or the quality floor”) |
 | rust-project-setup | A practical setup path for Rust packages and CLIs: Cargo shape, features, pinned toolchains and MSRV, one local quality entry point, and the CI baseline |
 | rust-release-rules | Rust-specific release mechanics for Cargo and crates.io, native binary targets, optional Maturin bin wheels for uv users, compatibility floors, trusted-publisher bootstrap, and packaged-artifact tests |
-| rust-rules | General Rust coding rules for modern libraries, applications, services, and command-line tools |
+| rust-rules | General Rust coding rules for modern libraries, applications, services, and command-line tools (e.g., “Use Rust best practices (load with rust-lint-format-rules)”) |
 | rust-testing-rules | Rules for effective unit, integration, property, snapshot, and cross-platform testing in Rust |
 
 ### Convex
@@ -660,7 +607,7 @@ default.*
 | Name | Description |
 | --- | --- |
 | convex-limits-best-practices | Comprehensive reference for Convex platform limits, workarounds, and performance best practices |
-| convex-rules | Guidelines and best practices for building Convex projects, including database schema design, queries, mutations, and real-world examples |
+| convex-rules | Guidelines and best practices for building Convex projects, including database schema design, queries, mutations, and real-world examples (e.g., “Convex best practices”) |
 
 ### Desktop app frameworks
 

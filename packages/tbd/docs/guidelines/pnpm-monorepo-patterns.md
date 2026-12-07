@@ -3,6 +3,8 @@ title: pnpm Monorepo Patterns
 description: Modern patterns for pnpm-based TypeScript monorepo architecture
 author: Joshua Levy (github.com/jlevy) with LLM assistance
 category: typescript
+examples:
+  - Improve pnpm monorepo setup
 ---
 # pnpm Monorepo Patterns
 

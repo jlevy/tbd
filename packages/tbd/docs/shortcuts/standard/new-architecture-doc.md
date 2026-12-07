@@ -3,6 +3,8 @@ title: New Architecture Doc
 description: Create an architecture document for a system or component design
 category: documentation
 author: Joshua Levy (github.com/jlevy) with LLM assistance
+examples:
+  - Document architecture
 ---
 We track work as beads using tbd.
 Run `tbd prime` for more on using tbd and current status.

@@ -754,22 +754,26 @@ describe('setup-tbd follows the guideline setup questions', () => {
 });
 
 describe('requests route to setup-tbd and delegate-to-subagents', () => {
-  /** Whether some table row pairs the request phrase with the shortcut command. */
+  /** Whether some table row pairs the request phrase with the shortcut command or directory row. */
   function routes(markdown: string, request: string, shortcut: string): boolean {
     return tableRows(markdown).some((row) => {
       const text = row.join(' | ');
-      return text.includes(request) && text.includes(`\`tbd shortcut ${shortcut}\``);
+      return (
+        text.includes(request) &&
+        (text.includes(`\`tbd shortcut ${shortcut}\``) || row[0] === shortcut)
+      );
     });
   }
 
-  it.each(['skill-baseline', 'skill-brief', 'skill-minimal'])(
-    '%s routes setup and delegation requests',
-    async (tier) => {
-      const skill = await readDoc(`shortcuts/system/${tier}.md`);
-      expect(routes(skill, 'Set up tbd', 'setup-tbd')).toBe(true);
-      expect(routes(skill, 'You can use sub-agents', 'delegate-to-subagents')).toBe(true);
-    },
-  );
+  it.each([
+    ['skills/tbd/SKILL.md', join(PACKAGE_DIR, '..', '..', 'skills', 'tbd', 'SKILL.md')],
+    ['skill-brief', join(DOCS_DIR, 'shortcuts/system/skill-brief.md')],
+    ['skill-minimal', join(DOCS_DIR, 'shortcuts/system/skill-minimal.md')],
+  ] as const)('%s routes setup and delegation requests', async (_label, filePath) => {
+    const skill = (await readFile(filePath, 'utf-8')).replace(/\r\n?/gu, '\n');
+    expect(routes(skill, 'Set up tbd', 'setup-tbd')).toBe(true);
+    expect(routes(skill, 'You can use sub-agents', 'delegate-to-subagents')).toBe(true);
+  });
 
   it('welcome-user routes "Set up tbd" to setup-tbd', async () => {
     const welcome = await readDoc(`${SHORTCUTS}/welcome-user.md`);

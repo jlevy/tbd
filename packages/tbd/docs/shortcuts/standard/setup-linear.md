@@ -3,6 +3,11 @@ title: Setup Linear
 description: Set up the Linear integration end to end—the linear policy grant, first-time configuration for a repository with the epics selection as the default, or adding your own API key to a repository your team already configured
 category: session
 author: Joshua Levy (github.com/jlevy) with LLM assistance
+examples:
+  - Set up Linear
+  - Connect this repo to Linear
+  - Add my Linear key
+  - "My Linear sync isn’t working"
 ---
 Use this when a user wants to connect this repository to Linear, or says their Linear
 sync “isn’t working” and you do not yet know whether the repository is configured, the

@@ -3,6 +3,9 @@ title: Commit Code
 description: Run pre-commit checks, review changes, and commit code
 category: git
 author: Joshua Levy (github.com/jlevy) with LLM assistance
+examples:
+  - Commit this
+  - Use the commit shortcut
 ---
 We track work as beads using tbd.
 Run `tbd prime` for more on using tbd and current status.

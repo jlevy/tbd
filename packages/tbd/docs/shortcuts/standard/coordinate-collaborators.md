@@ -3,6 +3,8 @@ title: Coordinate Collaborators
 description: Opt-in claim protocol for several agents or people working in one clone or in separate clones
 category: session
 author: Joshua Levy (github.com/jlevy) with LLM assistance
+examples:
+  - Coordinate several collaborators on beads
 ---
 Use this shortcut when several independently running collaborators may choose or work on
 beads at the same time.

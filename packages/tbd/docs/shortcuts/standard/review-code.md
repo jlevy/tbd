@@ -3,6 +3,9 @@ title: Review Code
 description: Comprehensive code review for uncommitted changes, branch work, or GitHub PRs
 category: review
 author: Joshua Levy (github.com/jlevy) with LLM assistance
+examples:
+  - Review this code
+  - Code review
 ---
 This is the **core code review** shortcut.
 It performs a comprehensive review of code changes using all general and

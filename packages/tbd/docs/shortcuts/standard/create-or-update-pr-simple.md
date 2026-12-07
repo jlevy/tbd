@@ -3,6 +3,9 @@ title: Create or Update PR (Simple)
 description: Create or update a pull request with a concise summary
 category: git
 author: Joshua Levy (github.com/jlevy) with LLM assistance
+examples:
+  - Create a PR
+  - File a PR
 ---
 We track work as beads using tbd.
 Run `tbd prime` for more on using tbd and current status.

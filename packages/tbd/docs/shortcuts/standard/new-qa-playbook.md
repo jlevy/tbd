@@ -3,6 +3,8 @@ title: New QA Playbook
 description: Create a QA test playbook for manual validation workflows
 category: testing
 author: Joshua Levy (github.com/jlevy) with LLM assistance
+examples:
+  - Create a QA playbook
 ---
 We track work as beads using tbd.
 Run `tbd prime` for more on using tbd and current status.

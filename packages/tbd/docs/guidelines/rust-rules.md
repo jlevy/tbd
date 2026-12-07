@@ -4,6 +4,8 @@ description: General Rust coding rules for modern libraries, applications, servi
 author: Joshua Levy (github.com/jlevy) with LLM assistance
 globs: "*.rs"
 category: rust
+examples:
+  - Use Rust best practices (load with rust-lint-format-rules)
 ---
 # Rust Rules
 

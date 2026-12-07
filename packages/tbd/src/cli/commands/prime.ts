@@ -32,7 +32,12 @@ import { assertSafeManagedArtifactTarget } from '../lib/managed-artifact.js';
 import type { Issue } from '../../lib/types.js';
 import { blockerReleases } from '../../lib/issue-selection.js';
 import { isUndecided } from '../../lib/issue-stats.js';
-import { DocCache, generateShortcutDirectory } from '../../file/doc-cache.js';
+import {
+  DocCache,
+  extractShortcutDirectory,
+  generateShortcutDirectory,
+  stripShortcutDirectory,
+} from '../../file/doc-cache.js';
 import { loadDataContext } from '../lib/data-context.js';
 import {
   describeGrantStamp,
@@ -105,7 +110,7 @@ export async function loadSkillContent(surface: SkillSurface = 'portable'): Prom
  */
 export async function loadPrimeContent(): Promise<string> {
   const skillContent = await loadSkillContent();
-  const content = stripFrontmatter(skillContent);
+  const content = stripShortcutDirectory(stripFrontmatter(skillContent));
 
   // Replace header for prime output context
   return content.replace(/^# tbd Workflow\b/, '# tbd Workflow Context');
@@ -483,11 +488,14 @@ class PrimeHandler extends BaseCommand {
       await this.renderWelcomeBanner(tbdRoot);
     }
 
-    // Full skill content
-    const primeContent = await loadPrimeContent();
-
-    // Shortcut directory
-    const shortcutDir = await this.getShortcutDirectory(tbdRoot);
+    // Full skill content + live repo directory (falling back to bundled directory if cache is empty)
+    const rawSkill = await loadSkillContent();
+    const primeContent = stripShortcutDirectory(stripFrontmatter(rawSkill)).replace(
+      /^# tbd Workflow\b/,
+      '# tbd Workflow Context',
+    );
+    const shortcutDir =
+      (await this.getShortcutDirectory(tbdRoot)) ?? extractShortcutDirectory(rawSkill);
 
     // Build the full markdown content
     let markdownContent = primeContent;

@@ -3,6 +3,8 @@ title: Address PR Review
 description: Address existing PR reviews from any channel. Track every finding as a bead, give each one of four dispositions (fixed, rebutted, declined, deferred) with its evidence, post a marked disposition reply per review, and get CI green
 category: review
 author: Joshua Levy (github.com/jlevy) with LLM assistance
+examples:
+  - "Address the reviews on PR #N"
 ---
 This shortcut **addresses an existing review** of a pull request: a review that someone
 else (agent or human) already published.

@@ -3,6 +3,8 @@ title: Suggest Upstream Improvements
 description: Review local doc-fork customizations and contribute the generally useful changes back upstream
 category: meta
 author: Joshua Levy (github.com/jlevy) with LLM assistance
+examples:
+  - Contribute forked doc improvements upstream
 ---
 This shortcut reviews the docs this project has forked and customized (in `docs/tbd/`),
 decides which changes generalize beyond this project, and proposes them upstream, to the

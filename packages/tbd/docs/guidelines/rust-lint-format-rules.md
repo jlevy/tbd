@@ -4,6 +4,8 @@ description: The lint and auto-formatting floor for every Rust project—the `[l
 author: Joshua Levy (github.com/jlevy) with LLM assistance
 globs: "*.rs"
 category: rust
+examples:
+  - Set up Rust lint, clippy, or the quality floor
 ---
 # Rust Lint and Format Rules
 

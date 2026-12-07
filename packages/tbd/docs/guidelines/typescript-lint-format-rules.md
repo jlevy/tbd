@@ -4,6 +4,8 @@ description: The shared lint and auto-formatting floor for all TypeScript and Ja
 author: Joshua Levy (github.com/jlevy) with LLM assistance
 globs: "*.ts,*.tsx,*.mts,*.cts,*.js,*.jsx,*.mjs,*.cjs"
 category: typescript
+examples:
+  - Set up TS/JS lint, format, or hooks
 ---
 # TypeScript and JavaScript Lint and Format Rules
 

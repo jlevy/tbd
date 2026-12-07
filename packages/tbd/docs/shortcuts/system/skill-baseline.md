@@ -115,75 +115,15 @@ appears automatically.
   long-running background process.
 
 **Welcoming a user:** When users ask “what is tbd?”
-or want help → run `tbd shortcut welcome-user`
+or want help → run `tbd shortcut welcome-user`.
 
-## User Request → Agent Action
+For CLI operations, see [Commands](#commands) below.
+For workflow shortcuts and coding guidelines (with example user requests), see the
+shortcut and guideline directory at the end of this document.
 
-| User Says | You (the Agent) Run |
-| --- | --- |
-| **Issues/Beads** |  |
-| “There’s a bug where …” | `tbd create "..." --type=bug` |
-| “Create a task/feature for …” | `tbd create "..." --type=task` or `--type=feature` |
-| “Let’s work on issues/beads” | `tbd ready` |
-| “Show my beads in a browser” | Start `tbd web --open` yourself, wait for its URL, and keep it running |
-| “Show me issue X” (or several) | `tbd show <id1> [<id2> …]` (one call, never a loop; `--max-lines <n>` caps output per issue) |
-| “Where do things stand on spec X?” | `tbd list --spec <path-or-filename>` (all specs at once: `tbd list --specs`) |
-| “Close this issue” | `tbd close <id>` (several: `tbd close <id1> <id2> …` — one call, never a loop) |
-| “Search issues for X” | `tbd search "X"` (matches content and issue IDs, so partial IDs work) |
-| “Add label X to issue” | `tbd label add <id> <label>` (several beads: `tbd update <id1> <id2> … --add-label <label>`) |
-| “What issues are stale?” | `tbd stale` |
-| **Planning & Specs** |  |
-| “Plan a new feature” / “Create a spec” | `tbd shortcut new-plan-spec` |
-| “Break spec into beads” | `tbd shortcut plan-implementation-with-beads` |
-| “Implement these beads” | `tbd shortcut implement-beads` |
-| **Code Review & Commits** |  |
-| “Review this code” / “Code review” | `tbd shortcut review-code` |
-| “Review PR #N” / “Review this PR” | `tbd shortcut review-github-pr` |
-| “Address the reviews on PR #N” | `tbd shortcut address-pr-review` |
-| “Review and fix PR #N” | `tbd shortcut review-and-merge-prs` (fix mode) |
-| “Get PR #N merge-ready” | `tbd shortcut review-and-merge-prs` (merge-ready mode) |
-| “Make sure PR #N is reviewed and merged” | `tbd shortcut review-and-merge-prs` (merge mode) |
-| “Commit this” / “Use the commit shortcut” | `tbd shortcut code-review-and-commit` |
-| “Create a PR” / “File a PR” | `tbd shortcut create-or-update-pr-simple` |
-| “Create a stacked PR” / “Stack this” / “Create dependent PRs” | `tbd shortcut stacked-prs` |
-| “Merge main into my branch” | `tbd shortcut merge-upstream` |
-| **Guidelines & Knowledge** |  |
-| *(any engineering work)* | Load the **General engineering** group first (see below) |
-| “Use TypeScript best practices” | `tbd guidelines typescript-rules typescript-lint-format-rules` |
-| “Use Python best practices” | `tbd guidelines python-rules` |
-| “Use Rust best practices” | `tbd guidelines rust-rules rust-lint-format-rules` |
-| “Set up TS/JS lint, format, or hooks” | `tbd guidelines typescript-lint-format-rules` |
-| “Set up Rust lint, clippy, or the quality floor” | `tbd guidelines rust-lint-format-rules` |
-| “Build a Rust CLI” | `tbd guidelines rust-cli-rules` |
-| “Build a TypeScript CLI” | `tbd guidelines typescript-cli-tool-rules` |
-| “Improve monorepo setup” | `tbd guidelines pnpm-monorepo-patterns` or `bun-monorepo-patterns` |
-| “Add golden/e2e testing” | `tbd guidelines golden-testing-guidelines` |
-| “Use TDD” / “Test-driven development” | `tbd guidelines general-tdd-guidelines` |
-| “Convex best practices” | `tbd guidelines convex-rules` |
-| **Documentation** |  |
-| “Research this topic” | `tbd shortcut new-research-brief` |
-| “Document architecture” | `tbd shortcut new-architecture-doc` |
-| “What guidelines/docs are there?” | `tbd docs list` |
-| “Make the guidelines visible / customize doc X” | `tbd docs fork --category=general --category=<lang>` (recommended: general + the repo’s languages), or `tbd docs fork <name>` / `--all`; then edit in `docs/tbd/` |
-| “Update the guidelines to the latest” | `tbd docs update`; on conflicts ask the user, then `--merge` or `--keep-ours` |
-| “I deleted a forked doc file” | `tbd docs status` shows it `missing`; restore with `tbd docs fork <name> --force` or finalize with `tbd docs unfork <name>` |
-| **Setup** |  |
-| “Set up tbd” / *(after upgrading tbd)* | Follow Installation above; initialize a fresh project before `tbd shortcut setup-tbd` |
-| **External Trackers** |  |
-| “Set up Linear” / “Connect this repo to Linear” | `tbd shortcut setup-linear` |
-| “My Linear sync isn’t working” / “Add my Linear key” | `tbd shortcut setup-linear` |
-| “Look at FIN-123” / *(a pasted tracker issue URL)* / “Work on this Linear issue” | `tbd integration sync --pull --external <key or URL>`, then `tbd show <bead>`; never call the tracker API or open the tracker in a browser |
-| **Cleanup & Maintenance** |  |
-| “Clean up this code” / “Remove dead code” | `tbd shortcut code-cleanup-all` |
-| “Fix repository problems” | `tbd doctor --fix` |
-| **Sessions & Handoffs** |  |
-| “Hand off to another agent” | `tbd shortcut agent-handoff` |
-| “You can use sub-agents” / *(delegating any work)* | `tbd shortcut delegate-to-subagents` |
-| “Coordinate several collaborators on beads” | `tbd shortcut coordinate-collaborators` |
-| “Check out this library’s source” | `tbd shortcut checkout-third-party-repo` |
-| *(your choice whenever appropriate)* | `tbd list`, `tbd dep add`, `tbd close`, `tbd sync`, etc. |
-
-For explicit stacked or dependent PR intent, run `tbd shortcut stacked-prs` first.
+**Pull requests and stacked PRs:** For ordinary PR creation or updates, run
+`tbd shortcut create-or-update-pr-simple`. For explicit stacked PR intent, run
+`tbd shortcut stacked-prs` first.
 Creating or submitting a new stack needs the `github-stacked-prs` grant, or a request
 for a stack in this conversation, which authorizes that one stack; without either,
 propose PRs that each target the trunk, or one folded PR, never a `--base` chain.
@@ -199,8 +139,12 @@ Chained branch bases alone are not a formal GitHub stack; link and verify the PR
    tbd guidelines general-eng-agent-principles
    ```
 
-2. **The language documents** that match the changed surface.
-   Do not load an entire language group by default.
+2. **The language documents** that match the changed surface—for TypeScript, pair the
+   language rules with the lint/format floor
+   (`tbd guidelines typescript-rules typescript-lint-format-rules`, or
+   `tbd guidelines typescript-lint-format-rules` for lint/format/hooks work); for Rust,
+   pair `tbd guidelines rust-rules rust-lint-format-rules`. Do not load an entire
+   language group by default.
 
 3. **Cross-cutting topics, by what the change actually touches**—errors, tests and
    goldens, code and comment policy, dependencies, published interfaces, commits,
@@ -329,22 +273,23 @@ proxy-manufactured 403s without `x-github-request-id`).
 
 | Command | Purpose |
 | --- | --- |
-| `tbd ready` | Beads ready to work (open and not pending review; no delegate, hold, future deferral, or blocker that has not released it: a blocker releases when closed or pending review, and a closed duplicate only when the bead it duplicates does) |
+| `tbd ready` | Beads ready to work (open and not pending review; no delegate, hold, future deferral, or blocker that has not released it: a blocker releases when closed or pending review, and a closed duplicate only when the bead it duplicates does; e.g., “Let’s work on issues/beads”) |
+| `tbd web --open` | Live, read-only browser viewer (`tbd web <path> --open` for another repo); start it yourself, wait for its URL, and keep it running (e.g., “Show my beads in a browser”) |
 | `tbd list --status open` | All open beads |
 | `tbd list --status in_progress` | All in-progress work |
-| `tbd list --spec <path>` | Beads tracking a spec (filename or suffix is enough) |
+| `tbd list --spec <path>` | Beads tracking a spec (filename or suffix is enough; `--specs` for all specs at once; e.g., “Where do things stand on spec X?”) |
 | `tbd list --sort updated --limit 10` | Recent activity; `--count` for totals |
 | `tbd list --review pending` | Outcomes awaiting sign-off |
-| `tbd show <id1> [<id2> …]` | Bead details with dependencies (bulk: delimited per issue; `--max-lines <n>` caps each) |
+| `tbd show <id1> [<id2> …]` | Bead details with dependencies (bulk: delimited per issue; `--max-lines <n>` caps each; e.g., “Show me issue X”) |
 
 ### Creating & Updating
 
 | Command | Purpose |
 | --- | --- |
-| `tbd create "title" --type=bug --priority=1` | New bead; run `tbd create --help` for all types and priorities (P0-P4, not “high/medium/low”) |
+| `tbd create "title" --type=bug --priority=1` | New bead (`--type=bug`, `--type=task`, or `--type=feature`; run `tbd create --help` for all types and priorities P0–P4, not “high/medium/low”; e.g., “There’s a bug where …”) |
 | `tbd create "title" --parent <epic> --depends-on <id>` | Create fully wired: parent and blockers in one call (`--depends-on` is repeatable) |
 | `tbd start <id>` | Claim work |
-| `tbd close <id> [--reason "..."]` | Mark complete |
+| `tbd close <id> [--reason "..."]` | Mark complete (e.g., “Close this issue”) |
 | `tbd close <id1> <id2> <id3> --reason "..."` | Close several at once (always preferred over one-at-a-time) |
 | `tbd review request <id>` | Outcome awaits someone’s sign-off; work it blocks may proceed. Settle with `tbd review accept <id>` or `tbd review reject <id> --reason "..."` |
 | `tbd update <id1> <id2> <id3> --priority 1` | Bulk-update shared fields on several beads |
@@ -433,17 +378,17 @@ group.
 | `tbd sync` | Sync with git remote (run at session end) |
 | `tbd stats` | Project statistics |
 | `tbd doctor` | Check for problems |
-| `tbd doctor --fix` | Auto-fix repository problems |
+| `tbd doctor --fix` | Auto-fix repository problems (e.g., “Fix repository problems”) |
 
 ### Labels & Search
 
 | Command | Purpose |
 | --- | --- |
-| `tbd search <query>` | Search issues by text or (partial) issue ID |
-| `tbd label add <id> <label>` | Add label to issue (several beads: `tbd update <ids…> --add-label`) |
+| `tbd search <query>` | Search issues by text or (partial) issue ID (e.g., “Search issues for X”) |
+| `tbd label add <id> <label>` | Add label to issue (several beads: `tbd update <ids…> --add-label`; e.g., “Add label X to issue”) |
 | `tbd label remove <id> <label>` | Remove label from issue |
 | `tbd label list` | List all labels in use |
-| `tbd stale` | List issues not updated recently |
+| `tbd stale` | List issues not updated recently (e.g., “What issues are stale?”) |
 
 ### External Trackers (Linear)
 
@@ -454,14 +399,14 @@ group.
 | `tbd --dry-run integration sync --push` | Preview which beads would go outward |
 | `tbd integration sync --push` | Outbound only: create/update tracker issues (idempotent) |
 | `tbd integration sync --pull` | Inbound only: tracker changes into beads, no external writes |
-| `tbd integration sync --pull --external <ref...>` | Read or start work on named tracker issues (`FIN-123`, `linear:FIN-123`, or an issue URL): imports each as a linked bead, independent of policy, with no tracker writes |
+| `tbd integration sync --pull --external <ref...>` | Read or start work on named tracker issues (`FIN-123`, `linear:FIN-123`, or an issue URL): imports each as a linked bead, then `tbd show <bead>`; never call the tracker API or open the tracker in a browser (e.g., “Look at FIN-123”, “Work on this Linear issue”) |
 | `tbd integration sync` | Both directions; converges to `nothing to do` |
 | `tbd integration link/unlink <bead> [ref]` | Bind or sever a bead and an existing tracker item; unlink safely cancels pending writes for that pair before clearing the link |
 | `tbd integration comment <bead> "text"` | Author a provider comment offline; attempted on next `tbd integration sync` |
 
-**Setting Linear up at all — including “add my key” — is `tbd shortcut setup-linear`.**
-Run it rather than improvising; it detects which case applies and walks the user through
-only that case.
+**Setting Linear up at all — including “Add my Linear key” — is
+`tbd shortcut setup-linear`.** Run it rather than improvising; it detects which case
+applies and walks the user through only that case.
 
 The mental model it encodes: **config is shared, credentials are personal.** The
 `integrations` block in `.tbd/config.yml` (team, project, policy) is committed, so a
@@ -495,13 +440,15 @@ for tracker health.
 
 | Command | Purpose |
 | --- | --- |
-| `tbd shortcut <name>` | Run a shortcut |
+| `tbd shortcut <name>` | Run a shortcut (see the shortcut directory below) |
 | `tbd shortcut --list` | List shortcuts |
-| `tbd guidelines <name> [<name> …]` | Load coding guidelines (several names in one call) |
+| `tbd guidelines <name> [<name> …]` | Load coding guidelines (several names in one call; see the guideline directory below) |
 | `tbd guidelines --list` | List guidelines |
 | `tbd template <name>` | Output a template |
-| `tbd docs` / `tbd docs list` | Managed-docs overview / cross-kind list with state markers |
-| `tbd docs fork/unfork/update <name>` | Fork docs into `docs/tbd/`, return to upstream, pull upstream updates |
+| `tbd docs` / `tbd docs list` | Managed-docs overview / cross-kind list with state markers (e.g., “What guidelines/docs are there?”) |
+| `tbd docs fork <name>` / `--category=<cat>` / `--all` | Fork docs into `docs/tbd/` to make visible and edit (recommended: `--category=general --category=<lang>`; e.g., “Make the guidelines visible / customize doc X”) |
+| `tbd docs update` | Pull upstream doc updates into forks; on conflicts ask the user, then `--merge` or `--keep-ours`, and re-run `tbd docs update` to clear conflict state (e.g., “Update the guidelines to the latest”) |
+| `tbd docs status` / `tbd docs unfork <name>` | Inspect fork states; if a forked file was deleted (`missing`), restore with `tbd docs fork <name> --force` or finalize with `tbd docs unfork <name>` (e.g., “I deleted a forked doc file”) |
 
 ## Quick Reference
 

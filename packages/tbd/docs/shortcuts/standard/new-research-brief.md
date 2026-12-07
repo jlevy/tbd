@@ -3,6 +3,8 @@ title: New Research Doc
 description: Create a research document for investigating a topic or technology
 category: documentation
 author: Joshua Levy (github.com/jlevy) with LLM assistance
+examples:
+  - Research this topic
 ---
 We track work as beads using tbd.
 Run `tbd prime` for more on using tbd and current status.
