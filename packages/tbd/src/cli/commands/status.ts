@@ -27,9 +27,12 @@ import {
   type IntegrationCheck,
 } from '../lib/sections.js';
 import { readConfig, findTbdRoot } from '../../file/config.js';
+import { readEffectiveFormat } from '../../file/common-dir-layout.js';
 import { resolveSharedTbdPaths, FORK_DIR } from '../../lib/paths.js';
 import { readForkManifest } from '../../file/fork-manifest.js';
 import { computeForkDriftSummary, type ForkDriftSummary } from '../../file/doc-fork.js';
+import { identityFor } from '../lib/acting-identity.js';
+import { readEffectiveGrants } from '../../lib/policy-grants.js';
 import {
   getClaudePaths,
   getAgentsMdPath,
@@ -39,7 +42,10 @@ import {
   AGENTS_MD_DISPLAY,
   AGENTS_SKILL_DISPLAY,
   CODEX_HOOKS_DISPLAY,
+  ANTIGRAVITY_HOOKS_DISPLAY,
+  GEMINI_SETTINGS_DISPLAY,
 } from '../../lib/integration-paths.js';
+import { hasAntigravityHooksInstalled, hasGeminiHooksInstalled } from '../lib/harness-hooks.js';
 import {
   git,
   getCurrentBranch,
@@ -70,6 +76,20 @@ interface StatusData {
   sync_branch: string | null;
   remote: string | null;
   display_prefix: string | null;
+  format: string | null;
+  checkout_format: string | null;
+  identity: {
+    name: string;
+    harness: string;
+    model?: string;
+    source: string;
+  } | null;
+  policies_summary: {
+    status: 'ok' | 'missing' | 'malformed' | 'unknown-version' | 'unresolved';
+    answered: number;
+    unanswered: number;
+    source: string | null;
+  } | null;
   worktree_path: string | null;
   worktree_healthy: boolean | null;
   worktree_status: WorktreeStatus | null;
@@ -86,6 +106,10 @@ interface StatusData {
     codex_path: string;
     codex_hooks: boolean;
     codex_hooks_path: string;
+    antigravity_hooks: boolean;
+    antigravity_hooks_path: string;
+    gemini_hooks: boolean;
+    gemini_hooks_path: string;
   };
 }
 
@@ -116,6 +140,10 @@ class StatusHandler extends BaseCommand {
       sync_branch: null,
       remote: null,
       display_prefix: null,
+      format: null,
+      checkout_format: null,
+      identity: null,
+      policies_summary: null,
       worktree_path: null,
       worktree_healthy: null,
       worktree_status: null,
@@ -130,6 +158,10 @@ class StatusHandler extends BaseCommand {
         codex_path: AGENTS_MD_DISPLAY,
         codex_hooks: false,
         codex_hooks_path: CODEX_HOOKS_DISPLAY,
+        antigravity_hooks: false,
+        antigravity_hooks_path: ANTIGRAVITY_HOOKS_DISPLAY,
+        gemini_hooks: false,
+        gemini_hooks_path: GEMINI_SETTINGS_DISPLAY,
       },
     };
 
@@ -227,6 +259,10 @@ class StatusHandler extends BaseCommand {
       codex_path: AGENTS_MD_DISPLAY,
       codex_hooks: false,
       codex_hooks_path: CODEX_HOOKS_DISPLAY,
+      antigravity_hooks: false,
+      antigravity_hooks_path: ANTIGRAVITY_HOOKS_DISPLAY,
+      gemini_hooks: false,
+      gemini_hooks_path: GEMINI_SETTINGS_DISPLAY,
     };
 
     // Check the portable Agent Skill (.agents/skills, primary surface)
@@ -270,22 +306,66 @@ class StatusHandler extends BaseCommand {
       // Not installed
     }
 
+    // Check Antigravity hooks (.agents/hooks.json) and opt-in Gemini CLI hooks (.gemini/settings.json)
+    result.antigravity_hooks = await hasAntigravityHooksInstalled(projectRoot);
+    result.gemini_hooks = await hasGeminiHooksInstalled(projectRoot);
+
     return result;
   }
 
   private async loadPostInitInfo(cwd: string, data: StatusData): Promise<void> {
-    // Load config
+    const sharedPaths = await resolveSharedTbdPaths(cwd);
+
+    // Load config and effective repository format
     try {
       const config = await readConfig(cwd);
       data.sync_branch = config.sync.branch;
       data.remote = config.sync.remote;
       data.display_prefix = config.display.id_prefix;
+      try {
+        const effectiveFormat = await readEffectiveFormat(sharedPaths.sharedLayoutPath, config);
+        data.format = effectiveFormat;
+        data.checkout_format = effectiveFormat !== config.tbd_format ? config.tbd_format : null;
+      } catch {
+        data.format = config.tbd_format;
+        data.checkout_format = null;
+      }
     } catch {
       // Config read failed
     }
 
+    // Acting agent identity (best-effort)
+    try {
+      const identity = await identityFor(cwd);
+      data.identity = {
+        name: identity.name,
+        harness: identity.harness,
+        ...(identity.model ? { model: identity.model } : {}),
+        source: identity.source,
+      };
+    } catch {
+      // Identity check failed
+    }
+
+    // Effective policy grants summary (best-effort)
+    try {
+      const effective = await readEffectiveGrants(cwd);
+      const answered = effective.policies.filter((p) => p.answered).length;
+      const unanswered = effective.policies.length - answered;
+      const status: NonNullable<StatusData['policies_summary']>['status'] =
+        effective.source?.kind === 'unresolved' ? 'unresolved' : effective.parse.status;
+      const source =
+        effective.source?.kind === 'remote-tracking' || effective.source?.kind === 'local'
+          ? effective.source.branch
+          : effective.source?.kind === 'head'
+            ? 'HEAD'
+            : null;
+      data.policies_summary = { status, answered, unanswered, source };
+    } catch {
+      // Policy check failed
+    }
+
     // Check worktree health
-    const sharedPaths = await resolveSharedTbdPaths(cwd);
     const worktreeHealth = await checkWorktreeHealth(cwd, data.sync_branch ?? undefined);
     data.worktree_path = sharedPaths.sharedWorktreePath;
     data.worktree_healthy = worktreeHealth.valid;
@@ -329,11 +409,32 @@ class StatusHandler extends BaseCommand {
     }
 
     // CONFIG section (shared with doctor)
+    let policiesText: string | null = null;
+    if (data.policies_summary) {
+      const { status, answered, unanswered, source } = data.policies_summary;
+      if (status === 'unresolved') {
+        policiesText = `${answered} answered, ${unanswered} unanswered (default branch unresolved; run tbd policy show)`;
+      } else if (status === 'malformed') {
+        policiesText = `${answered} answered, ${unanswered} unanswered (malformed; run tbd doctor)`;
+      } else if (status === 'unknown-version') {
+        policiesText = `${answered} answered, ${unanswered} unanswered (unsupported version; upgrade tbd)`;
+      } else {
+        policiesText =
+          `${answered} answered, ${unanswered} unanswered` + (source ? ` (${source})` : '');
+      }
+    }
+    const identityText = data.identity
+      ? `${data.identity.name} (${data.identity.harness}, via ${data.identity.source})`
+      : null;
     renderConfigSection(
       {
         syncBranch: data.sync_branch,
         remote: data.remote,
         displayPrefix: data.display_prefix,
+        format: data.format,
+        checkoutFormat: data.checkout_format,
+        identity: identityText,
+        policies: policiesText,
       },
       colors,
     );
@@ -361,6 +462,20 @@ class StatusHandler extends BaseCommand {
         installed: data.integrations.codex_hooks,
         path: data.integrations.codex_hooks_path,
       },
+      {
+        name: 'Antigravity hooks',
+        installed: data.integrations.antigravity_hooks,
+        path: data.integrations.antigravity_hooks_path,
+      },
+      ...(data.integrations.gemini_hooks
+        ? [
+            {
+              name: 'Gemini CLI hooks',
+              installed: true,
+              path: data.integrations.gemini_hooks_path,
+            },
+          ]
+        : []),
     ];
     const hasMissingIntegrations = renderIntegrationsSection(integrationChecks, colors);
 

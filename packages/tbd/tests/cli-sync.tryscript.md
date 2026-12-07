@@ -74,6 +74,7 @@ Sync now also syncs docs first (local operation), then issues.
 ```console
 $ tbd sync
 ✓ Synced docs: [..]
+Syncing docs... done ([..])
 ✗ Push failed: fatal: 'origin' does not appear to be a git repository
   2 commit(s) not pushed to remote.
 
@@ -144,6 +145,7 @@ $ git -C $(git rev-parse --path-format=absolute --git-common-dir)/tbd/data-sync-
 ```console
 $ tbd sync
 ✓ Docs up to date
+Syncing docs... done ([..])
 ✗ Push failed: fatal: 'origin' does not appear to be a git repository
   3 commit(s) not pushed to remote.
 
@@ -259,6 +261,7 @@ Note: Without a remote configured, sync commits locally but shows a push failure
 ```console
 $ tbd sync
 ✓ Docs up to date
+Syncing docs... done ([..])
 ✗ Push failed: fatal: 'origin' does not appear to be a git repository
   4 commit(s) not pushed to remote.
 
@@ -280,6 +283,7 @@ Note: Without a remote, sync shows push failure message each time.
 ```console
 $ tbd sync
 ✓ Docs up to date
+Syncing docs... done ([..])
 ✗ Push failed: fatal: 'origin' does not appear to be a git repository
   4 commit(s) not pushed to remote.
 
@@ -293,6 +297,7 @@ $ tbd sync
 ```console
 $ tbd sync
 ✓ Docs up to date
+Syncing docs... done ([..])
 ✗ Push failed: fatal: 'origin' does not appear to be a git repository
   4 commit(s) not pushed to remote.
 
@@ -375,8 +380,9 @@ Sync first syncs docs, then issues.
 Head -3 captures doc sync + worktree repair.
 
 ```console
-$ tbd sync 2>&1 | sed -n '1,3p'
+$ tbd sync 2>&1 | sed -n '1,4p'
 ✓ Docs up to date
+Syncing docs... done ([..])
 ✓ Worktree repaired successfully
 ✗ Push failed: [..]
 ? 0

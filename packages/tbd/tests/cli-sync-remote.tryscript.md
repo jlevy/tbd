@@ -54,7 +54,9 @@ $ git ls-remote origin tbd-sync | wc -l | tr -d ' '
 ```console
 $ tbd sync
 ✓ [..]
+Syncing docs... done ([..])
 ✓ [..]
+Syncing issues (fetch/merge/push)... done ([..])
 ? 0
 ```
 
@@ -73,7 +75,9 @@ $ tbd create "Test issue A" --type=task
 ```console
 $ tbd sync
 ✓ [..]
+Syncing docs... done ([..])
 ✓ [..]
+Syncing issues (fetch/merge/push)... done ([..])
 ? 0
 ```
 
@@ -101,7 +105,9 @@ $ tbd create "Test issue C" --type=feature
 ```console
 $ tbd sync
 ✓ [..]
+Syncing docs... done ([..])
 ✓ [..]
+Syncing issues (fetch/merge/push)... done ([..])
 ? 0
 ```
 
@@ -119,6 +125,7 @@ $ git -C $(git rev-parse --path-format=absolute --git-common-dir)/tbd/data-sync-
 ```console
 $ tbd sync --push
 ✓ [..]
+Syncing issues (push)... done ([..])
 ? 0
 ```
 
@@ -127,6 +134,7 @@ $ tbd sync --push
 ```console
 $ tbd sync --pull
 ✓ [..]
+Syncing issues (pull)... done ([..])
 ? 0
 ```
 
@@ -197,6 +205,7 @@ It must NOT contain the main branch commit message.
 ```console
 $ tbd sync --debug 2>&1
 ✓ Docs up to date
+Syncing docs... done ([..])
 [debug] Committed 2 file(s) to sync branch
 [debug] Behind remote by 0 commit(s)
 [debug] Ahead of remote by 1 commit(s)
@@ -207,6 +216,7 @@ $ tbd sync --debug 2>&1
 [debug]    .tbd/data-sync/mappings/ids.yml [..]
 [debug]    2 files changed, [..]
 ✓ Synced: sent [..]
+Syncing issues (fetch/merge/push)... done ([..])
 ? 0
 ```
 

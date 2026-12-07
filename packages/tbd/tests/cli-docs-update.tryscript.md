@@ -81,7 +81,7 @@ $ tbd docs update
 ```console
 $ tbd docs update --merge
 Updated 1 forked doc(s):
-  ✓ python-rules: wrote merged content with conflict markers; resolve them, then it returns to 'customized'
+  ✓ python-rules: wrote merged content with conflict markers; resolve them, then run 'tbd docs update' to clear conflict state
 ? 0
 ```
 

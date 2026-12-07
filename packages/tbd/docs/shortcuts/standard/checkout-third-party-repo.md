@@ -3,6 +3,8 @@ title: Checkout Third-Party Repo
 description: Get source code for libraries and third-party repos using git. Essential for reliable source code review. Prefer this to web searches or fetching of web pages from github.com as it is far more effective (github.com blocks web scraping from main website).
 category: research
 author: Joshua Levy (github.com/jlevy) with LLM assistance
+examples:
+  - "Check out this library’s source"
 ---
 Clone a third-party library or tool’s repository locally to review its source code.
 

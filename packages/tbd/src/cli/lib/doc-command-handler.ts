@@ -9,7 +9,6 @@ import type { Command } from 'commander';
 import pc from 'picocolors';
 
 import { BaseCommand } from './base-command.js';
-import { shouldUseInteractiveOutput } from './context.js';
 import { GUIDELINES_AGENT_HEADER } from './doc-prompts.js';
 import { CLIError, requireInit } from './errors.js';
 import { DocCache, SCORE_PREFIX_MATCH, type CachedDoc } from '../../file/doc-cache.js';
@@ -20,7 +19,7 @@ import { FORK_DIR } from '../../lib/paths.js';
 import { relative } from 'node:path';
 import { truncate } from '../../lib/truncate.js';
 import { formatDocSize } from '../../lib/format-utils.js';
-import { getTerminalWidth, renderMarkdownWithFrontmatter, paginateOutput } from './output.js';
+import { getTerminalWidth, outputDocumentContent } from './output.js';
 
 /**
  * Configuration for a doc command handler.
@@ -362,27 +361,7 @@ export abstract class DocCommandHandler extends BaseCommand {
    * Handles YAML frontmatter properly by rendering it separately with YAML syntax highlighting.
    */
   protected async outputDocContent(content: string): Promise<void> {
-    const header = this.getAgentHeader();
-
-    // Use interactive formatting (colors, pagination) only for TTY
-    if (shouldUseInteractiveOutput(this.ctx)) {
-      // Render content with proper frontmatter handling (YAML gets syntax highlighting)
-      let output = await renderMarkdownWithFrontmatter(content, this.ctx.color);
-
-      // Prepend header if present (after rendering so it doesn't interfere with frontmatter)
-      if (header) {
-        output = header + '\n\n' + output;
-      }
-
-      await paginateOutput(output, true);
-    } else {
-      // Plain text output - prepend header to raw content
-      let output = content;
-      if (header) {
-        output = header + '\n\n' + output;
-      }
-      console.log(output);
-    }
+    await outputDocumentContent(this.ctx, content, this.getAgentHeader());
   }
 
   /**

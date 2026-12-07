@@ -10,7 +10,7 @@ import { marked } from 'marked';
 import { spawn } from 'node:child_process';
 
 import type { CommandContext, ColorOption } from './context.js';
-import { shouldColorize } from './context.js';
+import { isInteractiveTerminal, shouldColorize, shouldUseInteractiveOutput } from './context.js';
 import { PAGINATION_LINE_THRESHOLD } from '../../lib/settings.js';
 import { STATUS_ICONS } from '../../lib/status-icons.js';
 import { TBD_INSTALL_COMMAND } from '../../lib/install-advice.js';
@@ -297,11 +297,28 @@ export async function renderMarkdownWithFrontmatter(
 }
 
 /**
+ * Whether an explicit `PAGER` value disables paging (empty string or `cat`).
+ */
+function isDisabledPager(pager: string | undefined): boolean {
+  if (pager === undefined) {
+    return false;
+  }
+  const trimmed = pager.trim();
+  if (trimmed.length === 0) {
+    return true;
+  }
+  const cmd = trimmed.split(/\s+/)[0] ?? '';
+  const base = cmd.split(/[\\/]/).pop()?.toLowerCase() ?? '';
+  return base === 'cat' || base === 'cat.exe';
+}
+
+/**
  * Output content with pagination if it exceeds threshold and TTY is interactive.
  * Uses PAGER env var or falls back to 'less -R' (supports colors).
  *
- * When output is piped or not a TTY, outputs directly without pagination.
- * This ensures agents and scripts get clean output.
+ * When output is piped, non-interactive (dumb terminal, CI, or agent harness),
+ * or PAGER is empty / `cat`, outputs directly without spawning a pager.
+ * Synchronous or asynchronous spawn failures fall back to `console.log`.
  *
  * @param content - Content to output
  * @param hasColors - If true, content has ANSI colors (use -R flag for less)
@@ -310,43 +327,89 @@ export async function renderMarkdownWithFrontmatter(
 export async function paginateOutput(content: string, hasColors = false): Promise<void> {
   const lines = content.split('\n').length;
 
-  // Don't paginate short content or non-TTY
-  if (lines < PAGINATION_LINE_THRESHOLD || !process.stdout.isTTY) {
+  // Don't paginate short content, non-interactive terminals, or no-op pagers
+  if (
+    lines < PAGINATION_LINE_THRESHOLD ||
+    !isInteractiveTerminal(process.stdout) ||
+    isDisabledPager(process.env.PAGER)
+  ) {
     console.log(content);
     return;
   }
 
-  const pager = process.env.PAGER ?? (hasColors ? 'less -R' : 'less');
-  const [cmd, ...args] = pager.split(' ');
+  const pager = (process.env.PAGER ?? (hasColors ? 'less -R' : 'less')).trim();
+  const [cmd, ...args] = pager.split(/\s+/);
+  if (!cmd) {
+    console.log(content);
+    return;
+  }
 
   return new Promise((resolve) => {
-    const child = spawn(cmd!, args, {
-      stdio: ['pipe', 'inherit', 'inherit'],
-    });
-
-    // Handle EPIPE error when user quits pager (e.g., pressing 'q' in less).
-    // This is expected behavior - the pager closes stdin when the user exits early.
-    child.stdin.on('error', (err: NodeJS.ErrnoException) => {
-      if (err.code === 'EPIPE') {
-        // User quit the pager early - this is fine, not an error
-        return;
+    let settled = false;
+    const finish = (): void => {
+      if (!settled) {
+        settled = true;
+        resolve();
       }
-      // For other errors, log only in debug scenarios
-      // (but don't throw - let the process exit cleanly)
-    });
+    };
+    const fallback = (): void => {
+      if (!settled) {
+        settled = true;
+        console.log(content);
+        resolve();
+      }
+    };
 
-    child.stdin.write(content);
-    child.stdin.end();
+    try {
+      const child = spawn(cmd, args, {
+        stdio: ['pipe', 'inherit', 'inherit'],
+      });
 
-    child.on('close', () => {
-      resolve();
-    });
-    child.on('error', () => {
-      // Fall back to direct output if pager fails (e.g., less not installed)
-      console.log(content);
-      resolve();
-    });
+      // Handle EPIPE error when user quits pager (e.g., pressing 'q' in less).
+      // This is expected behavior - the pager closes stdin when the user exits early.
+      child.stdin.on('error', (err: NodeJS.ErrnoException) => {
+        if (err.code === 'EPIPE') {
+          // User quit the pager early - this is fine, not an error
+          return;
+        }
+        // For other errors, log only in debug scenarios
+        // (but don't throw - let the process exit cleanly)
+      });
+
+      child.on('close', finish);
+      child.on('error', fallback);
+
+      child.stdin.write(content);
+      child.stdin.end();
+    } catch {
+      // Synchronous spawn failure (e.g., EPERM under macOS Seatbelt / Node 24)
+      fallback();
+    }
   });
+}
+
+/**
+ * Output markdown document content using interactive formatting and pagination
+ * for human terminals, or clean plain text for pipes and agent harnesses.
+ */
+export async function outputDocumentContent(
+  ctx: CommandContext,
+  content: string,
+  header?: string,
+): Promise<void> {
+  if (shouldUseInteractiveOutput(ctx)) {
+    let output = await renderMarkdownWithFrontmatter(content, ctx.color);
+    if (header) {
+      output = header + '\n\n' + output;
+    }
+    await paginateOutput(output, true);
+  } else {
+    let output = content;
+    if (header) {
+      output = header + '\n\n' + output;
+    }
+    console.log(output);
+  }
 }
 
 /**
@@ -573,8 +636,8 @@ export class OutputManager {
    * Returns no-op in JSON/quiet mode or non-TTY.
    */
   spinner(message: string): Spinner {
-    // Never show spinners in JSON mode, quiet mode, or non-TTY
-    if (this.ctx.json || this.ctx.quiet || !process.stderr.isTTY) {
+    // Never show spinners in JSON mode, quiet mode, or non-interactive terminals
+    if (this.ctx.json || this.ctx.quiet || !isInteractiveTerminal(process.stderr)) {
       return noopSpinner;
     }
 

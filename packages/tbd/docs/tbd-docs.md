@@ -1484,8 +1484,9 @@ tbd status --json                           # JSON output
 ```
 
 For an initialized repository, text output shows repository and Git information, the
-configured sync branch and remote, installed agent surfaces, hidden-worktree health,
-named workspaces, and forked-doc drift when applicable.
+configured sync branch and remote, effective format version, resolved acting identity,
+effective policy grants summary, installed agent surfaces, hidden-worktree health, named
+workspaces, and forked-doc drift when applicable.
 It does not show issue counts; use `tbd stats` for those.
 Before initialization, it also detects `.beads/` and counts its JSONL records when
 readable. `--json` returns the same orientation fields as one object.
@@ -1510,6 +1511,7 @@ Called automatically by Claude Code hooks.
 
 ```bash
 tbd prime                                   # Output workflow context
+tbd prime --status                          # Output compact repo/policy/surface summary only
 tbd prime --export                          # Output default (ignores PRIME.md)
 ```
 
@@ -1517,6 +1519,8 @@ Behavior:
 - If the repository is not initialized, prints setup instructions and exits 0
 - Custom output: create `.tbd/PRIME.md` to override default content
 - `--brief` emits an abbreviated orientation
+- `--status` emits only the compact status summary (format, identity, policies,
+  surfaces)
 
 ### setup surfaces
 

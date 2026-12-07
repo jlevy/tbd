@@ -503,8 +503,8 @@ describe('tbd-format', () => {
       return integrationFormatNumber(found);
     }
 
-    it('is at f101 in the integration series while the repository format stays f08', () => {
-      expect(AGENT_INTEGRATION_FORMAT).toBe('f101');
+    it('is at f102 in the integration series while the repository format stays f08', () => {
+      expect(AGENT_INTEGRATION_FORMAT).toBe('f102');
       expect(CURRENT_FORMAT).toBe('f08');
     });
 

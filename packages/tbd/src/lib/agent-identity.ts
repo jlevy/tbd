@@ -33,6 +33,7 @@
  * unnameable agent is still better recorded than a bead claimed by nobody.
  */
 
+import { createHash } from 'node:crypto';
 import { hostname, userInfo } from 'node:os';
 
 import { generateInternalId, extractUlidFromInternalId } from './ids.js';
@@ -41,6 +42,8 @@ import { generateInternalId, extractUlidFromInternalId } from './ids.js';
 export const AGENT_ID_PREFIX = 'agid';
 
 const AGENT_ID_PATTERN = new RegExp(`^${AGENT_ID_PREFIX}-[0-9a-z]{26}$`);
+const CROCKFORD_BASE32 = '0123456789abcdefghjkmnpqrstvwxyz';
+const KNOWN_HARNESSES = ['claude-code', 'antigravity', 'cursor', 'codex', 'gemini-cli'] as const;
 
 /**
  * Mint a new agent id.
@@ -58,6 +61,15 @@ export function isAgentId(value: string): boolean {
 }
 
 /**
+ * Parse a boolean-style environment flag (such as `ANTIGRAVITY_AGENT` or `GEMINI_CLI`),
+ * rejecting empty, whitespace-only, `'0'`, and `'false'` values.
+ */
+export function isTruthyEnvFlag(value: string | undefined): boolean {
+  const normalized = value?.trim().toLowerCase();
+  return Boolean(normalized) && normalized !== '0' && normalized !== 'false';
+}
+
+/**
  * Detect the coding-agent harness from the environment.
  *
  * Deliberately env-var based even though the agent-identity research argues hook stdin
@@ -67,16 +79,19 @@ export function isAgentId(value: string): boolean {
  * equivalent, which is exactly why this degrades to `unknown` rather than guessing.
  */
 export function detectHarness(env: NodeJS.ProcessEnv = process.env): string {
-  if (env.CLAUDECODE === '1' || env.CLAUDE_CODE_ENTRYPOINT) {
+  if (env.CLAUDECODE === '1' || Boolean(env.CLAUDE_CODE_ENTRYPOINT?.trim())) {
     return 'claude-code';
   }
-  if (env.CURSOR_PROJECT_DIR || env.CURSOR_VERSION) {
+  if (isTruthyEnvFlag(env.ANTIGRAVITY_AGENT) || Boolean(antigravityConversationId(env))) {
+    return 'antigravity';
+  }
+  if (Boolean(env.CURSOR_PROJECT_DIR?.trim()) || Boolean(env.CURSOR_VERSION?.trim())) {
     return 'cursor';
   }
-  if (env.CODEX_HOME || env.CODEX_SESSION_ID) {
+  if (Boolean(env.CODEX_HOME?.trim()) || Boolean(env.CODEX_SESSION_ID?.trim())) {
     return 'codex';
   }
-  if (env.GEMINI_CLI || env.GEMINI_API_KEY) {
+  if (isTruthyEnvFlag(env.GEMINI_CLI)) {
     return 'gemini-cli';
   }
   return 'unknown';
@@ -90,7 +105,90 @@ export function detectHarness(env: NodeJS.ProcessEnv = process.env): string {
  * otherwise rather than inferred.
  */
 export function detectModel(env: NodeJS.ProcessEnv = process.env): string | undefined {
-  return env.TBD_AGENT_MODEL ?? env.ANTHROPIC_MODEL ?? env.CODEX_MODEL ?? undefined;
+  return (
+    env.TBD_AGENT_MODEL ?? env.ANTHROPIC_MODEL ?? env.CODEX_MODEL ?? env.GEMINI_MODEL ?? undefined
+  );
+}
+
+/**
+ * Normalize an Antigravity conversation ID from the environment, or undefined if unset.
+ */
+export function antigravityConversationId(
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  const id = env.ANTIGRAVITY_CONVERSATION_ID?.trim();
+  return id && id.length > 0 ? id : undefined;
+}
+
+/**
+ * Derive a deterministic 8-character lowercase hex tag for a conversation ID.
+ */
+export function conversationShortTag(conversationId: string): string {
+  return createHash('sha256')
+    .update(conversationId.trim().toLowerCase(), 'utf8')
+    .digest('hex')
+    .slice(0, 8);
+}
+
+/**
+ * Derive a deterministic, idempotent `agid-<26-char>` agent ID for a conversation-scoped
+ * session so repeated `tbd whoami --ensure-id` calls in the same conversation return the
+ * same ID without mutating the shared `.tbd/state.yml` slot.
+ */
+export function deriveConversationAgentId(conversationId: string): string {
+  const digest = createHash('sha256')
+    .update(`antigravity-conversation:${conversationId.trim().toLowerCase()}`, 'utf8')
+    .digest();
+  let chars = '';
+  let buffer = 0;
+  let bits = 0;
+  for (const byte of digest) {
+    buffer = (buffer << 8) | byte;
+    bits += 8;
+    while (bits >= 5 && chars.length < 26) {
+      bits -= 5;
+      chars += CROCKFORD_BASE32[(buffer >> bits) & 0x1f]!;
+    }
+    if (chars.length === 26) {
+      break;
+    }
+  }
+  return `${AGENT_ID_PREFIX}-${chars}`;
+}
+
+/**
+ * Extract the harness prefix from a derived session name (`<harness>@...` or
+ * `<harness>-<8hex>@...`), or undefined for custom operator-chosen names.
+ */
+export function extractSessionHarnessPrefix(sessionName: string | undefined): string | undefined {
+  if (!sessionName) {
+    return undefined;
+  }
+  const normalized = slugifyAgentName(sessionName);
+  for (const known of KNOWN_HARNESSES) {
+    if (
+      normalized.startsWith(`${known}@`) ||
+      new RegExp(`^${known}-[0-9a-f]{8}@`).test(normalized)
+    ) {
+      return known;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Whether a cached `.tbd/state.yml` session name belongs to a different concrete harness
+ * than the one currently running.
+ */
+export function isMismatchedSessionHarness(
+  sessionName: string | undefined,
+  liveHarness: string,
+): boolean {
+  if (liveHarness === 'unknown') {
+    return false;
+  }
+  const cachedHarness = extractSessionHarnessPrefix(sessionName);
+  return cachedHarness !== undefined && cachedHarness !== liveHarness;
 }
 
 /** Where a resolved identity came from, so `tbd whoami` can explain itself. */
@@ -146,6 +244,12 @@ export function derivedAgentName(env: NodeJS.ProcessEnv = process.env): string {
       host = 'unknown';
     }
   }
+  if (harness === 'antigravity') {
+    const convId = antigravityConversationId(env);
+    if (convId) {
+      return slugifyAgentName(`antigravity-${conversationShortTag(convId)}@${host}`);
+    }
+  }
   return slugifyAgentName(`${harness}@${host}`);
 }
 
@@ -173,8 +277,23 @@ export function resolveAgentIdentity(options: {
     return { name: slugifyAgentName(fromEnv), harness, model, source: 'env' };
   }
 
+  // Concurrent Antigravity conversations share a checkout and `.tbd/state.yml`, so each
+  // conversation gets its own deterministic name (`antigravity-<8hex>@<host>`) and ID
+  // (`agid-<26char>`) and never inherits another conversation's or harness's cached entry.
+  const convId = harness === 'antigravity' ? antigravityConversationId(env) : undefined;
+  if (convId) {
+    return {
+      name: derivedAgentName(env),
+      id: deriveConversationAgentId(convId),
+      harness,
+      model,
+      source: 'derived',
+    };
+  }
+
   const sessionName = options.session?.agent_name?.trim();
-  if (sessionName) {
+  const sessionMatchesHarness = !isMismatchedSessionHarness(sessionName, harness);
+  if (sessionName && sessionMatchesHarness) {
     return {
       name: slugifyAgentName(sessionName),
       id: options.session?.agent_id,
@@ -186,7 +305,7 @@ export function resolveAgentIdentity(options: {
 
   return {
     name: derivedAgentName(env),
-    id: options.session?.agent_id,
+    id: sessionMatchesHarness ? options.session?.agent_id : undefined,
     harness,
     model,
     source: 'derived',

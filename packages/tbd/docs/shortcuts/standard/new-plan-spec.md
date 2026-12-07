@@ -3,6 +3,9 @@ title: New Plan Spec
 description: Create a new feature planning specification document
 category: planning
 author: Joshua Levy (github.com/jlevy) with LLM assistance
+examples:
+  - Plan a new feature
+  - Create a spec
 ---
 We track work as beads using tbd.
 Run `tbd prime` for more on using tbd and current status.

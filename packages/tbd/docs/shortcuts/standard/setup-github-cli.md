@@ -3,6 +3,9 @@ title: Setup GitHub CLI
 description: Ensure GitHub CLI (gh) is installed and working
 category: session
 author: Joshua Levy (github.com/jlevy) with LLM assistance
+examples:
+  - Set up gh CLI
+  - GitHub is blocked in proxy
 ---
 The GitHub CLI (`gh`) is required for PR and issue operations.
 

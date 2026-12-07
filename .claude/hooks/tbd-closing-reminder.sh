@@ -69,7 +69,7 @@ const GIT_VALUE_OPTIONS = new Set([
 const GIT_TERMINAL_OPTIONS = new Set(["-h", "-v", "--help", "--list-cmds", "--version"]);
 const SHELL_VALUE_OPTIONS = new Set(["+O", "+o", "-O", "-o", "--init-file", "--rcfile"]);
 const MAX_NESTING = 4;
-const TEXT_PUSH = /(?:^|[\n;&|(){}])\s*git\s+push(?:\s|$)/u;
+const TEXT_PUSH = /(?:^|[\r\n;&|(){}])[ \t]*git[ \t]+push(?:\s|$)/u;
 
 function tokenize(command) {
   const tokens = [];
@@ -120,7 +120,7 @@ function shellScript(words) {
     const word = words[i];
     if (word === "--") return sawC && i + 1 < words.length ? words[i + 1] : "";
     if (SHELL_VALUE_OPTIONS.has(word)) i++;
-    else if (/^-[A-Za-z]*c[A-Za-z]*$/u.test(word)) sawC = true;
+    else if (/^-[A-Za-z]+$/u.test(word) && word.includes("c")) sawC = true;
     else if (!/^[-+]/u.test(word)) return sawC ? word : "";
   }
   return "";

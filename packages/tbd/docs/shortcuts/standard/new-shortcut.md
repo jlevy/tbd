@@ -22,6 +22,8 @@ title: [Title]
 description: [One line for --list output]
 category: [category]
 author: Joshua Levy (github.com/jlevy) with LLM assistance
+examples: # Optional sample user requests rendered in SKILL.md's directory
+  - [Example user request]
 ---
 [Concise instructions. Focus on what's specific to this task.
 Skip obvious steps the agent would figure out.

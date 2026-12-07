@@ -351,6 +351,55 @@ describe('prime command', { timeout: subprocessTestTimeout() }, () => {
       expect(noArgsResult.stdout).toContain('IMPORTANT:');
       expect(noArgsResult.stdout).toContain('tbd prime');
       expect(noArgsResult.stdout).toContain('Getting Started:');
+
+      // Subcommand help omits the root Getting Started epilog
+      const subHelp = runTbd(['list', '--help']);
+      expect(subHelp.status).toBe(0);
+      expect(subHelp.stdout).not.toContain('Getting Started:');
+    });
+
+    it('tbd prime --status outputs dynamic status, effective format, identity, and policy grants without skill body', async () => {
+      await writeAgentsMd(agentsMdWithGrants([{ name: 'subagents', value: 'granted' }]));
+      const result = runTbd(['prime', '--status']);
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toContain('=== INSTALLATION ===');
+      expect(result.stdout).toContain('=== PROJECT STATUS ===');
+      expect(result.stdout).toContain('Format: f08');
+      expect(result.stdout).toContain('Identity:');
+      expect(result.stdout).toContain('=== AGENT POLICY GRANTS ===');
+      expect(result.stdout).toContain('subagents: granted');
+      expect(result.stdout).not.toContain('## CRITICAL: Session Closing Protocol');
+      expect(result.stdout).not.toContain('## Core Workflow');
+    });
+
+    it('tbd status reports effective format when common-dir layout is ahead of checkout config (f09 layout, f08 config)', async () => {
+      // Activate f09 in this clone (updates both config and shared layout), then lower
+      // only the checkout config back to f08 to simulate an older branch in an f09 clone.
+      const act = runTbd(['config', 'activate-format', 'f09']);
+      expect(act.status, act.stderr).toBe(0);
+      const cfgPath = join(tempDir, '.tbd', 'config.yml');
+      const { readFile } = await import('node:fs/promises');
+      const rawCfg = await readFile(cfgPath, 'utf-8');
+      await writeFile(cfgPath, rawCfg.replace(/tbd_format:\s*f09/, 'tbd_format: f08'));
+
+      const jsonRes = runTbd(['status', '--json']);
+      expect(jsonRes.status, jsonRes.stderr).toBe(0);
+      const parsed = JSON.parse(jsonRes.stdout) as {
+        format: string | null;
+        checkout_format: string | null;
+        identity: { name: string; harness: string } | null;
+        policies_summary: { answered: number; unanswered: number } | null;
+      };
+      expect(parsed.format).toBe('f09');
+      expect(parsed.checkout_format).toBe('f08');
+      expect(parsed.identity).not.toBeNull();
+      expect(parsed.policies_summary).not.toBeNull();
+
+      const textRes = runTbd(['status']);
+      expect(textRes.status, textRes.stderr).toBe(0);
+      expect(textRes.stdout).toContain('Format: f09 (checkout config: f08)');
+      expect(textRes.stdout).toContain('Identity:');
+      expect(textRes.stdout).toContain('Policies:');
     });
   });
 

@@ -453,13 +453,23 @@ describe('integration file formats', () => {
       expect(committed).toBe(composed);
     });
 
-    it('has valid Agent Skills frontmatter', async () => {
+    it('has valid portable Agent Skills frontmatter without Claude-only allowed-tools', async () => {
       const committed = await readDoc(distSkillPath);
       const frontmatter = parseFrontmatter(committed);
       expect(frontmatter).not.toBeNull();
       expect(frontmatter).toContain('name:');
       expect(frontmatter).toContain('description:');
-      expect(frontmatter).toContain('allowed-tools: Bash(tbd:*) Read Write');
+      expect(frontmatter).not.toContain('allowed-tools:');
+
+      const claudeComposed = await readDoc(join(docsDir, 'SKILL-claude.md'));
+      const claudeFrontmatter = parseFrontmatter(claudeComposed);
+      expect(claudeFrontmatter).toContain('allowed-tools: Bash(tbd:*) Read Write');
+
+      // Portable and Claude headers must stay in lockstep aside from Claude-only allowed-tools.
+      const portableHeader = await readDoc(join(docsDir, 'install', 'portable-header.md'));
+      const claudeHeader = await readDoc(join(docsDir, 'install', 'claude-header.md'));
+      const claudeWithoutAllowedTools = claudeHeader.replace(/^allowed-tools:.*\r?\n/mu, '');
+      expect(portableHeader).toBe(claudeWithoutAllowedTools);
     });
   });
 

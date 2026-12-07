@@ -3,6 +3,10 @@ title: Stacked PRs
 description: When to use formal GitHub PR stacks, how they align with beads, and how to link and verify them with gh stack; chained branch bases alone do not count
 category: git
 author: Joshua Levy (github.com/jlevy) with LLM assistance
+examples:
+  - Create a stacked PR
+  - Stack this
+  - Create dependent PRs
 ---
 A **stack** is an ordered chain of branches on a trunk, where each branch has one PR
 based on the branch below it and the PRs are linked as a formal stack on GitHub.

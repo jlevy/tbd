@@ -28,22 +28,39 @@ import { formatDisplayId } from '../../lib/ids.js';
 import { now } from '../../utils/time-utils.js';
 import { withDataSyncContext } from '../lib/data-context.js';
 import { resolveIssueId } from '../lib/id-suggestions.js';
-import { generateAgentId } from '../../lib/agent-identity.js';
+import {
+  antigravityConversationId,
+  deriveConversationAgentId,
+  generateAgentId,
+  isMismatchedSessionHarness,
+} from '../../lib/agent-identity.js';
 import { identityFor } from '../lib/acting-identity.js';
 
-class WhoamiHandler extends BaseCommand {
-  async run(options: { as?: string; ensureId?: boolean }): Promise<void> {
-    const tbdRoot = await requireInit();
-
-    await this.execute(async () => {
-      let identity = await identityFor(tbdRoot, options.as);
-
-      // `--ensure-id` is the session-start path: mint once per working directory and
-      // remember it, so every later invocation reports the same agent rather than a
-      // fresh one. Idempotent by design, because SessionStart fires again on resume,
-      // clear, and compact.
-      if (options.ensureId && !identity.id) {
-        const state = await readLocalState(tbdRoot);
+/**
+ * Resolve and (when safe) persist the acting session identity for `tbd whoami --ensure-id`
+ * and `tbd hook session-start`. Conversation-scoped Antigravity sessions derive a
+ * deterministic ID without mutating `.tbd/state.yml`, and cross-harness sessions never
+ * reuse or overwrite a cached entry belonging to another harness.
+ */
+export async function ensureSessionIdentity(
+  tbdRoot: string,
+  explicitAs?: string,
+  stdinConversationId?: string,
+) {
+  let identity = await identityFor(tbdRoot, explicitAs);
+  if (!identity.id) {
+    const convId =
+      antigravityConversationId() ??
+      (stdinConversationId?.trim() ? stdinConversationId.trim() : undefined);
+    if (convId) {
+      identity = { ...identity, id: deriveConversationAgentId(convId) };
+    } else if (identity.source === 'flag' || identity.source === 'env') {
+      identity = { ...identity, id: generateAgentId() };
+    } else {
+      const state = await readLocalState(tbdRoot);
+      if (isMismatchedSessionHarness(state.agent_name, identity.harness)) {
+        identity = { ...identity, id: generateAgentId() };
+      } else {
         const agentId = state.agent_id ?? generateAgentId();
         await writeLocalState(tbdRoot, {
           ...state,
@@ -52,6 +69,19 @@ class WhoamiHandler extends BaseCommand {
         });
         identity = { ...identity, id: agentId };
       }
+    }
+  }
+  return identity;
+}
+
+class WhoamiHandler extends BaseCommand {
+  async run(options: { as?: string; ensureId?: boolean }): Promise<void> {
+    const tbdRoot = await requireInit();
+
+    await this.execute(async () => {
+      const identity = options.ensureId
+        ? await ensureSessionIdentity(tbdRoot, options.as)
+        : await identityFor(tbdRoot, options.as);
 
       this.output.data(
         {

@@ -7,7 +7,7 @@
  */
 
 import { Command } from 'commander';
-import { access, mkdir, readdir, readFile, rm, stat, unlink } from 'node:fs/promises';
+import { access, mkdir, readdir, readFile, realpath, rm, stat, unlink } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -49,12 +49,20 @@ import {
   AGENTS_MD_REL,
   AGENTS_SKILL_REL,
   CODEX_HOOKS_REL,
+  ANTIGRAVITY_HOOKS_REL,
+  GEMINI_SETTINGS_REL,
   AGENT_INTEGRATION_FORMAT,
   TIER_AGENTS_DISPLAY,
   type TierAgentPlatform,
 } from '../../lib/integration-paths.js';
+import { inspectAntigravityHooksSurface, inspectGeminiHooksSurface } from '../lib/harness-hooks.js';
 import { validateIssueId, extractUlidFromInternalId, formatDisplayId } from '../../lib/ids.js';
-import { isDirOnPath, npmGlobalBinDir, readNpmGlobalPrefix } from '../../lib/npm-global-bin.js';
+import {
+  findShadowedTbdBinDir,
+  isDirOnPath,
+  npmGlobalBinDir,
+  readNpmGlobalPrefix,
+} from '../../lib/npm-global-bin.js';
 import { isAgentId } from '../../lib/agent-identity.js';
 import { KNOWN_STATE_TYPES, CONVENTIONAL_STATE_NAMES } from '../../integrations/linear/mapping.js';
 import { findHierarchyProblems } from '../../lib/issue-hierarchy.js';
@@ -83,6 +91,7 @@ import {
 import {
   CommonDirLayoutError,
   isLayoutUpgradeable,
+  isLikelyInCheckoutGitSandbox,
   readEffectiveFormat,
   readCommonDirLayout,
   recoverCommonDirLayoutFormat,
@@ -690,26 +699,51 @@ export function classifyNpmGlobalBin(
   prefix: string | null,
   pathValue: string | undefined,
   platform: NodeJS.Platform,
+  activeBinDir?: string,
+  activeRealPath?: string,
+  prefixRealPath?: string,
 ): DiagnosticResult {
   if (prefix === null) {
     return { name: 'npm global bin', status: 'ok', message: 'npm not available' };
   }
 
   const binDir = npmGlobalBinDir(prefix, platform);
-  if (isDirOnPath(binDir, pathValue, platform)) {
-    return { name: 'npm global bin', status: 'ok', path: binDir };
+  if (!isDirOnPath(binDir, pathValue, platform)) {
+    return {
+      name: 'npm global bin',
+      status: 'warn',
+      message: 'not on PATH',
+      path: binDir,
+      suggestion:
+        'Installing tbd with `npm install -g` will succeed but leave tbd unresolvable. ' +
+        `Add ${binDir} to PATH, or point npm at a directory already on it: ` +
+        'npm config set prefix <dir>',
+    };
   }
 
-  return {
-    name: 'npm global bin',
-    status: 'warn',
-    message: 'not on PATH',
-    path: binDir,
-    suggestion:
-      'Installing tbd with `npm install -g` will succeed but leave tbd unresolvable. ' +
-      `Add ${binDir} to PATH, or point npm at a directory already on it: ` +
-      'npm config set prefix <dir>',
-  };
+  const shadowedDir = findShadowedTbdBinDir({
+    npmPrefix: prefix,
+    npmPrefixRealPath: prefixRealPath,
+    npmBinDir: binDir,
+    activeBinDir,
+    activeRealPath,
+    pathValue,
+    platform,
+  });
+  if (shadowedDir) {
+    return {
+      name: 'npm global bin',
+      status: 'warn',
+      message: `active tbd in ${shadowedDir} differs from npm global bin ${binDir}`,
+      path: shadowedDir,
+      suggestion:
+        `Running \`npm install -g get-tbd\` writes to ${binDir}, which will not upgrade ` +
+        `the shadowed tbd in ${shadowedDir}. Run \`which -a tbd\`, upgrade with matching ` +
+        '`--prefix`, or remove the shadowed install so `tbd --version` reflects the upgrade.',
+    };
+  }
+
+  return { name: 'npm global bin', status: 'ok', path: binDir };
 }
 
 /**
@@ -821,6 +855,10 @@ export interface LockWritabilityProbe {
   sharedTbdDir: string;
   gitCommonDir: string;
   projectRoot: string;
+  /** Whether the workspace root itself is writable when an in-checkout `.git/` fails with EPERM. */
+  workspaceWritable?: boolean;
+  /** Process environment checked for sandboxed agent harness markers. */
+  env?: NodeJS.ProcessEnv;
 }
 
 /**
@@ -843,6 +881,10 @@ export function buildLockWritabilityFinding(params: LockWritabilityProbe): Diagn
 
   if (code === 'EPERM' || code === 'EACCES') {
     const outsideProject = isCommonDirOutsideProject(gitCommonDir, projectRoot);
+    const inCheckoutSandbox = isLikelyInCheckoutGitSandbox(code, outsideProject, {
+      workspaceWritable: params.workspaceWritable,
+      env: params.env,
+    });
     const details = [
       `Cannot create the shared data-sync lock (${code}): ${sharedLockPath}`,
       'Read-only commands work, but every write command (create, update, sync) needs',
@@ -854,11 +896,20 @@ export function buildLockWritabilityFinding(params: LockWritabilityProbe): Diagn
         `${sharedTbdDir} lives in the Git common dir (${gitCommonDir}) outside it —`,
         'a common situation in agent sandboxes such as Codex worktrees.',
       );
+    } else if (inCheckoutSandbox) {
+      details.push(
+        `The shared tbd state under ${sharedTbdDir} failed with EPERM while the workspace`,
+        'is writable or an agent harness is active — one likely cause is an agent sandbox',
+        'protecting .git/ (alongside filesystem permissions or ACLs).',
+      );
     }
     const suggestion = outsideProject
       ? `Grant write access to ${sharedTbdDir} (in an agent sandbox such as Codex, add it ` +
         `to the writable roots), or re-run the write command with sandbox escalation.`
-      : `Ensure ${sharedTbdDir} is writable by this user (check filesystem permissions).`;
+      : inCheckoutSandbox
+        ? `Re-run bead write or sync commands with elevated/unsandboxed execution, allowlist ` +
+          `${sharedTbdDir}, or check filesystem permissions/ACLs.`
+        : `Ensure ${sharedTbdDir} is writable by this user (check filesystem permissions).`;
     return {
       name: 'Shared lock writability',
       status: 'error',
@@ -1234,6 +1285,23 @@ class DoctorHandler extends BaseCommand {
     // Integration 4b: Codex tier agent definitions, a check group like 2b.
     integrationChecks.push(...(await this.checkTierAgents('codex')));
 
+    // Integration 5: Antigravity hooks (default surface)
+    integrationChecks.push(
+      await this.safeCheck('Antigravity hooks', () => this.checkAntigravityHooks()),
+    );
+
+    // Integration 5b: Gemini CLI (opt-in surface; reported only when present)
+    try {
+      integrationChecks.push(...(await this.checkGeminiHooks()));
+    } catch (error) {
+      integrationChecks.push({
+        name: 'Gemini CLI',
+        status: 'error',
+        message: error instanceof Error ? error.message : String(error),
+        path: GEMINI_SETTINGS_REL,
+      });
+    }
+
     // Combine for overall status
     const allChecks = [...healthChecks, ...integrationChecks];
     const allOk = allChecks.every((c) => c.status === 'ok');
@@ -1424,7 +1492,33 @@ class DoctorHandler extends BaseCommand {
   }
 
   private async checkNpmGlobalBin(): Promise<DiagnosticResult> {
-    return classifyNpmGlobalBin(await readNpmGlobalPrefix(), process.env.PATH, process.platform);
+    const argv1 = process.argv[1];
+    const activeBinDir = argv1 ? dirname(argv1) : undefined;
+    let activeRealPath: string | undefined;
+    if (argv1) {
+      try {
+        activeRealPath = await realpath(argv1);
+      } catch {
+        activeRealPath = undefined;
+      }
+    }
+    const prefix = await readNpmGlobalPrefix();
+    let prefixRealPath: string | undefined;
+    if (prefix) {
+      try {
+        prefixRealPath = await realpath(prefix);
+      } catch {
+        prefixRealPath = undefined;
+      }
+    }
+    return classifyNpmGlobalBin(
+      prefix,
+      process.env.PATH,
+      process.platform,
+      activeBinDir,
+      activeRealPath,
+      prefixRealPath,
+    );
   }
 
   private async checkConfig(): Promise<DiagnosticResult> {
@@ -2421,7 +2515,7 @@ class DoctorHandler extends BaseCommand {
     displayPath: string,
     surface: 'portable' | 'claude',
   ): Promise<DiagnosticResult> {
-    const expectedContent = await buildSkillPayload(true, true);
+    const expectedContent = await buildSkillPayload(true, true, surface);
     const inspection = await inspectManagedArtifact({
       path: skillPath,
       expectedContent,
@@ -2511,6 +2605,118 @@ class DoctorHandler extends BaseCommand {
       'codex',
       await inspectCodexHooksSurface(this.cwd),
     );
+  }
+
+  private async checkAntigravityHooks(): Promise<DiagnosticResult> {
+    const inspection = await inspectAntigravityHooksSurface(this.cwd);
+    switch (inspection.state) {
+      case 'current':
+        return {
+          name: 'Antigravity hooks',
+          status: 'ok',
+          message: 'current',
+          path: ANTIGRAVITY_HOOKS_REL,
+        };
+      case 'missing':
+        return {
+          name: 'Antigravity hooks',
+          status: 'warn',
+          message: 'missing',
+          path: ANTIGRAVITY_HOOKS_REL,
+          suggestion: 'Run: tbd setup --auto --surfaces=antigravity',
+        };
+      case 'stale':
+        return {
+          name: 'Antigravity hooks',
+          status: 'warn',
+          message: inspection.message ?? 'outdated',
+          path: ANTIGRAVITY_HOOKS_REL,
+          suggestion: 'Run: tbd setup --auto --surfaces=antigravity',
+        };
+      case 'user-owned':
+        return {
+          name: 'Antigravity hooks',
+          status: 'warn',
+          message: inspection.message ?? 'user-owned configuration',
+          path: ANTIGRAVITY_HOOKS_REL,
+        };
+      case 'too-new':
+        return {
+          name: 'Antigravity hooks',
+          status: 'error',
+          message: inspection.message ?? 'generated by a newer tbd',
+          path: ANTIGRAVITY_HOOKS_REL,
+          suggestion: 'Upgrade tbd to manage this surface',
+        };
+      case 'invalid':
+        return {
+          name: 'Antigravity hooks',
+          status: 'error',
+          message: inspection.message ?? 'invalid configuration',
+          path: ANTIGRAVITY_HOOKS_REL,
+          suggestion:
+            'Repair .agents/hooks.json, then run: tbd setup --auto --surfaces=antigravity',
+        };
+    }
+  }
+
+  private async checkGeminiHooks(): Promise<DiagnosticResult[]> {
+    const inspection = await inspectGeminiHooksSurface(this.cwd);
+    if (inspection.state === 'missing') {
+      // Opt-in surface: silent when not installed.
+      return [];
+    }
+    if (inspection.state === 'current') {
+      return [
+        {
+          name: 'Gemini CLI',
+          status: 'ok',
+          message: 'current',
+          path: GEMINI_SETTINGS_REL,
+        },
+      ];
+    }
+    if (inspection.state === 'stale') {
+      return [
+        {
+          name: 'Gemini CLI',
+          status: 'warn',
+          message: inspection.message ?? 'outdated',
+          path: GEMINI_SETTINGS_REL,
+          suggestion: 'Run: tbd setup --auto --surfaces=gemini',
+        },
+      ];
+    }
+    if (inspection.state === 'user-owned') {
+      return [
+        {
+          name: 'Gemini CLI',
+          status: 'warn',
+          message: inspection.message ?? 'user-owned configuration',
+          path: GEMINI_SETTINGS_REL,
+        },
+      ];
+    }
+    if (inspection.state === 'too-new') {
+      return [
+        {
+          name: 'Gemini CLI',
+          status: 'error',
+          message: inspection.message ?? 'generated by a newer tbd',
+          path: GEMINI_SETTINGS_REL,
+          suggestion: 'Upgrade tbd to manage this surface',
+        },
+      ];
+    }
+    return [
+      {
+        name: 'Gemini CLI',
+        status: 'error',
+        message: inspection.message ?? 'invalid configuration',
+        path: GEMINI_SETTINGS_REL,
+        suggestion: 'Repair .gemini/settings.json, then run: tbd setup --auto --surfaces=gemini',
+      },
+    ];
   }
 
   /**
@@ -2890,6 +3096,16 @@ class DoctorHandler extends BaseCommand {
       code = (error as NodeJS.ErrnoException | undefined)?.code ?? 'UNKNOWN';
     }
 
+    let workspaceWritable: boolean | undefined;
+    if (code === 'EPERM' && !isCommonDirOutsideProject(paths.gitCommonDir, this.cwd)) {
+      try {
+        await access(this.cwd, constants.W_OK);
+        workspaceWritable = true;
+      } catch {
+        workspaceWritable = false;
+      }
+    }
+
     return buildLockWritabilityFinding({
       code,
       sharedLockPath: paths.sharedLockPath,
@@ -2897,6 +3113,8 @@ class DoctorHandler extends BaseCommand {
       sharedTbdDir: paths.sharedTbdDir,
       gitCommonDir: paths.gitCommonDir,
       projectRoot: this.cwd,
+      workspaceWritable,
+      env: process.env,
     });
   }
 

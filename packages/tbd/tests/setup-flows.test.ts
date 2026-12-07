@@ -177,7 +177,7 @@ describe('setup flows', { timeout: subprocessTestTimeout() }, () => {
       expect(integrationStatus.stdout).toContain('tbd shortcut setup-linear');
     });
 
-    it('installs the portable Agent Skill identical to the Claude mirror', async () => {
+    it('installs portable Agent Skill without Claude allowed-tools and Claude mirror with it', async () => {
       initGitRepo();
 
       const result = runTbd(['setup', '--auto', '--prefix=test']);
@@ -188,6 +188,7 @@ describe('setup flows', { timeout: subprocessTestTimeout() }, () => {
 
       const portable = await readFile(portablePath, 'utf-8');
       expect(portable).toContain('name:');
+      expect(portable).not.toContain('allowed-tools:');
       expect(portable).toContain('DO NOT EDIT');
       expect(portable).toContain('viewing beads in a live browser');
       expect(portable).toContain('Show my beads in a browser');
@@ -197,9 +198,26 @@ describe('setup flows', { timeout: subprocessTestTimeout() }, () => {
       expect(portable).toContain('tbd shortcut setup-linear');
       expect(portable).toContain('Add my Linear key');
 
-      // The portable skill and the Claude mirror must carry the same payload.
+      // The Claude mirror keeps Claude-specific allowed-tools while sharing the exact same body.
       const mirror = await readFile(mirrorPath, 'utf-8');
-      expect(portable).toBe(mirror);
+      expect(mirror).toContain('allowed-tools: Bash(tbd:*) Read Write');
+      const stripFm = (s: string) => s.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '');
+      expect(stripFm(portable)).toBe(stripFm(mirror));
+
+      // Repeated setup and doctor both stay clean with split frontmatter.
+      const rerun = runTbd(['setup', '--auto']);
+      expect(rerun.status, rerun.stderr).toBe(0);
+      const doctor = runTbd(['doctor', '--json']);
+      expect(doctor.status, doctor.stderr).toBe(0);
+      const report = JSON.parse(doctor.stdout) as {
+        integrationChecks: { name: string; status: string }[];
+      };
+      expect(report.integrationChecks.find((c) => c.name === 'Portable Agent Skill')?.status).toBe(
+        'ok',
+      );
+      expect(report.integrationChecks.find((c) => c.name === 'Claude Code skill')?.status).toBe(
+        'ok',
+      );
     });
 
     it('refuses to overwrite a generated skill written by a newer tbd', async () => {
@@ -431,7 +449,7 @@ describe('setup flows', { timeout: subprocessTestTimeout() }, () => {
   });
 
   describe('--surfaces selector', () => {
-    it('default (no --surfaces) installs all six surfaces', async () => {
+    it('default (no --surfaces) installs all seven default surfaces (without opt-in gemini)', async () => {
       initGitRepo();
 
       const result = runTbd(['setup', '--auto', '--prefix=test']);
@@ -443,6 +461,8 @@ describe('setup flows', { timeout: subprocessTestTimeout() }, () => {
       await access(join(tempDir, '.claude/agents/tbd-strong.md'));
       await access(join(tempDir, '.codex/hooks.json'));
       await access(join(tempDir, '.codex/agents/tbd-strong.toml'));
+      await access(join(tempDir, '.agents/hooks.json'));
+      await expect(access(join(tempDir, '.gemini/settings.json'))).rejects.toThrow();
     });
 
     it('--surfaces=portable keeps formal stack guidance without AGENTS.md', async () => {

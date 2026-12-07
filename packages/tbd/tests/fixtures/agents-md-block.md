@@ -1,4 +1,4 @@
-<!-- BEGIN TBD INTEGRATION format=f101 surface=agents-md -->
+<!-- BEGIN TBD INTEGRATION format=f102 surface=agents-md -->
 ## tbd
 
 This repository uses **tbd** for git-native issue tracking (beads), spec-driven
@@ -6,7 +6,8 @@ planning, and on-demand engineering guidelines.
 As the agent, you operate tbd on the user’s behalf: translate their requests into tbd
 actions rather than telling them to run commands.
 
-- Run `tbd prime` to load current project state and the full tbd workflow.
+- Run `tbd prime` to load current project state and the full tbd workflow (or
+  `tbd prime --status` if the tbd skill is already loaded).
 - Run `tbd skill` for the complete reusable tbd skill instructions.
 - Run `tbd shortcut --list` and `tbd guidelines --list` for on-demand resources.
 - Before a GitHub mutation, a merge, or a delegation to sub-agents, check the project’s

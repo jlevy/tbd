@@ -3,6 +3,9 @@ title: Review Code
 description: Comprehensive code review for uncommitted changes, branch work, or GitHub PRs
 category: review
 author: Joshua Levy (github.com/jlevy) with LLM assistance
+examples:
+  - Review this code
+  - Code review
 ---
 This is the **core code review** shortcut.
 It performs a comprehensive review of code changes using all general and
@@ -32,8 +35,9 @@ When the PR is one layer of a stack, the PR diff shows only that layer’s chang
 because the PR’s base is the branch below it rather than the trunk.
 That narrow diff is the correct review scope, not a sign the change is incomplete.
 
-For **GitHub PR** reviews with follow-up actions (commenting, CI checks), use
-`tbd shortcut review-github-pr` instead—it wraps this shortcut and adds GitHub workflow.
+For **GitHub PR** reviews with follow-up actions (publishing a formal PR review, CI
+checks), use `tbd shortcut review-github-pr` instead—it wraps this shortcut and adds
+GitHub workflow.
 
 ## Saving a Review Document
 

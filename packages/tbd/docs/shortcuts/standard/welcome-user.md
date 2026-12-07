@@ -3,6 +3,9 @@ title: Welcome User
 description: Welcome message for users after tbd installation or setup
 category: session
 author: Joshua Levy (github.com/jlevy) with LLM assistance
+examples:
+  - "What is tbd?"
+  - Help me get started
 ---
 Welcome the user with the message below.
 This applies whether this is a new installation or the user is joining an existing

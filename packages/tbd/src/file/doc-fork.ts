@@ -183,12 +183,15 @@ export interface UnforkDocResult {
   fileRemoved: boolean;
 }
 
-/**
- * Remove a fork and fall back to upstream. Refuses to discard local customizations
- * (file differs from its base) unless `force` is set. Cleans up a `missing` entry
- * (file already deleted) without complaint.
- */
-export async function unforkDoc(params: UnforkDocParams): Promise<UnforkDocResult> {
+interface ValidatedUnfork {
+  entryKind: ForkEntry['kind'];
+  absPath: string;
+  relPath: string;
+  fileRemoved: boolean;
+  manifest: ForkManifest;
+}
+
+async function validateUnforkDoc(params: UnforkDocParams): Promise<ValidatedUnfork> {
   const { tbdRoot, forkDir, manifest, name, kind, force } = params;
   const entry = findFork(manifest, name, kind);
   if (!entry) {
@@ -207,12 +210,39 @@ export async function unforkDoc(params: UnforkDocParams): Promise<UnforkDocResul
         `${name} has local customizations (differs from its base)`,
       );
     }
-    await rm(absPath, { force: true });
     fileRemoved = true;
   }
 
-  await removeBaseContent(tbdRoot, entryKind, name);
-  return { manifest: removeFork(manifest, name, entryKind), relPath, fileRemoved };
+  return {
+    entryKind,
+    absPath,
+    relPath,
+    fileRemoved,
+    manifest: removeFork(manifest, name, entryKind),
+  };
+}
+
+/**
+ * Validate an unfork without deleting any files or base snapshots.
+ * Mirrors {@link unforkDoc} checks (`not-forked` and `customized` without `force`).
+ */
+export async function previewUnforkDoc(params: UnforkDocParams): Promise<UnforkDocResult> {
+  const { manifest, relPath, fileRemoved } = await validateUnforkDoc(params);
+  return { manifest, relPath, fileRemoved };
+}
+
+/**
+ * Remove a fork and fall back to upstream. Refuses to discard local customizations
+ * (file differs from its base) unless `force` is set. Cleans up a `missing` entry
+ * (file already deleted) without complaint.
+ */
+export async function unforkDoc(params: UnforkDocParams): Promise<UnforkDocResult> {
+  const { entryKind, absPath, relPath, fileRemoved, manifest } = await validateUnforkDoc(params);
+  if (fileRemoved) {
+    await rm(absPath, { force: true });
+  }
+  await removeBaseContent(params.tbdRoot, entryKind, params.name);
+  return { manifest, relPath, fileRemoved };
 }
 
 /**

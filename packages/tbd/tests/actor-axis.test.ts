@@ -225,3 +225,87 @@ describe('readiness follows the acting axis', () => {
     expect(tbd(['ready', '--json'])).toContain(paused);
   });
 });
+
+describe('Antigravity conversation identity isolation and whoami --ensure-id (A3, B5)', () => {
+  it('isolates interleaved Antigravity conversations on tbd start without polluting shared state.yml', () => {
+    // Seed a Claude Code session in `.tbd/state.yml`.
+    const claudeWhoami = JSON.parse(
+      tbd(['whoami', '--ensure-id', '--json'], {
+        CLAUDECODE: '1',
+        ANTIGRAVITY_AGENT: '',
+        ANTIGRAVITY_CONVERSATION_ID: '',
+        TBD_AGENT: '',
+      }),
+    ) as { name: string; id: string; harness: string };
+    expect(claudeWhoami.harness).toBe('claude-code');
+    expect(claudeWhoami.id).toMatch(/^agid-/);
+
+    const envA = {
+      CLAUDECODE: '',
+      CLAUDE_CODE_ENTRYPOINT: '',
+      ANTIGRAVITY_AGENT: '1',
+      ANTIGRAVITY_CONVERSATION_ID: 'conv-alpha-111',
+      TBD_AGENT: '',
+    };
+    const envB = {
+      CLAUDECODE: '',
+      CLAUDE_CODE_ENTRYPOINT: '',
+      ANTIGRAVITY_AGENT: '1',
+      ANTIGRAVITY_CONVERSATION_ID: 'conv-beta-222',
+      TBD_AGENT: '',
+    };
+
+    const whoA1 = JSON.parse(tbd(['whoami', '--ensure-id', '--json'], envA)) as {
+      name: string;
+      id: string;
+      harness: string;
+    };
+    const whoA2 = JSON.parse(tbd(['whoami', '--ensure-id', '--json'], envA)) as {
+      name: string;
+      id: string;
+      harness: string;
+    };
+    const whoB = JSON.parse(tbd(['whoami', '--ensure-id', '--json'], envB)) as {
+      name: string;
+      id: string;
+      harness: string;
+    };
+
+    expect(whoA1.harness).toBe('antigravity');
+    expect(whoA1.name).toMatch(/^antigravity-[0-9a-f]{8}@/);
+    expect(whoA1).toEqual(whoA2);
+    expect(whoB.name).not.toBe(whoA1.name);
+    expect(whoB.id).not.toBe(whoA1.id);
+    expect(whoA1.id).not.toBe(claudeWhoami.id);
+
+    // Interleaved claims: conversation B sees conversation A's live claim instead of "already yours".
+    const id = create('Concurrent Antigravity claim');
+    expect(startJson(id, [], envA)).toEqual({
+      claimed: [id],
+      skipped: [],
+      delegate: whoA1.name,
+    });
+    expect(startJson(id, [], envA)).toEqual({
+      claimed: [],
+      skipped: [{ id, reason: 'already yours' }],
+      delegate: whoA1.name,
+    });
+    expect(startJson(id, [], envB)).toEqual({
+      claimed: [],
+      skipped: [{ id, reason: `already claimed by ${whoA1.name}` }],
+      delegate: whoB.name,
+    });
+
+    // Claude Code's cached session in `.tbd/state.yml` remained intact.
+    const claudeAfter = JSON.parse(
+      tbd(['whoami', '--json'], {
+        CLAUDECODE: '1',
+        ANTIGRAVITY_AGENT: '',
+        ANTIGRAVITY_CONVERSATION_ID: '',
+        TBD_AGENT: '',
+      }),
+    ) as { name: string; id: string; harness: string };
+    expect(claudeAfter.id).toBe(claudeWhoami.id);
+    expect(claudeAfter.name).toBe(claudeWhoami.name);
+  });
+});

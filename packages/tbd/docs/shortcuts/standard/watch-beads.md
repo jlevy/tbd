@@ -3,6 +3,8 @@ title: Watch Beads
 description: Wake an agent when selected remote bead state changes
 category: workflow
 author: Joshua Levy (github.com/jlevy) with LLM assistance
+examples:
+  - Wait for bead updates from another agent
 ---
 Use `tbd watch` when an agent or shell process should block until committed bead state
 changes. This shortcut covers the recipes.

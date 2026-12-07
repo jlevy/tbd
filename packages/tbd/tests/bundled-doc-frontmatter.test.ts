@@ -59,6 +59,15 @@ describe('bundled doc frontmatter', () => {
         if (!text('description')) {
           problems.push(`${name}: no description`);
         }
+        if (data.examples !== undefined) {
+          if (
+            !Array.isArray(data.examples) ||
+            data.examples.length === 0 ||
+            !data.examples.every((ex) => typeof ex === 'string' && ex.trim().length > 0)
+          ) {
+            problems.push(`${name}: examples must be a non-empty string[]`);
+          }
+        }
       } catch (error) {
         problems.push(`${name}: ${(error as Error).message.split('\n')[0]}`);
       }

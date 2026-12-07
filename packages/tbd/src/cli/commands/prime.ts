@@ -19,12 +19,25 @@ import { findTbdRoot, readConfig, hasSeenWelcome, markWelcomeSeen } from '../../
 import { stripFrontmatter } from '../../utils/markdown-utils.js';
 import { VERSION } from '../lib/version.js';
 import { InvalidDecisionDataError, listIssues } from '../../file/storage.js';
-import { DEFAULT_SHORTCUT_PATHS, DEFAULT_GUIDELINES_PATHS } from '../../lib/paths.js';
-import { getClaudePaths } from '../../lib/integration-paths.js';
+import {
+  DEFAULT_SHORTCUT_PATHS,
+  DEFAULT_GUIDELINES_PATHS,
+  resolveSharedTbdPaths,
+} from '../../lib/paths.js';
+import { readEffectiveFormat } from '../../file/common-dir-layout.js';
+import { identityFor } from '../lib/acting-identity.js';
+import { getClaudePaths, getCodexPaths } from '../../lib/integration-paths.js';
+import { hasAntigravityHooksInstalled, hasGeminiHooksInstalled } from '../lib/harness-hooks.js';
+import { assertSafeManagedArtifactTarget } from '../lib/managed-artifact.js';
 import type { Issue } from '../../lib/types.js';
 import { blockerReleases } from '../../lib/issue-selection.js';
 import { isUndecided } from '../../lib/issue-stats.js';
-import { DocCache, generateShortcutDirectory } from '../../file/doc-cache.js';
+import {
+  DocCache,
+  extractShortcutDirectory,
+  generateShortcutDirectory,
+  stripShortcutDirectory,
+} from '../../file/doc-cache.js';
 import { loadDataContext } from '../lib/data-context.js';
 import {
   describeGrantStamp,
@@ -37,30 +50,34 @@ import {
   type PolicyStatus,
 } from '../../lib/policy-grants.js';
 
+export type SkillSurface = 'portable' | 'claude';
+
 export interface PrimeOptions {
   export?: boolean;
   brief?: boolean;
+  status?: boolean;
 }
 
 /**
- * Get the path to the bundled SKILL.md file.
+ * Get the path to the bundled SKILL.md file for the requested surface.
  */
-function getSkillPath(): string {
+function getSkillPath(surface: SkillSurface = 'portable'): string {
   const __filename = fileURLToPath(import.meta.url);
   const __dirname = dirname(__filename);
   // When bundled, runs from dist/bin.mjs or dist/cli.mjs
-  // Docs are at dist/docs/SKILL.md (same level as the bundle)
-  return join(__dirname, 'docs', 'SKILL.md');
+  // Docs are at dist/docs/SKILL.md (portable) and dist/docs/SKILL-claude.md (Claude Code)
+  const filename = surface === 'claude' ? 'SKILL-claude.md' : 'SKILL.md';
+  return join(__dirname, 'docs', filename);
 }
 
 /**
  * Load the skill content from the bundled SKILL.md file with fallbacks.
  * This is exported for use by setup.ts for skill installation.
  */
-export async function loadSkillContent(): Promise<string> {
-  // Try bundled location first (dist/docs/SKILL.md)
+export async function loadSkillContent(surface: SkillSurface = 'portable'): Promise<string> {
+  // Try bundled location first (dist/docs/SKILL.md or dist/docs/SKILL-claude.md)
   try {
-    return await readFile(getSkillPath(), 'utf-8');
+    return await readFile(getSkillPath(surface), 'utf-8');
   } catch {
     // Fallback: compose from source files during development
   }
@@ -72,7 +89,8 @@ export async function loadSkillContent(): Promise<string> {
     const __dirname = dirname(__filename);
     // From packages/tbd/src/cli/commands/ go to packages/tbd/docs/
     const docsDir = join(__dirname, '..', '..', '..', 'docs');
-    const headerPath = join(docsDir, 'install', 'claude-header.md');
+    const headerFile = surface === 'claude' ? 'claude-header.md' : 'portable-header.md';
+    const headerPath = join(docsDir, 'install', headerFile);
     const skillPath = join(docsDir, 'shortcuts', 'system', 'skill-baseline.md');
 
     const header = await readFile(headerPath, 'utf-8');
@@ -87,15 +105,20 @@ export async function loadSkillContent(): Promise<string> {
 }
 
 /**
+ * Format raw bundled SKILL.md content for `tbd prime` (LF-normalized, frontmatter
+ * and bundled directory stripped, heading adjusted).
+ */
+function formatPrimeContent(rawSkill: string): string {
+  const content = stripShortcutDirectory(stripFrontmatter(rawSkill.replace(/\r\n?/gu, '\n')));
+  return content.replace(/^# tbd Workflow\b/, '# tbd Workflow Context');
+}
+
+/**
  * Load the prime content from the bundled SKILL.md file with fallbacks.
  * Strips frontmatter and adjusts the header for prime output.
  */
 export async function loadPrimeContent(): Promise<string> {
-  const skillContent = await loadSkillContent();
-  const content = stripFrontmatter(skillContent);
-
-  // Replace header for prime output context
-  return content.replace(/^# tbd Workflow\b/, '# tbd Workflow Context');
+  return formatPrimeContent(await loadSkillContent());
 }
 
 /**
@@ -332,6 +355,12 @@ class PrimeHandler extends BaseCommand {
       console.log('');
     }
 
+    // Status-only mode: dynamic status + policy grants without repeating the skill body
+    if (options.status) {
+      await this.renderDynamicStatus(tbdRoot);
+      return;
+    }
+
     // Brief mode: dynamic status + abbreviated skill content
     if (options.brief) {
       await this.renderBriefOrientation(tbdRoot);
@@ -371,10 +400,10 @@ class PrimeHandler extends BaseCommand {
     console.log(`${colors.success('✓')} tbd installed (v${VERSION})`);
     console.log(`${colors.success('✓')} Initialized in this repo`);
 
-    // Check if hooks are installed
-    const hooksInstalled = await this.checkHooksInstalled(tbdRoot);
-    if (hooksInstalled) {
-      console.log(`${colors.success('✓')} Hooks installed`);
+    // Check if hooks are installed across supported agent harnesses
+    const installedHooks = await this.detectInstalledHookSurfaces(tbdRoot);
+    if (installedHooks.length > 0) {
+      console.log(`${colors.success('✓')} Hooks installed (${installedHooks.join(', ')})`);
     } else {
       console.log(`${colors.dim('✗')} Hooks not installed (run: tbd setup --auto)`);
     }
@@ -390,8 +419,25 @@ class PrimeHandler extends BaseCommand {
     try {
       const config = await readConfig(tbdRoot);
       console.log(`Repository: ${config.display.id_prefix || 'unknown'}`);
+      try {
+        const sharedPaths = await resolveSharedTbdPaths(tbdRoot);
+        const effectiveFormat = await readEffectiveFormat(sharedPaths.sharedLayoutPath, config);
+        const formatSuffix =
+          effectiveFormat !== config.tbd_format ? ` (checkout config: ${config.tbd_format})` : '';
+        console.log(`Format: ${effectiveFormat}${formatSuffix}`);
+      } catch {
+        console.log(`Format: ${config.tbd_format}`);
+      }
     } catch {
       console.log('Repository: unknown');
+    }
+
+    // Acting agent identity
+    try {
+      const identity = await identityFor(tbdRoot);
+      console.log(`Identity: ${identity.name} (${identity.harness}, via ${identity.source})`);
+    } catch {
+      // Non-critical
     }
 
     // Get issue stats
@@ -447,11 +493,11 @@ class PrimeHandler extends BaseCommand {
       await this.renderWelcomeBanner(tbdRoot);
     }
 
-    // Full skill content
-    const primeContent = await loadPrimeContent();
-
-    // Shortcut directory
-    const shortcutDir = await this.getShortcutDirectory(tbdRoot);
+    // Full skill content + live repo directory (falling back to bundled directory if cache is empty)
+    const rawSkill = await loadSkillContent();
+    const primeContent = formatPrimeContent(rawSkill);
+    const shortcutDir =
+      (await this.getShortcutDirectory(tbdRoot)) ?? extractShortcutDirectory(rawSkill);
 
     // Build the full markdown content
     let markdownContent = primeContent;
@@ -533,16 +579,54 @@ class PrimeHandler extends BaseCommand {
   }
 
   /**
-   * Check if Claude Code hooks are installed in project-local .claude/settings.json.
+   * Detect which supported coding-agent hook surfaces are installed in this repository.
    */
-  private async checkHooksInstalled(projectRoot: string): Promise<boolean> {
+  private async detectInstalledHookSurfaces(projectRoot: string): Promise<string[]> {
+    const installed: string[] = [];
+
+    // Claude Code (.claude/settings.json)
     const { settings } = getClaudePaths(projectRoot);
     try {
+      await assertSafeManagedArtifactTarget(settings, {
+        projectRoot,
+        allowMissing: false,
+        operation: 'inspect',
+      });
       const content = await readFile(settings, 'utf-8');
-      return content.includes('tbd');
+      if (content.includes('tbd')) {
+        installed.push('Claude Code');
+      }
     } catch {
-      return false;
+      // Not installed or unsafe symlink
     }
+
+    // Codex (.codex/hooks.json)
+    const { hooks: codexHooks } = getCodexPaths(projectRoot);
+    try {
+      await assertSafeManagedArtifactTarget(codexHooks, {
+        projectRoot,
+        allowMissing: false,
+        operation: 'inspect',
+      });
+      const content = await readFile(codexHooks, 'utf-8');
+      if (content.includes('tbd')) {
+        installed.push('Codex');
+      }
+    } catch {
+      // Not installed or unsafe symlink
+    }
+
+    // Antigravity (.agents/hooks.json)
+    if (await hasAntigravityHooksInstalled(projectRoot)) {
+      installed.push('Antigravity');
+    }
+
+    // Gemini CLI (.gemini/settings.json)
+    if (await hasGeminiHooksInstalled(projectRoot)) {
+      installed.push('Gemini CLI');
+    }
+
+    return installed;
   }
 
   /**
@@ -654,10 +738,35 @@ export async function runPrime(command: Command, options: PrimeOptions = {}): Pr
   await handler.run(options);
 }
 
+/**
+ * Capture plain, non-colored `tbd prime` output as a string (used by `tbd hook session-start`
+ * to embed clean UTF-8 text inside harness JSON envelopes without ANSI escape codes).
+ */
+export async function collectPrimeOutput(options: PrimeOptions = {}): Promise<string> {
+  const synthetic = new Command('prime').option('--color <when>', '', 'never');
+  synthetic.setOptionValue('color', 'never');
+  const handler = new PrimeHandler(synthetic);
+  const lines: string[] = [];
+  const originalLog = console.log;
+  console.log = (...args: unknown[]) => {
+    lines.push(args.map((arg) => String(arg)).join(' '));
+  };
+  try {
+    await handler.run(options);
+  } finally {
+    console.log = originalLog;
+  }
+  return lines.join('\n').trimEnd();
+}
+
 export const primeCommand = new Command('prime')
   .description('Show full orientation with workflow context')
   .option('--export', 'Output default content (ignores PRIME.md override)')
   .option('--brief', 'Output abbreviated orientation (~35 lines) for constrained contexts')
+  .option(
+    '--status',
+    'Output dynamic project status, identity, and policy grants without repeating the skill body',
+  )
   .action(async (options: PrimeOptions, command) => {
     await runPrime(command, options);
   });

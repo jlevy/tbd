@@ -54,6 +54,7 @@ import { guidelinesCommand } from './commands/guidelines.js';
 import { templateCommand } from './commands/template.js';
 import { setupCommand } from './commands/setup.js';
 import { policyCommand } from './commands/policy.js';
+import { hookCommand } from './commands/hook.js';
 import { saveCommand } from './commands/save.js';
 import { workspaceCommand } from './commands/workspace.js';
 import { CLIError } from './lib/errors.js';
@@ -102,6 +103,7 @@ function createProgram(): Command {
   program.addCommand(configCommand);
   program.addCommand(setupCommand);
   program.addCommand(policyCommand);
+  program.addCommand(hookCommand);
 
   program.commandsGroup('Working With Issues:');
 
@@ -198,8 +200,8 @@ function applyColoredHelpToAllCommands(program: Command): void {
   const helpConfig = createColoredHelpConfig(colorOption);
   const epilog = createHelpEpilog(colorOption);
 
-  // Add epilog to main program only - it shows for all help including subcommands
-  program.addHelpText('afterAll', `\n${epilog}`);
+  // Add epilog to root `tbd --help` only (not repeated on every subcommand `--help`)
+  program.addHelpText('after', `\n${epilog}`);
 
   const applyRecursively = (cmd: Command) => {
     cmd.configureHelp(helpConfig);

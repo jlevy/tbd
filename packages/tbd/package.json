@@ -48,7 +48,7 @@
   ],
   "scripts": {
     "prebuild": "node scripts/copy-docs.mjs prebuild",
-    "build": "tsdown && node scripts/stitch-web.mjs && node scripts/copy-docs.mjs postbuild",
+    "build": "tsdown && node scripts/stitch-web.mjs && tsx scripts/copy-docs.mjs postbuild",
     "dev": "tsdown --watch",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.web.json --noEmit",
     "test": "vitest run",

@@ -49,7 +49,9 @@ $ tbd create "Initial Issue" --type=task
 ```console
 $ tbd sync
 ✓ [..]
+Syncing docs... done ([..])
 ✓ [..]
+Syncing issues (fetch/merge/push)... done ([..])
 ? 0
 ```
 
@@ -145,7 +147,9 @@ In sync
 ```console
 $ tbd sync 2>&1
 ✓ [..]
+Syncing docs... done ([..])
 ✓ [..]
+Syncing issues (fetch/merge/push)... done ([..])
 ? 0
 ```
 

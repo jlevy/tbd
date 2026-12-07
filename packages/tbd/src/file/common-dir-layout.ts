@@ -7,6 +7,7 @@ import { dirname, join, sep } from 'node:path';
 import { writeFile } from 'atomically';
 import { parse as parseYaml } from 'yaml';
 
+import { antigravityConversationId, isTruthyEnvFlag } from '../lib/agent-identity.js';
 import type { CommonDirLayout, Config } from '../lib/types.js';
 import { CommonDirLayoutSchema, COMMON_DIR_LAYOUT_FIELD_ORDER } from '../lib/schemas.js';
 import {
@@ -232,26 +233,73 @@ export async function ensureCommonDirLayout(
  * fails here. This is fatal for the command: without the lock we cannot safely
  * mutate shared state. See issue #164.
  */
+export interface SharedLockErrorContext {
+  /** Whether the workspace root itself appears writable despite `.git/tbd` failing with EPERM. */
+  workspaceWritable?: boolean;
+  /** Process environment used to check for sandboxed agent harness markers. */
+  env?: NodeJS.ProcessEnv;
+}
+
+/**
+ * Whether an EPERM failure inside the checkout's `.git/` directory looks like an
+ * agent sandbox protecting `.git/` (such as Antigravity's macOS Seatbelt sandbox).
+ */
+export function isLikelyInCheckoutGitSandbox(
+  code: string,
+  outsideProject: boolean,
+  context?: SharedLockErrorContext,
+): boolean {
+  if (code !== 'EPERM' || outsideProject) {
+    return false;
+  }
+  const env = context?.env;
+  return (
+    Boolean(context?.workspaceWritable) ||
+    isTruthyEnvFlag(env?.ANTIGRAVITY_AGENT) ||
+    Boolean(antigravityConversationId(env))
+  );
+}
+
+/** Best-effort writability check on the workspace root for EPERM diagnostics. */
+async function isWorkspaceRootWritable(projectRoot: string): Promise<boolean> {
+  try {
+    await access(projectRoot, constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export class SharedLockUnwritableError extends Error {
   constructor(
     public readonly code: string,
     paths: SharedTbdPaths,
     projectRoot: string,
+    context?: SharedLockErrorContext,
   ) {
     // Mirror the doctor finding's inside/outside classification so the wording is
-    // accurate in both the agent-sandbox case (common dir outside the checkout)
-    // and a plain filesystem-permission case (common dir inside the checkout).
+    // accurate across worktree sandboxes (common dir outside the checkout),
+    // in-checkout `.git/` sandboxes (e.g. Antigravity Seatbelt), and plain OS permissions.
     const outside = isCommonDirOutsideProject(paths.gitCommonDir, projectRoot);
+    const inCheckoutSandbox = isLikelyInCheckoutGitSandbox(code, outside, context);
     const cause = outside
       ? `The checkout is writable, but the shared tbd state under ${paths.sharedTbdDir} ` +
         `is outside this process's writable area (a common agent-sandbox shape, e.g. Codex ` +
         `worktrees), so write commands cannot proceed.`
-      : `The shared tbd state under ${paths.sharedTbdDir} is not writable by this process, ` +
-        `so write commands cannot proceed.`;
+      : inCheckoutSandbox
+        ? `The shared tbd state under ${paths.sharedTbdDir} is not writable by this process ` +
+          `(${code}), even though the workspace is writable or an agent harness is active — ` +
+          `one likely cause is an agent sandbox protecting .git/ (alongside filesystem permissions/ACLs). ` +
+          `Steady-state read-only commands still work, while bead writes and syncs cannot proceed.`
+        : `The shared tbd state under ${paths.sharedTbdDir} is not writable by this process, ` +
+          `so write commands cannot proceed.`;
     const fix = outside
       ? `Fix: grant write access to ${paths.sharedTbdDir}; in an agent sandbox such as Codex ` +
         `add it to the writable roots, or re-run with sandbox escalation.`
-      : `Fix: ensure ${paths.sharedTbdDir} is writable by this user (check filesystem permissions).`;
+      : inCheckoutSandbox
+        ? `Fix: re-run bead write or sync commands with elevated/unsandboxed execution, allowlist ` +
+          `${paths.sharedTbdDir}, or check filesystem permissions/ACLs.`
+        : `Fix: ensure ${paths.sharedTbdDir} is writable by this user (check filesystem permissions).`;
     super(
       `Cannot acquire the shared tbd data-sync lock (${code}): ${paths.sharedLockPath}\n` +
         `${cause}\n${fix} Run \`tbd doctor\` to confirm the diagnosis.`,
@@ -318,7 +366,12 @@ export async function assertSharedDataSyncLockWritable(tbdRoot: string): Promise
     } catch (error) {
       const code = lockPermissionCode(error);
       if (code) {
-        throw new SharedLockUnwritableError(code, paths, tbdRoot);
+        const workspaceWritable =
+          code === 'EPERM' ? await isWorkspaceRootWritable(tbdRoot) : undefined;
+        throw new SharedLockUnwritableError(code, paths, tbdRoot, {
+          workspaceWritable,
+          env: process.env,
+        });
       }
       const parent = dirname(dir);
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || parent === dir) {
@@ -347,7 +400,12 @@ export async function withSharedDataSyncLock<T>(tbdRoot: string, fn: () => Promi
   } catch (error) {
     const code = lockPermissionCode(error);
     if (code) {
-      throw new SharedLockUnwritableError(code, paths, tbdRoot);
+      const workspaceWritable =
+        code === 'EPERM' ? await isWorkspaceRootWritable(tbdRoot) : undefined;
+      throw new SharedLockUnwritableError(code, paths, tbdRoot, {
+        workspaceWritable,
+        env: process.env,
+      });
     }
     throw error;
   }
@@ -373,7 +431,12 @@ export async function withSharedDataSyncLock<T>(tbdRoot: string, fn: () => Promi
     // data elsewhere (the worktree), so its errors pass through unchanged.
     const code = lockPermissionCode(error);
     if (code && isLockProtocolPath(error, paths.sharedLockPath)) {
-      throw new SharedLockUnwritableError(code, paths, tbdRoot);
+      const workspaceWritable =
+        code === 'EPERM' ? await isWorkspaceRootWritable(tbdRoot) : undefined;
+      throw new SharedLockUnwritableError(code, paths, tbdRoot, {
+        workspaceWritable,
+        env: process.env,
+      });
     }
     throw error;
   }

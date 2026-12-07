@@ -16,6 +16,7 @@ import {
   detectHarness,
   detectModel,
   derivedAgentName,
+  deriveConversationAgentId,
   resolveAgentIdentity,
   AGENT_ID_PREFIX,
 } from '../src/lib/agent-identity.js';
@@ -72,8 +73,21 @@ describe('harness detection', () => {
   });
 
   it('detects the other harnesses from their own markers', () => {
+    expect(detectHarness({ ANTIGRAVITY_AGENT: '1' })).toBe('antigravity');
+    expect(detectHarness({ ANTIGRAVITY_CONVERSATION_ID: 'conv-123' })).toBe('antigravity');
     expect(detectHarness({ CURSOR_PROJECT_DIR: '/x' })).toBe('cursor');
     expect(detectHarness({ CODEX_HOME: '/x' })).toBe('codex');
+    expect(detectHarness({ GEMINI_CLI: '1' })).toBe('gemini-cli');
+  });
+
+  it('does not treat GEMINI_API_KEY alone as Gemini CLI', () => {
+    expect(detectHarness({ GEMINI_API_KEY: 'secret-key' })).toBe('unknown');
+  });
+
+  it('prefers Antigravity over a persistent CODEX_HOME shell variable', () => {
+    expect(detectHarness({ ANTIGRAVITY_AGENT: '1', CODEX_HOME: '/Users/dev/.codex' })).toBe(
+      'antigravity',
+    );
   });
 
   it('reports unknown rather than guessing', () => {
@@ -84,6 +98,7 @@ describe('harness detection', () => {
 
   it('records a model only when the environment offers one', () => {
     expect(detectModel({ ANTHROPIC_MODEL: 'opus' })).toBe('opus');
+    expect(detectModel({ GEMINI_MODEL: 'gemini-pro' })).toBe('gemini-pro');
     expect(detectModel({})).toBeUndefined();
   });
 });
@@ -136,5 +151,73 @@ describe('identity resolution order', () => {
     });
     expect(identity.harness).toBe('claude-code');
     expect(identity.model).toBe('opus');
+  });
+
+  it('ignores a cached session belonging to a different harness', () => {
+    const claudeSession = {
+      agent_id: 'agid-01aaaaaaaaaaaaaaaaaaaaaaaa',
+      agent_name: 'claude-code@dev.local',
+    };
+    const identity = resolveAgentIdentity({
+      session: claudeSession,
+      env: { ANTIGRAVITY_AGENT: '1' },
+    });
+    expect(identity.harness).toBe('antigravity');
+    expect(identity.name.startsWith('antigravity@')).toBe(true);
+    expect(identity.id).toBeUndefined();
+    expect(identity.source).toBe('derived');
+  });
+
+  it('derives distinct deterministic conversation-scoped names and IDs for Antigravity', () => {
+    const claudeSession = {
+      agent_id: 'agid-01aaaaaaaaaaaaaaaaaaaaaaaa',
+      agent_name: 'claude-code@dev.local',
+    };
+    const convA = resolveAgentIdentity({
+      session: claudeSession,
+      env: { ANTIGRAVITY_AGENT: '1', ANTIGRAVITY_CONVERSATION_ID: 'conv-aaa-111' },
+    });
+    const convB = resolveAgentIdentity({
+      session: claudeSession,
+      env: { ANTIGRAVITY_AGENT: '1', ANTIGRAVITY_CONVERSATION_ID: 'conv-bbb-222' },
+    });
+    const convAAgain = resolveAgentIdentity({
+      session: claudeSession,
+      env: { ANTIGRAVITY_AGENT: '1', ANTIGRAVITY_CONVERSATION_ID: 'conv-aaa-111' },
+    });
+
+    expect(convA.name).toMatch(/^antigravity-[0-9a-f]{8}@/);
+    expect(convB.name).toMatch(/^antigravity-[0-9a-f]{8}@/);
+    expect(convA.name).not.toBe(convB.name);
+    expect(convA.name).toBe(convAAgain.name);
+
+    const idA = deriveConversationAgentId('conv-aaa-111');
+    const idB = deriveConversationAgentId('conv-bbb-222');
+    expect(convA.id).toBe(idA);
+    expect(convB.id).toBe(idB);
+    expect(convAAgain.id).toBe(idA);
+    expect(isAgentId(idA)).toBe(true);
+    expect(idA).toBe(deriveConversationAgentId('CONV-AAA-111'));
+    expect(idA).not.toBe(idB);
+  });
+
+  it('ignores falsy harness flags (0/false) and whitespace-only conversation IDs', () => {
+    expect(
+      resolveAgentIdentity({
+        env: { ANTIGRAVITY_AGENT: '0', ANTIGRAVITY_CONVERSATION_ID: '   ', GEMINI_CLI: 'false' },
+      }).harness,
+    ).toBe('unknown');
+    expect(resolveAgentIdentity({ env: { ANTIGRAVITY_AGENT: 'false' } }).harness).toBe('unknown');
+    expect(resolveAgentIdentity({ env: { GEMINI_CLI: '0' } }).harness).toBe('unknown');
+  });
+
+  it('still prioritizes --as and TBD_AGENT over Antigravity conversation identity', () => {
+    const env = {
+      ANTIGRAVITY_AGENT: '1',
+      ANTIGRAVITY_CONVERSATION_ID: 'conv-aaa-111',
+      TBD_AGENT: 'custom-env',
+    };
+    expect(resolveAgentIdentity({ env }).name).toBe('custom-env');
+    expect(resolveAgentIdentity({ as: 'custom-flag', env }).name).toBe('custom-flag');
   });
 });

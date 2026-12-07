@@ -20,7 +20,7 @@ import { readConfig } from '../../file/config.js';
 import { CACHE_SHORTCUT_PATHS, FORK_SHORTCUTS_DIR } from '../../lib/paths.js';
 import { truncate } from '../../lib/truncate.js';
 import { formatDocSize } from '../../lib/format-utils.js';
-import { getTerminalWidth } from '../lib/output.js';
+import { getTerminalWidth, outputDocumentContent } from '../lib/output.js';
 
 interface ShortcutOptions {
   list?: boolean;
@@ -163,8 +163,11 @@ class ShortcutHandler extends BaseCommand {
       this.output.data(found);
       return;
     }
-    console.log(SHORTCUT_AGENT_HEADER + '\n');
-    console.log(found.map((f) => f.content).join('\n\n'));
+    await outputDocumentContent(
+      this.ctx,
+      found.map((f) => f.content).join('\n\n'),
+      SHORTCUT_AGENT_HEADER,
+    );
   }
 
   /**
@@ -361,7 +364,7 @@ class ShortcutHandler extends BaseCommand {
     // Try to find the shortcut-explanation.md
     const explanation = cache.get('shortcut-explanation');
     if (explanation) {
-      console.log(explanation.doc.content);
+      await outputDocumentContent(this.ctx, explanation.doc.content);
     } else {
       // Fallback explanation
       console.log('tbd shortcut - Find and output documentation shortcuts');
@@ -391,8 +394,7 @@ class ShortcutHandler extends BaseCommand {
           content: exactMatch.doc.content,
         });
       } else {
-        console.log(SHORTCUT_AGENT_HEADER + '\n');
-        console.log(exactMatch.doc.content);
+        await outputDocumentContent(this.ctx, exactMatch.doc.content, SHORTCUT_AGENT_HEADER);
       }
       return;
     }
@@ -435,8 +437,7 @@ class ShortcutHandler extends BaseCommand {
         content: best.doc.content,
       });
     } else {
-      console.log(SHORTCUT_AGENT_HEADER + '\n');
-      console.log(best.doc.content);
+      await outputDocumentContent(this.ctx, best.doc.content, SHORTCUT_AGENT_HEADER);
     }
   }
 
@@ -492,7 +493,7 @@ export const shortcutCommand = new Command('shortcut')
   .option('--all', 'Include shadowed shortcuts (use with --list)')
   .option(
     '--category <category>',
-    'Filter by category: planning, documentation, review, git, cleanup, session, meta',
+    'Filter by category: cleanup, documentation, git, meta, planning, research, review, session, testing, workflow',
   )
   .option('--refresh', 'Refresh the cached shortcut directory')
   .option('--quiet', 'Suppress output (use with --refresh)')

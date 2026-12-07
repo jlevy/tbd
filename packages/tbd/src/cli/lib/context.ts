@@ -5,6 +5,7 @@
  */
 
 import type { Command } from 'commander';
+import { antigravityConversationId, isTruthyEnvFlag } from '../../lib/agent-identity.js';
 
 /**
  * Output format options.
@@ -71,11 +72,60 @@ export function getCommandContext(command: Command): CommandContext {
 }
 
 /**
+ * Whether the process is running inside a known coding-agent harness.
+ *
+ * Agent harnesses frequently allocate a PTY (`isTTY === true`) to capture
+ * terminal output, even though no human is driving interactive pagers or
+ * animated spinners. Checking these markers keeps CLI output plain and
+ * crash-free across both piped and PTY-backed agent runners.
+ */
+export function isAgentHarnessEnv(env: NodeJS.ProcessEnv = process.env): boolean {
+  return (
+    isTruthyEnvFlag(env.ANTIGRAVITY_AGENT) ||
+    Boolean(antigravityConversationId(env)) ||
+    env.CLAUDECODE === '1' ||
+    Boolean(env.CLAUDE_CODE_ENTRYPOINT?.trim()) ||
+    Boolean(env.CODEX_SESSION_ID?.trim()) ||
+    isTruthyEnvFlag(env.GEMINI_CLI)
+  );
+}
+
+/**
+ * Determine whether `stream` is attached to an interactive human terminal.
+ *
+ * Returns false when the stream is not a TTY, `TERM=dumb`, `CI` is truthy, or
+ * a known coding-agent harness environment variable is active.
+ */
+export function isInteractiveTerminal(
+  stream: { isTTY?: boolean } = process.stdout,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  if (!stream.isTTY) {
+    return false;
+  }
+  if (env.TERM?.trim().toLowerCase() === 'dumb') {
+    return false;
+  }
+  const ci = env.CI?.trim().toLowerCase();
+  if (ci && ci !== '0' && ci !== 'false') {
+    return false;
+  }
+  if (isAgentHarnessEnv(env)) {
+    return false;
+  }
+  return true;
+}
+
+/**
  * Determine if output should be colorized based on options and environment.
  */
-export function shouldColorize(colorOption: ColorOption): boolean {
+export function shouldColorize(
+  colorOption: ColorOption,
+  env: NodeJS.ProcessEnv = process.env,
+  stream: { isTTY?: boolean } = process.stdout,
+): boolean {
   // NO_COLOR takes precedence (unless --color=always explicitly set)
-  if (process.env.NO_COLOR && colorOption !== 'always') {
+  if (env.NO_COLOR && colorOption !== 'always') {
     return false;
   }
   if (colorOption === 'always') {
@@ -84,17 +134,26 @@ export function shouldColorize(colorOption: ColorOption): boolean {
   if (colorOption === 'never') {
     return false;
   }
-  return process.stdout.isTTY ?? false;
+  return isInteractiveTerminal(stream, env);
 }
 
 /**
  * Check if we should use interactive output features (colors, pagination).
- * Returns true when: TTY output, not JSON mode, not quiet mode.
+ * Returns true when: interactive human terminal, not JSON mode, not quiet mode.
  *
- * This is specifically for human-readable output formatting. Agents typically
- * capture output via pipes (isTTY=false) or use --json mode, so they get
- * clean plain text without ANSI codes or pagination.
+ * This is specifically for human-readable output formatting. Agents capture
+ * output via pipes or PTYs (`TERM=dumb`, harness env vars) or use `--json`, so
+ * they get clean plain text without ANSI codes, pagers, or spinner frames.
  */
-export function shouldUseInteractiveOutput(ctx: CommandContext): boolean {
-  return !ctx.json && !ctx.quiet && shouldColorize(ctx.color) && process.stdout.isTTY;
+export function shouldUseInteractiveOutput(
+  ctx: CommandContext,
+  env: NodeJS.ProcessEnv = process.env,
+  stream: { isTTY?: boolean } = process.stdout,
+): boolean {
+  return (
+    !ctx.json &&
+    !ctx.quiet &&
+    shouldColorize(ctx.color, env, stream) &&
+    isInteractiveTerminal(stream, env)
+  );
 }

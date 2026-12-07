@@ -13,8 +13,10 @@
  * - prebuild: Copy README.md to package root for npm publishing
  * - postbuild: Copy source docs to dist/docs/ and compose SKILL.md
  *
- * Note: SKILL.md is composed here for `tbd prime --full`. The full skill
- * file with shortcuts is dynamically generated at `tbd setup` time.
+ * Note: SKILL.md is composed here with the bundled shortcut & guideline directory
+ * for `skills/tbd/SKILL.md` (static installs) and `tbd prime --full`. At `tbd setup`
+ * time, any bundled directory is replaced with a repo-aware directory that also
+ * includes project-local shortcuts and guidelines.
  *
  * Uses atomic writes to prevent partial/corrupted files if process crashes.
  */
@@ -93,27 +95,61 @@ if (phase === 'prebuild') {
     }
   }
 
-  // Compose SKILL.md from header + skill-baseline.md (needed by tbd prime --full)
-  // Note: The full skill file with shortcuts is dynamically generated at setup time.
-  // This is a minimal version without shortcuts for prime --full output.
-  const claudeHeader = readFileSync(join(INSTALL_DIR, 'claude-header.md'), 'utf-8');
-  const skillContent = readFileSync(join(SHORTCUTS_SYSTEM_DIR, 'skill-baseline.md'), 'utf-8');
+  // Compose SKILL.md (portable, no Claude-specific frontmatter) and SKILL-claude.md
+  // (Claude Code mirror with allowed-tools) from their respective headers + skill-baseline.md
+  // + the bundled shortcut/guideline directory (generated directly via DocCache under tsx so
+  // skills/tbd/SKILL.md carries every unified route and example request without polluting
+  // the public CLI exports or running CLI top-level handlers).
+  const { DocCache, generateShortcutDirectory } = await import('../src/file/doc-cache.js');
+  const shortcutCache = new DocCache(['docs/shortcuts/standard'], root);
+  await shortcutCache.load({ quiet: true, skipAutoSync: true });
+  const guidelinesCache = new DocCache(['docs/guidelines'], root);
+  await guidelinesCache.load({ quiet: true, skipAutoSync: true });
+  if (shortcutCache.list().length === 0 || guidelinesCache.list().length === 0) {
+    throw new Error(
+      `copy-docs.mjs failed to load bundled docs (shortcuts=${shortcutCache.list().length}, guidelines=${guidelinesCache.list().length})`,
+    );
+  }
+  const bundledDirectory = generateShortcutDirectory(shortcutCache.list(), guidelinesCache.list());
+
+  // Normalize CRLF/CR to LF immediately so Windows checkouts (`core.autocrlf=true`)
+  // strip frontmatter and the trailing doc footer identically to POSIX.
+  const normalizeLf = (text) => text.replace(/\r\n?/g, '\n');
+  const portableHeader = normalizeLf(
+    readFileSync(join(INSTALL_DIR, 'portable-header.md'), 'utf-8'),
+  );
+  const claudeHeader = normalizeLf(readFileSync(join(INSTALL_DIR, 'claude-header.md'), 'utf-8'));
+  const skillContent = normalizeLf(
+    readFileSync(join(SHORTCUTS_SYSTEM_DIR, 'skill-baseline.md'), 'utf-8'),
+  );
   // The header provides the document frontmatter, so strip the baseline's own
   // leading frontmatter; otherwise the composed SKILL.md carries a stray `---`
   // block mid-document (renders wrong and is not flowmark-stable).
-  const skillBody = skillContent.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---\r?\n+/, '');
+  const rawSkillBody = skillContent
+    .replace(/^\uFEFF?---\n[\s\S]*?\n---\n+/, '')
+    .replace(/^\n+/, '')
+    .trimEnd();
+  const footerMarker =
+    '<!-- This document follows common-doc-guidelines.md.\nSee github.com/jlevy/practical-prose and review guidelines before editing.\n-->';
+  let bodyWithoutFooter = rawSkillBody;
+  if (bodyWithoutFooter.endsWith(footerMarker)) {
+    bodyWithoutFooter = bodyWithoutFooter.slice(0, -footerMarker.length).trimEnd();
+  }
+  const fullBody = `${bodyWithoutFooter}\n\n${bundledDirectory}\n\n${footerMarker}\n`;
   // Join the header frontmatter directly to the body with a single newline so the
   // result is flowmark-stable (no blank line after the closing `---`). This keeps
   // the committed distribution copy from drifting when markdown formatters run.
-  const composedSkill = claudeHeader.replace(/\n+$/, '\n') + skillBody.replace(/^\n+/, '');
-  await writeFile(join(distDocs, 'SKILL.md'), composedSkill);
+  const composedPortableSkill = portableHeader.replace(/\n+$/, '\n') + fullBody;
+  const composedClaudeSkill = claudeHeader.replace(/\n+$/, '\n') + fullBody;
+  await writeFile(join(distDocs, 'SKILL.md'), composedPortableSkill);
+  await writeFile(join(distDocs, 'SKILL-claude.md'), composedClaudeSkill);
 
-  // Write the committed distribution copy of the skill at the repo root, for
+  // Write the committed distribution copy of the portable skill at the repo root, for
   // skills.sh-style installers (`npx skills add`) and GitHub browsing. Kept in
-  // sync with the composed skill via a drift test (see integration-files.test.ts).
+  // sync with the composed portable skill via a drift test (see integration-files.test.ts).
   const distSkillPath = join(repoRoot, 'skills', 'tbd', 'SKILL.md');
   mkdirSync(dirname(distSkillPath), { recursive: true });
-  await writeFile(distSkillPath, composedSkill);
+  await writeFile(distSkillPath, composedPortableSkill);
 
   // Copy skill-brief.md from shortcuts/system to dist/docs
   // (needed by `tbd skill --brief` command)

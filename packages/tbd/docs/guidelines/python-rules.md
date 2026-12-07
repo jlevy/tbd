@@ -3,6 +3,8 @@ title: Python Rules
 description: General Python coding rules and best practices
 author: Joshua Levy (github.com/jlevy) with LLM assistance
 category: python
+examples:
+  - Use Python best practices
 ---
 # Python Rules
 

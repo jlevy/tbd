@@ -29,7 +29,8 @@ const DOCS_DIR = join(__dirname, '..', 'docs');
 const STANDARD_DIR = join(DOCS_DIR, 'shortcuts', 'standard');
 const SYSTEM_DIR = join(DOCS_DIR, 'shortcuts', 'system');
 const GUIDELINES_DIR = join(DOCS_DIR, 'guidelines');
-const README_PATH = join(__dirname, '..', '..', '..', 'README.md');
+const REPO_ROOT = join(__dirname, '..', '..', '..');
+const README_PATH = join(REPO_ROOT, 'README.md');
 
 const REVIEW_KINDS = ['senior', 'security', 'performance', 'correctness', 'follow-up'];
 const DEDICATED_KINDS = ['security', 'performance', 'correctness'];
@@ -66,9 +67,9 @@ const ALL_REQUESTS: RequestRoute[] = [
   { phrase: 'You can use sub-agents', shortcut: 'delegate-to-subagents' },
 ];
 
-/** Surfaces that route every request phrase: the skill tiers and the README request table. */
+/** Surfaces that route every request phrase: the full skill (with unified directory), compact skill tiers, and README. */
 const ROUTING_SURFACES = [
-  { label: 'skill-baseline', path: join(SYSTEM_DIR, 'skill-baseline.md') },
+  { label: 'skills/tbd/SKILL.md', path: join(REPO_ROOT, 'skills', 'tbd', 'SKILL.md') },
   { label: 'skill-brief', path: join(SYSTEM_DIR, 'skill-brief.md') },
   { label: 'skill-minimal', path: join(SYSTEM_DIR, 'skill-minimal.md') },
   { label: 'README', path: README_PATH },
@@ -396,7 +397,7 @@ describe('review lifecycle contract', () => {
       const prose = collapse(reviewStep);
       expect(reviewStep).toContain('repos/$REPO/pulls/<N>/reviews');
       expect(reviewStep).toContain('repos/$REPO/issues/<N>/comments');
-      expect(reviewStep).toContain('{commit_id, html_url, body}');
+      expect(reviewStep).toContain('{commit_id, state, html_url, body}');
       expect(reviewStep).toContain('{html_url, body}');
       expect(
         markers(reviewStep).some((marker) => marker.name === 'review' && marker.complete),
@@ -542,9 +543,12 @@ describe('review lifecycle contract', () => {
       async ({ path }) => {
         const units = textUnits(await read(path));
         const missing = ALL_REQUESTS.filter(({ phrase, shortcut }) => {
-          const route = new RegExp(`tbd shortcut ${escapeRegExp(shortcut)}(?![\\w-])`, 'u');
+          const explicitRoute = new RegExp(`tbd shortcut ${escapeRegExp(shortcut)}(?![\\w-])`, 'u');
+          const directoryRow = new RegExp(`^\\|\\s*${escapeRegExp(shortcut)}\\s*\\|`, 'u');
           return !units.some(
-            (unit) => unit.toLowerCase().includes(phrase.toLowerCase()) && route.test(unit),
+            (unit) =>
+              unit.toLowerCase().includes(phrase.toLowerCase()) &&
+              (explicitRoute.test(unit) || directoryRow.test(unit)),
           );
         }).map(({ phrase, shortcut }) => `"${phrase}" -> ${shortcut}`);
         expect(missing).toEqual([]);
@@ -970,6 +974,43 @@ describe('review lifecycle contract', () => {
       expect(verify).toContain('Never skip a hook whose check CI does not repeat');
       expect(verify).toContain('skips every hook at once and is used only with the user');
       expect(verify).toContain('Name the hook and the reason');
+    });
+
+    it('defaults GitHub code reviews to formal PR reviews and keeps reviews separate from comments', async () => {
+      const channels = collapse(
+        section(await shortcutDoc('pr-review-workflows'), '### Review Channels'),
+      );
+      expect(channels).toContain('POST repos/$REPO/pulls/<PR_NUMBER>/reviews');
+      expect(channels).toContain('Do not substitute a plain PR comment');
+      expect(channels).toContain('Prefer the reviews API over `gh pr review`');
+      expect(channels).toContain('batch them in `comments[]`');
+      expect(channels).toContain('self-`APPROVE` and self-`REQUEST_CHANGES`');
+
+      const publish = collapse(step(await shortcutDoc('review-github-pr'), 10));
+      expect(publish).toContain('Do not substitute `gh pr comment` when the reviews API works');
+      expect(publish).toContain('prefer this API call over `gh pr review`');
+      expect(publish).toContain('batch them in `comments[]`');
+
+      const reviewStep = collapse(step(await shortcutDoc('review-and-merge-prs'), 2));
+      expect(reviewStep).toContain('do not silently accept a channel downgrade');
+      expect(reviewStep).toContain('`state` not equal to `"PENDING"`');
+
+      const dispositions = collapse(step(await shortcutDoc('address-pr-review'), 8));
+      expect(dispositions).toContain('not as a new formal review');
+      expect(dispositions).toContain('/comments/<TOP_LEVEL_COMMENT_ID>/replies');
+
+      const codeReviewRules = collapse(
+        await read(join(DOCS_DIR, 'guidelines', 'code-review-rules.md')),
+      );
+      expect(codeReviewRules).toContain('formal GitHub PR reviews');
+      expect(codeReviewRules).toContain('pulls/<n>/reviews');
+      expect(codeReviewRules).toContain('issues/<n>/comments');
+
+      for (const name of ['pr-review-workflows', 'review-github-pr', 'address-pr-review']) {
+        const doc = collapse(await shortcutDoc(name));
+        expect(doc, name).toContain('--paginate repos/$REPO/issues/<PR_NUMBER>/comments');
+        expect(doc, name).not.toContain('gh pr view <PR_NUMBER> --repo $REPO --comments');
+      }
     });
   });
 });

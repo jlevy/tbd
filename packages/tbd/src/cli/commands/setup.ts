@@ -23,7 +23,7 @@ import { writeFile } from 'atomically';
 
 import { BaseCommand } from '../lib/base-command.js';
 import { CLIError } from '../lib/errors.js';
-import { loadSkillContent, runPrime } from './prime.js';
+import { loadSkillContent, runPrime, type SkillSurface } from './prime.js';
 import { readBeadsImportFile, runImport } from './import.js';
 import {
   CURRENT_FORMAT,
@@ -71,11 +71,19 @@ import {
   getCodexPaths,
   getTierAgentRel,
   AGENTS_SKILL_DISPLAY,
+  ANTIGRAVITY_HOOKS_DISPLAY,
+  GEMINI_SETTINGS_DISPLAY,
   AGENT_INTEGRATION_FORMAT,
   TBD_CLOSING_REMINDER_REL,
   TBD_SESSION_SCRIPT_REL,
   type TierAgentPlatform,
 } from '../../lib/integration-paths.js';
+import {
+  inspectAntigravityHooksSurface,
+  installAntigravityHooksSurface,
+  inspectGeminiHooksSurface,
+  installGeminiHooksSurface,
+} from '../lib/harness-hooks.js';
 import { GIT_PUSH_DETECTOR_JS } from '../lib/git-push-detector.js';
 import {
   CLAUDE_HOOK_ANCHORS,
@@ -88,7 +96,12 @@ import { initWorktree, isInGitRepo, findGitRoot, checkWorktreeHealth } from '../
 import { readForkManifest } from '../../file/fork-manifest.js';
 import { computeForkDriftSummary } from '../../file/doc-fork.js';
 import { docsPostureMenuLines } from '../lib/docs-menu.js';
-import { DocCache, generateShortcutDirectory } from '../../file/doc-cache.js';
+import {
+  DocCache,
+  extractShortcutDirectory,
+  generateShortcutDirectory,
+  stripShortcutDirectory,
+} from '../../file/doc-cache.js';
 import {
   ensureCommonDirLayout,
   readEffectiveFormat,
@@ -177,19 +190,29 @@ const COMMON_DOC_FOOTER =
 
 /**
  * Build the full generated SKILL.md payload: the bundled skill content with the
- * shortcut/guideline directory before the terminal footer and a DO NOT EDIT
- * marker after the frontmatter. This is the single source for every skill surface
- * (the portable .agents/skills install and the .claude/skills mirror) so they stay
- * identical.
+ * Build the complete SKILL.md payload for a given surface: surface-specific
+ * frontmatter + skill baseline + shortcut/guideline directory before the terminal
+ * footer + DO NOT EDIT marker after the frontmatter. The portable surface
+ * (`.agents/skills/tbd/SKILL.md`) uses portable Agent Skills frontmatter without
+ * Claude-specific `allowed-tools`; the Claude mirror (`.claude/skills/tbd/SKILL.md`)
+ * keeps `allowed-tools`. Both share the exact same Markdown body.
  *
  * @param quiet - If true, suppress auto-sync output.
+ * @param readOnly - If true, do not mutate doc cache.
+ * @param surface - Skill surface (`portable` or `claude`).
  */
-export async function buildSkillPayload(quiet = false, readOnly = false): Promise<string> {
-  let skillContent = normalizeLineEndings(await loadSkillContent()).trimEnd();
+export async function buildSkillPayload(
+  quiet = false,
+  readOnly = false,
+  surface: SkillSurface = 'portable',
+): Promise<string> {
+  let skillContent = normalizeLineEndings(await loadSkillContent(surface)).trimEnd();
   if (skillContent.endsWith(COMMON_DOC_FOOTER)) {
     skillContent = skillContent.slice(0, -COMMON_DOC_FOOTER.length).trimEnd();
   }
-  const directory = await getShortcutDirectory(quiet, readOnly);
+  const bundledDirectory = extractShortcutDirectory(skillContent);
+  skillContent = stripShortcutDirectory(skillContent).trimEnd();
+  const directory = (await getShortcutDirectory(quiet, readOnly)) ?? bundledDirectory;
   if (directory) {
     skillContent += '\n\n' + directory;
   }
@@ -316,7 +339,8 @@ planning, and on-demand engineering guidelines.
 As the agent, you operate tbd on the user’s behalf: translate their requests into tbd
 actions rather than telling them to run commands.
 
-- Run \`tbd prime\` to load current project state and the full tbd workflow.
+- Run \`tbd prime\` to load current project state and the full tbd workflow (or
+  \`tbd prime --status\` if the tbd skill is already loaded).
 - Run \`tbd skill\` for the complete reusable tbd skill instructions.
 - Run \`tbd shortcut --list\` and \`tbd guidelines --list\` for on-demand resources.
 - Before a GitHub mutation, a merge, or a delegation to sub-agents, check the project’s
@@ -1396,7 +1420,7 @@ export async function inspectCodexHooksSurface(cwd: string): Promise<ManagedArti
  * provider's lineup changes. Setup refreshes the generated files on the next
  * run, which is how an upgrade of tbd updates a project's definitions.
  */
-export const TIER_MODEL_SUGGESTIONS_AS_OF = '2026-09-30';
+export const TIER_MODEL_SUGGESTIONS_AS_OF = '2026-12-06';
 
 /** The provider-neutral tiers defined in `agent-model-tiers`. */
 export type AgentTier = 'strong' | 'moderate' | 'fast';
@@ -2143,8 +2167,8 @@ class SetupClaudeHandler extends BaseCommand {
       await chmod(claudePaths.closingReminder, 0o755);
       this.output.success('Installed sync reminder hook script');
 
-      // Install Claude Code skill mirror (identical payload to the portable skill)
-      const skillPayload = await buildSkillPayload(this.ctx.quiet);
+      // Install Claude Code skill mirror (same body, Claude-specific allowed-tools frontmatter)
+      const skillPayload = await buildSkillPayload(this.ctx.quiet, false, 'claude');
       await writeSkillFile(skillPath, skillPayload);
       this.output.success('Installed skill file');
       this.output.info(`  ${skillPath}`);
@@ -2610,6 +2634,9 @@ class SetupDefaultHandler extends BaseCommand {
         '# Lock directories for checkout-local writes',
         'locks/',
         '',
+        '# Ephemeral hook state (local only, not synced)',
+        'hook-state/',
+        '',
         '# Migration backups (local only, not synced)',
         'backups/',
         '',
@@ -2949,6 +2976,9 @@ class SetupDefaultHandler extends BaseCommand {
       '# Lock directories for checkout-local writes',
       'locks/',
       '',
+      '# Ephemeral hook state (local only, not synced)',
+      'hook-state/',
+      '',
       '# Migration backups (local only, not synced)',
       'backups/',
       '',
@@ -3056,14 +3086,17 @@ interface AutoSetupResult {
  * definitions are surfaces of their own so they can be left out independently
  * of the skill and hooks for the same platform.
  */
-const SETUP_SURFACE_IDS = [
+const DEFAULT_SETUP_SURFACE_IDS = [
   'portable',
   'agents-md',
   'claude',
   'claude-agents',
   'codex',
   'codex-agents',
+  'antigravity',
 ] as const;
+const OPT_IN_SETUP_SURFACE_IDS = ['gemini'] as const;
+const SETUP_SURFACE_IDS = [...DEFAULT_SETUP_SURFACE_IDS, ...OPT_IN_SETUP_SURFACE_IDS] as const;
 type SurfaceId = (typeof SETUP_SURFACE_IDS)[number];
 const SURFACE_DISPLAY_NAME: Record<SurfaceId, string> = {
   portable: 'Portable Agent Skill',
@@ -3072,6 +3105,8 @@ const SURFACE_DISPLAY_NAME: Record<SurfaceId, string> = {
   'claude-agents': 'Claude Code tier agents',
   codex: 'Codex hooks',
   'codex-agents': 'Codex tier agents',
+  antigravity: 'Antigravity hooks',
+  gemini: 'Gemini CLI',
 };
 
 /** The surface ID of each platform's tier agent definitions. */
@@ -3082,12 +3117,13 @@ export const TIER_AGENT_SURFACE_ID: Record<TierAgentPlatform, SurfaceId> = {
 
 /**
  * Resolve the set of surfaces to install from `--surfaces=<comma-list>`. With
- * the flag omitted, every surface is installed. `all` is an alias for the full
- * set; an unknown surface ID is a hard error.
+ * the flag omitted, all default surfaces are installed (`all` is an alias for
+ * the default set); opt-in surfaces (`gemini`) are installed only when named
+ * explicitly. An unknown surface ID is a hard error.
  */
 function resolveSetupSurfaces(surfaces: string | undefined): Set<SurfaceId> {
   if (surfaces === undefined) {
-    return new Set(SETUP_SURFACE_IDS);
+    return new Set<SurfaceId>(DEFAULT_SETUP_SURFACE_IDS);
   }
   const valid = new Set<string>(SETUP_SURFACE_IDS);
   const requested = surfaces
@@ -3097,7 +3133,7 @@ function resolveSetupSurfaces(surfaces: string | undefined): Set<SurfaceId> {
   const selected = new Set<SurfaceId>();
   for (const name of requested) {
     if (name === 'all') {
-      for (const id of SETUP_SURFACE_IDS) {
+      for (const id of DEFAULT_SETUP_SURFACE_IDS) {
         selected.add(id);
       }
       continue;
@@ -3297,10 +3333,13 @@ class SetupAutoHandler extends BaseCommand {
     // and harmless, and installing them all is what makes the skill portable.
     const opts: { surfaces?: string; policies?: string } = this.cmd.optsWithGlobals();
     const { surfaces: selected, policySet } = resolveSetupRequest(opts);
+    const defaultSurfaceSet = new Set<string>(DEFAULT_SETUP_SURFACE_IDS);
     const skippedSurfaces: string[] = [];
     for (const id of SETUP_SURFACE_IDS) {
       if (!selected.has(id)) {
-        skippedSurfaces.push(SURFACE_DISPLAY_NAME[id]);
+        if (defaultSurfaceSet.has(id)) {
+          skippedSurfaces.push(SURFACE_DISPLAY_NAME[id]);
+        }
         continue;
       }
       results.push(await this.installSurface(id, cwd));
@@ -3552,6 +3591,10 @@ class SetupAutoHandler extends BaseCommand {
         return this.installCodexSurface(cwd);
       case 'codex-agents':
         return this.installTierAgentSurface('codex', cwd);
+      case 'antigravity':
+        return this.installAntigravitySurface(cwd);
+      case 'gemini':
+        return this.installGeminiSurface(cwd);
       default: {
         // Exhaustiveness guard: adding a SurfaceId without a case here is a
         // compile-time error, not a silent `undefined` return.
@@ -3650,7 +3693,7 @@ class SetupAutoHandler extends BaseCommand {
       // Before the inspect that reads it and the write that follows, so neither
       // one follows a linked `.agents` out of the project.
       await assertSafeManagedArtifactTarget(portable, { projectRoot: cwd, allowMissing: true });
-      const payload = await buildSkillPayload(this.ctx.quiet, this.ctx.dryRun);
+      const payload = await buildSkillPayload(this.ctx.quiet, this.ctx.dryRun, 'portable');
       const inspection = await inspectManagedArtifact({
         path: portable,
         expectedContent: payload,
@@ -3709,7 +3752,7 @@ class SetupAutoHandler extends BaseCommand {
       for (const target of claudeSurfaceTargets(cwd)) {
         await assertSafeManagedArtifactTarget(target, { projectRoot: cwd, allowMissing: true });
       }
-      const skillPayload = await buildSkillPayload(this.ctx.quiet, this.ctx.dryRun);
+      const skillPayload = await buildSkillPayload(this.ctx.quiet, this.ctx.dryRun, 'claude');
       const skillInspection = await inspectManagedArtifact({
         path: claudePaths.skill,
         expectedContent: skillPayload,
@@ -3869,6 +3912,106 @@ class SetupAutoHandler extends BaseCommand {
 
     return result;
   }
+
+  /** Install the Antigravity hooks surface: .agents/hooks.json + .agents/scripts/tbd-*.sh. */
+  private async installAntigravitySurface(cwd: string): Promise<AutoSetupResult> {
+    const result: AutoSetupResult = {
+      name: SURFACE_DISPLAY_NAME.antigravity,
+      detected: true,
+      installed: false,
+      alreadyInstalled: false,
+    };
+
+    try {
+      const inspection = await inspectAntigravityHooksSurface(cwd);
+      if (inspection.state === 'current') {
+        result.alreadyInstalled = true;
+        return result;
+      }
+      if (inspection.state === 'invalid') {
+        throw new CLIError(inspection.message ?? 'Invalid .agents/hooks.json');
+      }
+      if (inspection.state === 'too-new') {
+        throw new SetupHardStopError(
+          `${inspection.message ?? 'Antigravity hook script uses a newer integration format.'}\n` +
+            tbdUpgradeAdvice('Upgrade tbd to manage it'),
+        );
+      }
+      if (inspection.state === 'user-owned') {
+        throw new CLIError(
+          inspection.message ?? 'Refusing to overwrite user-owned Antigravity hook files.',
+        );
+      }
+      if (this.ctx.dryRun) {
+        this.output.dryRun(
+          inspection.state === 'missing'
+            ? 'Would install Antigravity hooks'
+            : 'Would refresh stale Antigravity hooks',
+          { path: ANTIGRAVITY_HOOKS_DISPLAY },
+        );
+        return result;
+      }
+      await installAntigravityHooksSurface(cwd);
+      result.installed = true;
+    } catch (error) {
+      if (error instanceof SetupHardStopError) {
+        throw error;
+      }
+      result.error = (error as Error).message;
+    }
+
+    return result;
+  }
+
+  /** Install the opt-in Gemini CLI surface: .gemini/settings.json + .gemini/scripts/tbd-*.sh. */
+  private async installGeminiSurface(cwd: string): Promise<AutoSetupResult> {
+    const result: AutoSetupResult = {
+      name: SURFACE_DISPLAY_NAME.gemini,
+      detected: true,
+      installed: false,
+      alreadyInstalled: false,
+    };
+
+    try {
+      const inspection = await inspectGeminiHooksSurface(cwd);
+      if (inspection.state === 'current') {
+        result.alreadyInstalled = true;
+        return result;
+      }
+      if (inspection.state === 'invalid') {
+        throw new CLIError(inspection.message ?? 'Invalid .gemini/settings.json');
+      }
+      if (inspection.state === 'too-new') {
+        throw new SetupHardStopError(
+          `${inspection.message ?? 'Gemini CLI hook script uses a newer integration format.'}\n` +
+            tbdUpgradeAdvice('Upgrade tbd to manage it'),
+        );
+      }
+      if (inspection.state === 'user-owned') {
+        throw new CLIError(
+          inspection.message ?? 'Refusing to overwrite user-owned Gemini CLI hook files.',
+        );
+      }
+      if (this.ctx.dryRun) {
+        this.output.dryRun(
+          inspection.state === 'missing'
+            ? 'Would install Gemini CLI hooks and context.fileName'
+            : 'Would refresh stale Gemini CLI hooks',
+          { path: GEMINI_SETTINGS_DISPLAY },
+        );
+        return result;
+      }
+      await installGeminiHooksSurface(cwd);
+      result.installed = true;
+    } catch (error) {
+      if (error instanceof SetupHardStopError) {
+        throw error;
+      }
+      result.error = (error as Error).message;
+    }
+
+    return result;
+  }
 }
 
 // Main setup command
@@ -3881,7 +4024,7 @@ export const setupCommand = new Command('setup')
   .option('--no-gh-cli', 'Disable automatic GitHub CLI installation hook')
   .option(
     '--surfaces <list>',
-    'Comma-separated agent surfaces to install: portable, agents-md, claude, claude-agents, codex, codex-agents (or "all"). Default: all',
+    'Comma-separated agent surfaces to install: portable, agents-md, claude, claude-agents, codex, codex-agents, antigravity (default: all); opt-in: gemini',
   )
   .addOption(
     new Option(
@@ -3908,8 +4051,8 @@ export const setupCommand = new Command('setup')
     console.log('Usage: tbd setup [options]');
     console.log('');
     console.log('Initialize tbd and configure agent integrations.');
-    console.log('Must be run inside a git repository. Installs .tbd/ and .claude/');
-    console.log('at the git root (adjacent to .git/).');
+    console.log('Must be run inside a git repository. Installs .tbd/ and default agent surfaces');
+    console.log('(portable skill, AGENTS.md, Claude Code, Codex, Antigravity) at the git root.');
     console.log('');
     console.log('Modes (one required):');
     console.log(
@@ -3924,13 +4067,18 @@ export const setupCommand = new Command('setup')
     console.log(
       '  --surfaces <list>   Agent surfaces to install: portable,agents-md,claude,claude-agents,',
     );
-    console.log('                      codex,codex-agents,all (default: all)');
+    console.log(
+      '                      codex,codex-agents,antigravity,all (default: all); opt-in: gemini',
+    );
     console.log(
       '  --policies <set>    Record policy grants for unanswered policies: recommended (implies --auto)',
     );
     console.log('');
     console.log('Examples:');
     console.log('  tbd setup --auto --prefix=tbd   # Full automatic setup with prefix');
+    console.log(
+      '  tbd setup --auto --prefix=tbd --surfaces=portable,agents-md,gemini  # Gemini CLI',
+    );
     console.log('  tbd setup --from-beads          # Migrate from Beads (uses beads prefix)');
     console.log('  tbd setup --auto --policies=recommended  # Also record the recommended grants');
     console.log('');

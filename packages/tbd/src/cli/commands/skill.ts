@@ -13,7 +13,11 @@ import { BaseCommand } from '../lib/base-command.js';
 import { shouldUseInteractiveOutput } from '../lib/context.js';
 import { renderMarkdownWithFrontmatter, paginateOutput } from '../lib/output.js';
 import { findTbdRoot } from '../../file/config.js';
-import { DocCache, generateShortcutDirectory } from '../../file/doc-cache.js';
+import {
+  DocCache,
+  extractShortcutDirectory,
+  generateShortcutDirectory,
+} from '../../file/doc-cache.js';
 import { stripFrontmatter } from '../../utils/markdown-utils.js';
 import { DEFAULT_SHORTCUT_PATHS, DEFAULT_GUIDELINES_PATHS } from '../../lib/paths.js';
 
@@ -79,26 +83,45 @@ class SkillHandler extends BaseCommand {
 
   /**
    * Compose the full skill output by combining:
-   * 1. Claude header (YAML frontmatter)
+   * 1. Portable header (YAML frontmatter, without Claude-only allowed-tools)
    * 2. Base skill content (skill-baseline.md from shortcuts/system)
    * 3. Shortcut directory (from cache or generated on-the-fly)
    */
   private async composeFullSkill(): Promise<string> {
-    // Load header (YAML frontmatter for Claude)
-    const header = await loadDocContent('install/claude-header.md');
+    // Load portable header (agent-neutral YAML frontmatter)
+    const header = (await loadDocContent('install/portable-header.md')).replace(/\r\n?/gu, '\n');
 
     // Load base skill content. The header already provides the document
     // frontmatter, so strip the baseline's own frontmatter to avoid a stray
     // `---` block mid-document (which renders wrong and is not flowmark-stable).
-    const baseSkill = stripFrontmatter(await loadDocContent('shortcuts/system/skill-baseline.md'));
+    const baseSkill = stripFrontmatter(
+      (await loadDocContent('shortcuts/system/skill-baseline.md')).replace(/\r\n?/gu, '\n'),
+    ).trimEnd();
 
-    // Get shortcut directory
-    const directory = await this.getShortcutDirectory();
+    // Get live repo shortcut directory, falling back to bundled directory outside a tbd repo
+    let directory = await this.getShortcutDirectory();
+    if (!directory) {
+      try {
+        directory = extractShortcutDirectory(await loadDocContent('SKILL.md'));
+      } catch {
+        // Fallback unavailable
+      }
+    }
 
-    // Compose: header + base skill + (optional) shortcut directory
-    let result = header + baseSkill;
+    // Place the shortcut directory before the common-doc-guidelines footer (matching setup/copy-docs).
+    const footerMarker =
+      '<!-- This document follows common-doc-guidelines.md.\nSee github.com/jlevy/practical-prose and review guidelines before editing.\n-->';
+    const hasFooter = baseSkill.endsWith(footerMarker);
+    const bodyWithoutFooter = hasFooter
+      ? baseSkill.slice(0, -footerMarker.length).trimEnd()
+      : baseSkill;
+
+    let result = header.replace(/\n+$/u, '\n') + bodyWithoutFooter;
     if (directory) {
-      result = result.trimEnd() + '\n\n' + directory;
+      result += '\n\n' + directory;
+    }
+    if (hasFooter) {
+      result += '\n\n' + footerMarker;
     }
 
     return result;

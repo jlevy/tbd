@@ -197,6 +197,7 @@ describe('updateOne decision table', () => {
     expect(r.setConflicted).toBe(true);
     expect(hasConflictMarkers(r.newFileContent ?? '')).toBe(true);
     expect(r.newBaseContent).toBe(UPSTREAM_CONFLICT);
+    expect(r.message).toContain("run 'tbd docs update' to clear conflict state");
   });
 
   it('keeps the local version and advances base with --keep-ours', async () => {

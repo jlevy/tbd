@@ -196,3 +196,26 @@ export function parseGitDiff(diffOutput: string): SyncTallies {
 
   return tallies;
 }
+
+/**
+ * Format an elapsed duration in milliseconds as a concise human-readable string
+ * (e.g. `0.2s`, `12.8s`, `1m 14.3s`).
+ */
+export function formatElapsedDuration(durationMs: number): string {
+  const safeMs = Number.isFinite(durationMs) ? Math.max(0, durationMs) : 0;
+  const totalTenths = Math.round(safeMs / 100);
+  if (totalTenths < 600) {
+    return `${(totalTenths / 10).toFixed(1)}s`;
+  }
+  const minutes = Math.floor(totalTenths / 600);
+  const remTenths = totalTenths % 600;
+  return `${minutes}m ${(remTenths / 10).toFixed(1)}s`;
+}
+
+/**
+ * Format a single completed sync phase timing line for text-mode visibility
+ * without spinner frame noise.
+ */
+export function formatSyncPhaseLine(phase: string, durationMs: number): string {
+  return `Syncing ${phase}... done (${formatElapsedDuration(durationMs)})`;
+}

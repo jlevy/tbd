@@ -3,6 +3,9 @@ title: Review GitHub PR
 description: Review a GitHub pull request at a pinned head and publish the review with its header and marker, as a formal GitHub review by default or on the channel the user chose. Covers senior, dedicated (security, performance, correctness), and follow-up reviews. To fix the findings, see address-pr-review.
 category: review
 author: Joshua Levy (github.com/jlevy) with LLM assistance
+examples:
+  - "Review PR #N"
+  - Review this PR
 ---
 This shortcut **reviews a GitHub pull request at a pinned head and publishes the
 review** as a durable artifact.
@@ -106,7 +109,7 @@ Create a to-do list with the following items then perform all of them:
      - Formal reviews: `gh api --paginate repos/$REPO/pulls/<PR_NUMBER>/reviews`
      - Inline review comments:
        `gh api --paginate repos/$REPO/pulls/<PR_NUMBER>/comments`
-     - PR comments: `gh pr view <PR_NUMBER> --repo $REPO --comments`
+     - PR comments: `gh api --paginate repos/$REPO/issues/<PR_NUMBER>/comments`
      - GitHub issues referencing the PR: use the all-state, paginated issue search and
        linked-issue reads in Discovery Sweep; read closed issues and all comments too
      - In-repo review docs linked from the PR or its comments (for example under
@@ -249,14 +252,25 @@ Create a to-do list with the following items then perform all of them:
     `tbd policy refresh`, which rewrites guidance prose and fetches nothing.
     Without the grant, ask once before publishing.
 
-    - **Formal GitHub review** (default), pinned to the reviewed head with the `COMMENT`
-      event and a textual verdict in the body, never GitHub approve or request-changes
-      states:
+    - **Formal GitHub review** (default), pinned to the reviewed head with explicit
+      `event=COMMENT` (omitting `event` creates a hidden `PENDING` draft) and a textual
+      verdict in the body rather than GitHub `APPROVE` or `REQUEST_CHANGES` states
+      (GitHub rejects self-`APPROVE` and self-`REQUEST_CHANGES`, and agents do not set
+      GitHub approval or blocking state unless the user explicitly asks on someone
+      else’s PR):
 
       ```bash
       gh api --method POST repos/$REPO/pulls/<PR_NUMBER>/reviews \
         -f commit_id=$HEAD_SHA -f event=COMMENT -F body=@<file> --jq .html_url
       ```
+
+      Do not substitute `gh pr comment` when the reviews API works (issue comments are
+      not formal PR reviews, cannot pin `commit_id`, and skew separate review vs.
+      comment counts), and prefer this API call over `gh pr review` so `commit_id` stays
+      pinned to `$HEAD_SHA`. If adding inline diff findings, batch them in `comments[]`
+      inside this single `POST .../reviews` call using a JSON file via
+      `--input <payload.json>` (with integer `line`/`start_line` and required `body` on
+      each comment) rather than calling `POST .../pulls/<PR_NUMBER>/comments` in a loop.
 
       If that call returns 403 (or another permission error), post the same marked body
       on a working channel, typically a PR comment (`gh pr comment`, or the platform’s
@@ -264,7 +278,8 @@ Create a to-do list with the following items then perform all of them:
       Record the channel in the report.
       Formal review remains the default when it succeeds.
 
-    - **PR comment**: `gh pr comment <PR_NUMBER> --repo $REPO --body-file <file>`
+    - **PR comment** (only when the user chose it, or on 403 fallback):
+      `gh pr comment <PR_NUMBER> --repo $REPO --body-file <file>`
 
     - **GitHub issue**:
       `gh issue create --repo $REPO --title "Review <letter>: PR #<PR_NUMBER>, <topic>" --body-file <file>`,

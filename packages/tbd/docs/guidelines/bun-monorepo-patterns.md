@@ -3,6 +3,8 @@ title: Bun Monorepo Patterns
 description: Modern patterns for Bun-based TypeScript monorepo architecture
 author: Joshua Levy (github.com/jlevy) with LLM assistance
 category: typescript
+examples:
+  - Improve Bun monorepo setup
 ---
 # Bun Monorepo Patterns
 

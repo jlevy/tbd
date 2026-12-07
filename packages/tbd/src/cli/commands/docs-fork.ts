@@ -43,6 +43,7 @@ import {
 import {
   forkDoc,
   unforkDoc,
+  previewUnforkDoc,
   forkStatusFor,
   forkFilePath,
   readForkFile,
@@ -299,6 +300,7 @@ interface UnforkOptions {
   kind?: string;
   all?: boolean;
   force?: boolean;
+  dryRun?: boolean;
   json?: boolean;
 }
 
@@ -306,6 +308,53 @@ class DocsUnforkHandler extends BaseCommand {
   async run(names: string[], options: UnforkOptions): Promise<void> {
     await this.execute(async () => {
       const tbdRoot = await requireInit();
+      const parsedKind = parseKindOption(options.kind);
+
+      if (options.dryRun) {
+        let manifest = await readForkManifest(tbdRoot);
+        const targetNames = options.all ? manifest.forks.map((f) => f.name) : names;
+        if (targetNames.length === 0) {
+          throw new CLIError('Specify a doc name to unfork, or use --all.');
+        }
+
+        const wouldRemove: string[] = [];
+        for (const name of targetNames) {
+          try {
+            const result = await previewUnforkDoc({
+              tbdRoot,
+              forkDir: FORK_DIR,
+              manifest,
+              name,
+              kind: parsedKind,
+              force: options.force,
+            });
+            manifest = result.manifest;
+            wouldRemove.push(name);
+          } catch (err) {
+            if (err instanceof ForkConflictError && err.code === 'customized') {
+              throw new CLIError(
+                `${name} has local customizations (differs from its base). ` +
+                  `Refusing to discard them. Options:\n` +
+                  `  tbd docs diff ${name}             # review your changes\n` +
+                  `  tbd docs unfork ${name} --force   # discard and fall back to upstream`,
+              );
+            }
+            throw err;
+          }
+        }
+
+        this.output.dryRun(`Would unfork ${wouldRemove.length} doc(s)`, {
+          unforked: wouldRemove,
+        });
+        if (!this.ctx.json) {
+          for (const name of wouldRemove) {
+            console.log(`  ${name}`);
+          }
+          console.log('No files modified. Re-run without --dry-run to apply.');
+        }
+        return;
+      }
+
       const removed: string[] = [];
       await withForkManifestLock(tbdRoot, async () => {
         let manifest = await readForkManifest(tbdRoot);
@@ -322,7 +371,7 @@ class DocsUnforkHandler extends BaseCommand {
               forkDir: FORK_DIR,
               manifest,
               name,
-              kind: parseKindOption(options.kind),
+              kind: parsedKind,
               force: options.force,
             });
             manifest = result.manifest;
@@ -373,11 +422,13 @@ class DocsStatusHandler extends BaseCommand {
         name: string;
         kind: string;
         label: string;
+        textLabel: string;
         path: string;
         source: string;
         customized: boolean;
         stale: boolean;
         conflicted: boolean;
+        conflictFlagPending: boolean;
         missing: boolean;
       }
       const rows: StatusRow[] = [];
@@ -389,15 +440,21 @@ class DocsStatusHandler extends BaseCommand {
         }
         const upstream = forkUpstream(tbdRoot, files, entry, caches.get(kind)!);
         const status = await forkStatusFor(tbdRoot, FORK_DIR, entry, upstream);
+        const label = stateLabel(status.state, status.stale);
+        const textLabel = status.conflictFlagPending
+          ? `${label} (conflict flag pending; run 'tbd docs update')`
+          : label;
         rows.push({
           name: entry.name,
           kind: entry.kind,
-          label: stateLabel(status.state, status.stale),
+          label,
+          textLabel,
           path: entry.path,
           source: entry.source,
           customized: status.customized,
           stale: status.stale,
           conflicted: status.conflicted,
+          conflictFlagPending: status.conflictFlagPending,
           missing: status.state === 'missing',
         });
       }
@@ -410,11 +467,13 @@ class DocsStatusHandler extends BaseCommand {
           name: l.name,
           kind: l.kind,
           label: 'local',
+          textLabel: 'local',
           path: l.relPath,
           source: '—',
           customized: false,
           stale: false,
           conflicted: false,
+          conflictFlagPending: false,
           missing: false,
         });
       }
@@ -428,6 +487,7 @@ class DocsStatusHandler extends BaseCommand {
           ...(r.source !== '—' ? { source: r.source } : {}),
           state: r.label,
           stale: r.stale,
+          conflictFlagPending: r.conflictFlagPending,
         }));
         this.output.data(createDocMap(docs, { name: 'tbd-forks' }));
         return;
@@ -443,11 +503,11 @@ class DocsStatusHandler extends BaseCommand {
 
       const nameW = Math.max(4, ...rows.map((r) => r.name.length));
       const kindW = Math.max(4, ...rows.map((r) => r.kind.length));
-      const stateW = Math.max(5, ...rows.map((r) => r.label.length));
+      const stateW = Math.max(5, ...rows.map((r) => r.textLabel.length));
       const header = `${'NAME'.padEnd(nameW)}  ${'KIND'.padEnd(kindW)}  ${'STATE'.padEnd(stateW)}  SOURCE`;
       console.log(colors.dim(header));
       for (const r of rows) {
-        const line = `${r.name.padEnd(nameW)}  ${r.kind.padEnd(kindW)}  ${r.label.padEnd(stateW)}  ${r.source}`;
+        const line = `${r.name.padEnd(nameW)}  ${r.kind.padEnd(kindW)}  ${r.textLabel.padEnd(stateW)}  ${r.source}`;
         console.log(r.label === 'local' ? colors.dim(line) : line);
       }
 
@@ -455,6 +515,7 @@ class DocsStatusHandler extends BaseCommand {
       const customizedCount = forkedRows.filter((r) => r.customized).length;
       const staleCount = forkedRows.filter((r) => r.stale).length;
       const conflictCount = forkedRows.filter((r) => r.conflicted).length;
+      const pendingClearCount = forkedRows.filter((r) => r.conflictFlagPending).length;
       const missingRows = forkedRows.filter((r) => r.missing);
       const parts = [`${customizedCount} customized`];
       if (staleCount > 0) {
@@ -462,6 +523,9 @@ class DocsStatusHandler extends BaseCommand {
       }
       if (conflictCount > 0) {
         parts.push(`${conflictCount} conflict pending`);
+      }
+      if (pendingClearCount > 0) {
+        parts.push(`${pendingClearCount} conflict flag pending; run 'tbd docs update'`);
       }
       if (locals.length > 0) {
         parts.push(`${locals.length} local`);
@@ -504,10 +568,11 @@ class DocsUpdateHandler extends BaseCommand {
       const tbdRoot = await requireInit();
       const { files } = await loadServeContext(tbdRoot);
       const applied: { entry: ForkEntry; message: string }[] = [];
+      const clearedConflicts: string[] = [];
       const decisions: { name: string; message: string }[] = [];
       const skipped: { name: string; message: string }[] = [];
 
-      await withForkManifestLock(tbdRoot, async () => {
+      const runUpdate = async (): Promise<void> => {
         let manifest = await readForkManifest(tbdRoot);
         if (names.length > 0) {
           const known = new Set(manifest.forks.map((f) => f.name));
@@ -545,15 +610,13 @@ class DocsUpdateHandler extends BaseCommand {
           if (newFileContent === undefined && newBaseContent === undefined) {
             // The conflicted flag auto-clears once markers are resolved (spec);
             // persist the clear so the committed manifest matches computed state.
-            if (
-              !options.dryRun &&
-              entry.conflicted &&
-              forkContent !== null &&
-              !hasUnresolvedConflict(forkContent)
-            ) {
-              const cleared: ForkEntry = { ...entry };
-              delete cleared.conflicted;
-              manifest = upsertFork(manifest, cleared);
+            if (entry.conflicted && forkContent !== null && !hasUnresolvedConflict(forkContent)) {
+              clearedConflicts.push(entry.name);
+              if (!options.dryRun) {
+                const cleared: ForkEntry = { ...entry };
+                delete cleared.conflicted;
+                manifest = upsertFork(manifest, cleared);
+              }
             }
             if (result.needsDecision) {
               decisions.push({ name: entry.name, message: result.message });
@@ -593,12 +656,20 @@ class DocsUpdateHandler extends BaseCommand {
           await writeForkManifest(tbdRoot, manifest);
           await regenerateForkDirReadme(tbdRoot, FORK_DIR, manifest);
         }
-      }); // end withForkManifestLock
+      };
+
+      // Dry runs must remain strictly read-only and never acquire `$GIT_COMMON_DIR/tbd/locks/`.
+      if (options.dryRun) {
+        await runUpdate();
+      } else {
+        await withForkManifestLock(tbdRoot, runUpdate);
+      }
 
       if (this.ctx.json) {
         this.output.data({
           dryRun: Boolean(options.dryRun),
           updated: applied.map((a) => a.entry.name),
+          clearedConflicts,
           needsDecision: decisions,
           skipped,
         });
@@ -606,7 +677,12 @@ class DocsUpdateHandler extends BaseCommand {
       }
 
       const colors = this.output.getColors();
-      if (applied.length === 0 && decisions.length === 0 && skipped.length === 0) {
+      if (
+        applied.length === 0 &&
+        clearedConflicts.length === 0 &&
+        decisions.length === 0 &&
+        skipped.length === 0
+      ) {
         console.log('All forked docs are up to date.');
         return;
       }
@@ -615,6 +691,17 @@ class DocsUpdateHandler extends BaseCommand {
         console.log(`${verb} ${applied.length} forked doc(s):`);
         for (const a of applied) {
           console.log(`  ${colors.success('✓')} ${a.message}`);
+        }
+      }
+      if (clearedConflicts.length > 0) {
+        if (applied.length > 0) {
+          console.log('');
+        }
+        const verb = options.dryRun
+          ? 'Would clear conflict state for'
+          : 'Cleared conflict state for';
+        for (const name of clearedConflicts) {
+          console.log(`  ${colors.success('✓')} ${verb} ${name}`);
         }
       }
       if (skipped.length > 0) {
@@ -836,6 +923,7 @@ export function registerForkSubcommands(docs: Command): void {
         all: m.all,
         kind: m.kind,
         force: m.force,
+        dryRun: m.dryRun,
         json: m.json,
       });
     });

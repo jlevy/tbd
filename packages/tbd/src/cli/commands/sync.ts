@@ -34,6 +34,8 @@ import {
   trackingRefspec,
 } from '../../file/git.js';
 import { DATA_SYNC_DIR } from '../../lib/paths.js';
+import { antigravityConversationId } from '../../lib/agent-identity.js';
+import { clearPendingPush } from '../lib/hook-state.js';
 import {
   printDocSyncDryRun,
   printDocSyncResult,
@@ -50,6 +52,7 @@ import {
   emptyTallies,
   hasTallies,
   formatSyncSummary,
+  formatSyncPhaseLine,
   parseGitStatus,
   parseGitDiff,
 } from '../../lib/sync-summary.js';
@@ -300,10 +303,14 @@ class SyncHandler extends BaseCommand {
               }
 
               if (options.pull) {
+                const startMs = performance.now();
                 await this.pullChanges(syncBranch, remote);
+                this.emitPhaseTiming('issues (pull)', startMs);
               } else if (options.push) {
                 await this.runIntegrationPushInPosition();
+                const startMs = performance.now();
                 await this.pushChanges(syncBranch, remote);
+                this.emitPhaseTiming('issues (push)', startMs);
               } else {
                 // Full sync: pull then push
                 await this.fullSync(syncBranch, remote, {
@@ -392,14 +399,17 @@ class SyncHandler extends BaseCommand {
               worktreePath: context.sharedPaths.sharedWorktreePath,
             };
             if (options.push) {
+              const startMs = performance.now();
               const reports = await runEnabledIntegrationPushes(integrationContext, {
                 assumeYes: posture.assumeYes,
                 interactive: false,
                 dryRun: posture.dryRun,
               });
               this.reportIntegrationPush(reports, posture.dryRun);
+              this.emitPhaseTiming(this.integrationPhaseLabel(reports), startMs);
               this.assertIntegrationReportsHealthy(reports);
             } else {
+              const startMs = performance.now();
               const reports = await runEnabledIntegrations(integrationContext, {
                 assumeYes: posture.assumeYes,
                 interactive: false,
@@ -407,6 +417,7 @@ class SyncHandler extends BaseCommand {
                 direction: options.pull ? 'inbound' : 'both',
               });
               this.reportIntegrationRun(reports, posture.dryRun);
+              this.emitPhaseTiming(this.integrationPhaseLabel(reports), startMs);
               this.assertIntegrationReportsHealthy(reports);
             }
             if (syncIssues) {
@@ -427,6 +438,18 @@ class SyncHandler extends BaseCommand {
     // A failed preview is reported as the real run reports its failure, below.
     if (this.ctx.dryRun && !options.status && failures.length === 0) {
       this.printDryRunPlan();
+    }
+
+    // Clear any pending Antigravity PostToolUse -> Stop push reminder once a real
+    // push-capable sync completes cleanly.
+    if (
+      !this.ctx.dryRun &&
+      !options.status &&
+      failures.length === 0 &&
+      syncIssues &&
+      !options.pull
+    ) {
+      await clearPendingPush(tbdRoot, antigravityConversationId()).catch(() => {});
     }
 
     // Roll up: every failure, named by surface, in one place — so an agent
@@ -451,6 +474,29 @@ class SyncHandler extends BaseCommand {
       }
       process.exitCode = EXIT_OPERATIONAL_ERROR;
     }
+  }
+
+  /**
+   * Emit one concise per-phase elapsed timing line in text mode
+   * (suppressed under `--quiet` and `--json`) so long syncs remain observable
+   * without carriage-return spinner noise.
+   */
+  private emitPhaseTiming(phase: string, startMs: number): void {
+    this.emitPhaseDuration(phase, performance.now() - startMs);
+  }
+
+  private emitPhaseDuration(phase: string, durationMs: number): void {
+    if (this.ctx.json || this.ctx.quiet) {
+      return;
+    }
+    const colors = this.output.getColors();
+    console.log(colors.dim(formatSyncPhaseLine(phase, durationMs)));
+  }
+
+  /** Format the integrations phase label including active provider names when available. */
+  private integrationPhaseLabel(reports: { provider: string }[]): string {
+    const providers = [...new Set(reports.map((r) => r.provider))];
+    return providers.length > 0 ? `integrations (${providers.join(', ')})` : 'integrations';
   }
 
   /** Print one line per provider for a folded integration run. */
@@ -563,6 +609,7 @@ class SyncHandler extends BaseCommand {
     }
 
     try {
+      const startMs = performance.now();
       const reports = await runEnabledIntegrationPushes(
         {
           tbdRoot: this.tbdRoot,
@@ -576,6 +623,7 @@ class SyncHandler extends BaseCommand {
         { assumeYes: posture.assumeYes, interactive: false, dryRun: posture.dryRun },
       );
       this.reportIntegrationPush(reports, posture.dryRun);
+      this.emitPhaseTiming(this.integrationPhaseLabel(reports), startMs);
       this.assertIntegrationReportsHealthy(reports);
     } catch (error) {
       this.integrationFailure = error;
@@ -608,12 +656,14 @@ class SyncHandler extends BaseCommand {
       return result;
     }
 
+    const docsStartMs = performance.now();
     const spinner = this.output.spinner('Syncing docs...');
     const result = await syncDocsWithDefaults(this.tbdRoot);
     spinner.stop();
 
     // Report results
     printDocSyncResult(this.output, result);
+    this.emitPhaseTiming('docs', docsStartMs);
     await printForkDriftNotice(this.output, this.tbdRoot);
     return result;
   }
@@ -1421,6 +1471,7 @@ class SyncHandler extends BaseCommand {
     remote: string,
     options: { force?: boolean; autoSave?: boolean; outbox?: boolean } = {},
   ): Promise<void> {
+    const fullSyncStartMs = performance.now();
     const spinner = this.output.spinner('Syncing with remote...');
     const summary: SyncSummary = emptySummary();
     const conflicts: ConflictEntry[] = [];
@@ -1521,6 +1572,7 @@ class SyncHandler extends BaseCommand {
     // fold is non-interactive, so under `guarded` the bulk guard refuses an
     // oversized run and reports it rather than writing it, leaving
     // `tbd integration sync` for the reviewed pass.
+    let integrationElapsedMs = 0;
     const foldPosture = this.config
       ? syncFoldPosture(resolveSyncFoldMode(this.config.integrations))
       : undefined;
@@ -1530,6 +1582,7 @@ class SyncHandler extends BaseCommand {
       !integrationsInert(this.config) &&
       foldPosture?.runs
     ) {
+      const startMs = performance.now();
       try {
         const reports = await runEnabledIntegrations(
           {
@@ -1545,6 +1598,7 @@ class SyncHandler extends BaseCommand {
           },
         );
         this.reportIntegrationRun(reports, foldPosture.dryRun);
+        this.emitPhaseTiming(this.integrationPhaseLabel(reports), startMs);
         this.assertIntegrationReportsHealthy(reports);
       } catch (error) {
         // Contained: git sync continues and completes. Reported here, and the
@@ -1556,6 +1610,7 @@ class SyncHandler extends BaseCommand {
             `(${error instanceof Error ? error.message : String(error)})`,
         );
       } finally {
+        integrationElapsedMs = performance.now() - startMs;
         this.integrationsRan = true;
       }
     }
@@ -1706,6 +1761,10 @@ class SyncHandler extends BaseCommand {
         this.output.success(`Synced: ${summaryText}`);
       }
     });
+    this.emitPhaseDuration(
+      'issues (fetch/merge/push)',
+      Math.max(0, performance.now() - fullSyncStartMs - integrationElapsedMs),
+    );
   }
 
   /**

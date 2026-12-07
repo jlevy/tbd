@@ -146,6 +146,24 @@ Additional rules that keep a review honest:
 End with a short verdict, the validation evidence you actually inspected, and any
 remaining risks that could not be tested locally.
 
+## Publish GitHub PR Reviews as Formal Reviews
+
+On GitHub PRs, publish code reviews as **formal GitHub PR reviews**—not plain PR issue
+comments (`gh pr comment`)—so GitHub records reviews (`pulls/<n>/reviews`) separately
+from general PR comments (`issues/<n>/comments`) and both can be rolled up cleanly.
+
+- **Batch inline findings into one formal review** via the reviews API
+  (`POST repos/$REPO/pulls/<n>/reviews` with `commit_id`, explicit `event`, `body`, and
+  `comments[]`) rather than posting standalone inline comments in a loop (which fires
+  separate notifications and creates empty-body review wrappers).
+- **Keep reviews and replies on their proper channels:** use `event=COMMENT` with a
+  textual verdict by default (GitHub rejects self-`APPROVE` and self-`REQUEST_CHANGES`),
+  reserve `gh pr comment` for non-review conversation and author disposition summaries,
+  and reply to inline findings inside their review threads.
+
+For the full review-state contract, markers, and fallback rules, see
+`tbd shortcut pr-review-workflows`.
+
 ## Investigate These High-Risk Patterns Before Reporting Them
 
 Patterns worth grepping for, each with the question that decides whether it is a

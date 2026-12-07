@@ -313,7 +313,7 @@ export async function updateOne(input: UpdateOneInput): Promise<UpdateOneResult>
       newFileContent: merge.merged,
       newBaseContent: upstreamContent,
       setConflicted: true,
-      message: `${name}: wrote merged content with conflict markers; resolve them, then it returns to 'customized'`,
+      message: `${name}: wrote merged content with conflict markers; resolve them, then run 'tbd docs update' to clear conflict state`,
     };
   }
   // Default: skip and surface the decision.
