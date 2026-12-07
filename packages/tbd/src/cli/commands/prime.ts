@@ -19,7 +19,13 @@ import { findTbdRoot, readConfig, hasSeenWelcome, markWelcomeSeen } from '../../
 import { stripFrontmatter } from '../../utils/markdown-utils.js';
 import { VERSION } from '../lib/version.js';
 import { InvalidDecisionDataError, listIssues } from '../../file/storage.js';
-import { DEFAULT_SHORTCUT_PATHS, DEFAULT_GUIDELINES_PATHS } from '../../lib/paths.js';
+import {
+  DEFAULT_SHORTCUT_PATHS,
+  DEFAULT_GUIDELINES_PATHS,
+  resolveSharedTbdPaths,
+} from '../../lib/paths.js';
+import { readEffectiveFormat } from '../../file/common-dir-layout.js';
+import { identityFor } from '../lib/acting-identity.js';
 import { getClaudePaths } from '../../lib/integration-paths.js';
 import type { Issue } from '../../lib/types.js';
 import { blockerReleases } from '../../lib/issue-selection.js';
@@ -37,30 +43,34 @@ import {
   type PolicyStatus,
 } from '../../lib/policy-grants.js';
 
+export type SkillSurface = 'portable' | 'claude';
+
 export interface PrimeOptions {
   export?: boolean;
   brief?: boolean;
+  status?: boolean;
 }
 
 /**
- * Get the path to the bundled SKILL.md file.
+ * Get the path to the bundled SKILL.md file for the requested surface.
  */
-function getSkillPath(): string {
+function getSkillPath(surface: SkillSurface = 'portable'): string {
   const __filename = fileURLToPath(import.meta.url);
   const __dirname = dirname(__filename);
   // When bundled, runs from dist/bin.mjs or dist/cli.mjs
-  // Docs are at dist/docs/SKILL.md (same level as the bundle)
-  return join(__dirname, 'docs', 'SKILL.md');
+  // Docs are at dist/docs/SKILL.md (portable) and dist/docs/SKILL-claude.md (Claude Code)
+  const filename = surface === 'claude' ? 'SKILL-claude.md' : 'SKILL.md';
+  return join(__dirname, 'docs', filename);
 }
 
 /**
  * Load the skill content from the bundled SKILL.md file with fallbacks.
  * This is exported for use by setup.ts for skill installation.
  */
-export async function loadSkillContent(): Promise<string> {
-  // Try bundled location first (dist/docs/SKILL.md)
+export async function loadSkillContent(surface: SkillSurface = 'portable'): Promise<string> {
+  // Try bundled location first (dist/docs/SKILL.md or dist/docs/SKILL-claude.md)
   try {
-    return await readFile(getSkillPath(), 'utf-8');
+    return await readFile(getSkillPath(surface), 'utf-8');
   } catch {
     // Fallback: compose from source files during development
   }
@@ -72,7 +82,8 @@ export async function loadSkillContent(): Promise<string> {
     const __dirname = dirname(__filename);
     // From packages/tbd/src/cli/commands/ go to packages/tbd/docs/
     const docsDir = join(__dirname, '..', '..', '..', 'docs');
-    const headerPath = join(docsDir, 'install', 'claude-header.md');
+    const headerFile = surface === 'claude' ? 'claude-header.md' : 'portable-header.md';
+    const headerPath = join(docsDir, 'install', headerFile);
     const skillPath = join(docsDir, 'shortcuts', 'system', 'skill-baseline.md');
 
     const header = await readFile(headerPath, 'utf-8');
@@ -332,6 +343,12 @@ class PrimeHandler extends BaseCommand {
       console.log('');
     }
 
+    // Status-only mode: dynamic status + policy grants without repeating the skill body
+    if (options.status) {
+      await this.renderDynamicStatus(tbdRoot);
+      return;
+    }
+
     // Brief mode: dynamic status + abbreviated skill content
     if (options.brief) {
       await this.renderBriefOrientation(tbdRoot);
@@ -390,8 +407,25 @@ class PrimeHandler extends BaseCommand {
     try {
       const config = await readConfig(tbdRoot);
       console.log(`Repository: ${config.display.id_prefix || 'unknown'}`);
+      try {
+        const sharedPaths = await resolveSharedTbdPaths(tbdRoot);
+        const effectiveFormat = await readEffectiveFormat(sharedPaths.sharedLayoutPath, config);
+        const formatSuffix =
+          effectiveFormat !== config.tbd_format ? ` (checkout config: ${config.tbd_format})` : '';
+        console.log(`Format: ${effectiveFormat}${formatSuffix}`);
+      } catch {
+        console.log(`Format: ${config.tbd_format}`);
+      }
     } catch {
       console.log('Repository: unknown');
+    }
+
+    // Acting agent identity
+    try {
+      const identity = await identityFor(tbdRoot);
+      console.log(`Identity: ${identity.name} (${identity.harness}, via ${identity.source})`);
+    } catch {
+      // Non-critical
     }
 
     // Get issue stats
@@ -658,6 +692,10 @@ export const primeCommand = new Command('prime')
   .description('Show full orientation with workflow context')
   .option('--export', 'Output default content (ignores PRIME.md override)')
   .option('--brief', 'Output abbreviated orientation (~35 lines) for constrained contexts')
+  .option(
+    '--status',
+    'Output dynamic project status, identity, and policy grants without repeating the skill body',
+  )
   .action(async (options: PrimeOptions, command) => {
     await runPrime(command, options);
   });

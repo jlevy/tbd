@@ -493,7 +493,7 @@ export const shortcutCommand = new Command('shortcut')
   .option('--all', 'Include shadowed shortcuts (use with --list)')
   .option(
     '--category <category>',
-    'Filter by category: planning, documentation, review, git, cleanup, session, meta',
+    'Filter by category: cleanup, documentation, git, meta, planning, research, review, session, testing, workflow',
   )
   .option('--refresh', 'Refresh the cached shortcut directory')
   .option('--quiet', 'Suppress output (use with --refresh)')

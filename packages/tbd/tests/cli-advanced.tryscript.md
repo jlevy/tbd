@@ -495,19 +495,6 @@ Commands:
   remove <id> <labels...>  Remove labels from an issue
   list                     List all labels in use
   help [command]           display help for command
-
-IMPORTANT:
-  Agents unfamiliar with tbd should run `tbd prime` for full workflow context.
-
-Getting Started:
-  npm install -g --ignore-scripts --before="$(node -p 'new Date(Date.now() - 14 * 86400000).toISOString()')" get-tbd
-  tbd setup --auto --prefix=<name>
-
-  This initializes tbd and configures your coding agents automatically.
-  To refresh setup (idempotent, safe anytime): `tbd setup --auto`
-  For managed docs: `tbd docs`
-
-For more on tbd, see: https://github.com/jlevy/tbd
 ? 0
 ```
 
@@ -540,19 +527,6 @@ Commands:
                                   on each depends-on)
   list <id>                       List dependencies for an issue
   help [command]                  display help for command
-
-IMPORTANT:
-  Agents unfamiliar with tbd should run `tbd prime` for full workflow context.
-
-Getting Started:
-  npm install -g --ignore-scripts --before="$(node -p 'new Date(Date.now() - 14 * 86400000).toISOString()')" get-tbd
-  tbd setup --auto --prefix=<name>
-
-  This initializes tbd and configures your coding agents automatically.
-  To refresh setup (idempotent, safe anytime): `tbd setup --auto`
-  For managed docs: `tbd docs`
-
-For more on tbd, see: https://github.com/jlevy/tbd
 ? 0
 ```
 
@@ -583,19 +557,6 @@ Commands:
   get [options] <key>       Get a configuration value
   activate-format <format>  Explicitly activate repository format f09
   help [command]            display help for command
-
-IMPORTANT:
-  Agents unfamiliar with tbd should run `tbd prime` for full workflow context.
-
-Getting Started:
-  npm install -g --ignore-scripts --before="$(node -p 'new Date(Date.now() - 14 * 86400000).toISOString()')" get-tbd
-  tbd setup --auto --prefix=<name>
-
-  This initializes tbd and configures your coding agents automatically.
-  To refresh setup (idempotent, safe anytime): `tbd setup --auto`
-  For managed docs: `tbd docs`
-
-For more on tbd, see: https://github.com/jlevy/tbd
 ? 0
 ```
 
@@ -625,18 +586,5 @@ Commands:
   show <id> <timestamp>     Show attic entry details
   restore <id> <timestamp>  Restore lost value from attic
   help [command]            display help for command
-
-IMPORTANT:
-  Agents unfamiliar with tbd should run `tbd prime` for full workflow context.
-
-Getting Started:
-  npm install -g --ignore-scripts --before="$(node -p 'new Date(Date.now() - 14 * 86400000).toISOString()')" get-tbd
-  tbd setup --auto --prefix=<name>
-
-  This initializes tbd and configures your coding agents automatically.
-  To refresh setup (idempotent, safe anytime): `tbd setup --auto`
-  For managed docs: `tbd docs`
-
-For more on tbd, see: https://github.com/jlevy/tbd
 ? 0
 ```

@@ -1,5 +1,4 @@
 ---
-allowed-tools: Bash(tbd:*) Read Write
 description: |-
   Git-native issue tracking (beads), coding guidelines, knowledge injection, and spec-driven planning for AI agents. Drop-in replacement for bd/Beads with simpler architecture.
   Use for: tracking issues/beads with dependencies, creating bugs/features/tasks, planning specs, implementing features from specs, code reviews, committing code, creating PRs, reviewing and merging PRs, delegating to sub-agents, setting up tbd and project policy grants, loading coding guidelines (TypeScript, Python, Rust, TDD, golden testing, Convex, monorepo patterns), code cleanup, research briefs, architecture docs, agent handoffs, external tracker and Linear integration setup, personal Linear API key onboarding, viewing beads in a live browser, and checking out third-party library source code.
@@ -104,6 +103,22 @@ Browser filters change only the presentation.
 Starting the viewer never justifies an implicit fetch, merge, or push; run `tbd sync`
 only when the user asks to exchange remote bead state, after which its local result also
 appears automatically.
+
+**Storage boundary and sandboxed execution:**
+
+- Operate internal bead storage, doc caches, and machine-local state (`.git/tbd/`,
+  `.tbd/state.yml`, `.tbd/docs/`, `.tbd/doc-forks/base/`) strictly through the `tbd`
+  CLI. Do not hand-edit those files or run raw `git` commands on `tbd-sync`.
+- Documented tracked config edits (such as `.tbd/config.yml` when
+  `tbd shortcut setup-linear` directs it) and recovery files (such as
+  `.tbd/workspaces/outbox/`) are permitted where their shortcuts instruct them.
+- In sandboxed harnesses that restrict writes under `.git/`, steady-state read-only
+  commands (`status`, `list`, `show`, `ready`, `search`, `stats`, `prime`,
+  `policy show`, `docs list/status/show`, `docs update --dry-run`,
+  `docs unfork --dry-run`) need no `.git/tbd/` write access; mutating commands
+  (`create`, `start`, `update`, `close`, `sync`, `doctor`, `setup`, mutating `docs`
+  verbs) require write access to `.git/tbd/`. `tbd web --open` runs as a long-running
+  background process.
 
 **Welcoming a user:** When users ask “what is tbd?”
 or want help → run `tbd shortcut welcome-user`
@@ -300,22 +315,11 @@ It pushes only tbd’s own data-sync branch (`tbd-sync` unless the project confi
 another), which carries bead and doc data and never code or a PR. With an external
 tracker enabled it also syncs that tracker, under that tracker’s own grant.
 
-**Remote/proxied session where GitHub seems blocked?** If the environment has egress,
-`gh` works through a scoped `NO_PROXY` bypass.
-Three facts decide most of these:
-
-- The git remote may sit behind a **ref-scoped credential broker**: pushes to
-  `refs/heads/*` succeed, pushes to `refs/tags/*` fail with HTTP 403. That refusal is
-  the broker’s policy: never create the tag another way, such as `gh api .../git/refs`,
-  since a `v*` tag can publish a release.
-  Report the refusal and ask the user to create the tag.
-- `git push --dry-run` **passes** for tags the broker then refuses at receive-pack, so a
-  clean dry run proves nothing.
-- A GitHub-host 403 carrying no `x-github-request-id` header is proxy-manufactured, not
-  an organization egress denial.
-
-Run `tbd shortcut setup-github-cli` and follow “Proxied Remote Sessions” before
-concluding gh is unavailable.
+**Remote/proxied session where GitHub seems blocked?** Run
+`tbd shortcut setup-github-cli` and follow “Proxied Remote Sessions” before concluding
+`gh` is unavailable (including `NO_PROXY` guidance, ref-scoped tag push 403s where
+`git push --dry-run` can pass, and proxy-manufactured 403s without
+`x-github-request-id`).
 
 ## Bead Tracking Rules
 
@@ -473,34 +477,14 @@ So a user joining a repo whose team already syncs needs *only* a key—never a c
 edit, and never `integration sync --push` (their links arrived with the clone; after a
 dry-run preview, plain `tbd sync` first pulls the team’s current bead state and then
 reconciles Linear). Run `tbd integration status --offline` first in every case.
-Full details: the External Tracker Integrations section of `tbd docs`. Bulk runs over 20
-creates / 40 updates refuse without `--yes`. Never echo credentials into output or
-commits. Use the key only through tbd: to read a tracker issue the user names or links,
-import it with `--pull --external` rather than calling the tracker’s API with the key or
-opening the issue in a browser.
-`--pull` never replays or performs provider writes; deferred claims and conflict notices
-remain journaled until the next full sync.
-Link/inbound creation refuse a remote `tbd://bead/…` claim unless `--force` is explicit
-and the old claim was verified stale.
-Configured `project` scopes both creates and automatic inbound scans; an explicit
-`--external` import bypasses that scan scope.
-`identity.user_map` is an explicit assignee alias override.
-Outbound handles can also reuse a stable bridge binding or resolve by one exact Linear
-directory match; ambiguous and missing matches are skipped.
-Inbound provider identities still need the map before they become bead aliases.
-Emails and raw provider payloads never persist.
-`identity.agent_map` maps only installed Linear app agents that may receive a bead
-delegate; unmapped session delegates stay local and are reported as skipped.
-`identity.state_map` selects state names for `backlog`, `unstarted`, `started`,
-`completed`, `canceled`, and `duplicate`. Interactive `tbd integration setup` records
-ambiguous choices; non-interactive and dry-run setup leave them unresolved, and
-`tbd doctor` reports only the offline plan without persisting it.
-Linear sub-issues import parent-first and never flatten; `max_nesting` limits only new
-outbound creation. Comments are append-only and paginated; edits, deletions, reactions,
-and thread shape are not synchronized.
-Linear descriptions carry a tbd-owned `⟦tbd⟧` … `⟦/tbd⟧` region.
-Human prose outside it is preserved; legacy HTML-comment delimiters are upgraded on the
-next outbound sync. Never hand-edit the managed region—change the bead and sync instead.
+Full details (including `identity.user_map` / `agent_map` / `state_map`, sub-issue
+nesting, append-only comments, and the managed `⟦tbd⟧` description region): see the
+External Tracker Integrations section of `tbd docs`. Bulk runs over 20 creates / 40
+updates refuse without `--yes`. Never echo credentials into output or commits.
+Use the key only through tbd: to read a tracker issue the user names or links, import it
+with `--pull --external` rather than calling the tracker’s API with the key or opening
+the issue in a browser.
+`--pull` never replays or performs provider writes.
 
 Within `tbd integration sync`, bare = both directions, `--push` = outbound only, and
 `--pull` = inbound only.

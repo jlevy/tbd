@@ -217,6 +217,49 @@ To see the files directly:
 
 ## Worktree Issues
 
+### Sandbox Blocks `.git/tbd/` Lock or Write Access (`EPERM`)
+
+**Symptoms:**
+- Bead writes (`tbd create`, `tbd start`, `tbd close`) or `tbd sync` fail with
+  `Cannot acquire the shared tbd data-sync lock (EPERM)` even though workspace files are
+  writable
+- `tbd doctor` reports `Shared lock writability - lock path not writable (EPERM)`
+
+**Causes:**
+- An agent sandbox protecting `.git/` inside the checkout (such as Antigravity’s default
+  macOS Seatbelt sandbox) or a linked-worktree sandbox whose `$GIT_COMMON_DIR/tbd/` sits
+  outside the writable root (such as Codex worktrees), alongside ordinary filesystem
+  permissions or ACLs
+
+**Solutions:**
+1. Steady-state read-only commands (`tbd list`, `tbd show`, `tbd ready`, `tbd status`,
+   `tbd prime`) and named dry-run previews (`tbd docs fork/update/unfork --dry-run`,
+   `tbd sync --dry-run`, `tbd sync --status`) stay lock-free and continue to work inside
+   the sandbox. (Note: auto-repair on a fresh or damaged checkout and `tbd doctor`’s
+   intentional shared-lock writability probe touch `$GIT_COMMON_DIR/tbd/locks/`.)
+2. Run bead write and `tbd sync` commands with elevated/unsandboxed execution, add
+   `$GIT_COMMON_DIR/tbd/` to the sandbox allowlist, or fix OS permissions/ACLs if no
+   sandbox is active.
+3. Run `tbd doctor` to confirm the lock path and diagnosis.
+
+### Verifying Sub-Agent Workspace Topology (`--git-common-dir`)
+
+When delegating parallel work in isolated workspaces (such as Antigravity `share` or
+`branch` workspaces, or manual `git worktree` checkouts), do not assume whether a
+sub-agent shares bead storage with the parent.
+Compare the canonical Git common directory in both parent and sub-agent:
+
+```bash
+git rev-parse --path-format=absolute --git-common-dir
+```
+
+- **Same common directory (linked worktree / shared repo storage):** both sessions share
+  `$GIT_COMMON_DIR/tbd/data-sync-worktree` directly; use distinct acting names and claim
+  checks per `tbd shortcut coordinate-collaborators`.
+- **Different common directory (independent clone):** bead writes stay isolated to the
+  sub-agent’s clone until exchanged via `tbd sync` (or committed `.tbd/workspaces/`
+  outbox) before the workspace is removed.
+
 ### Worktree corrupted
 
 **Symptoms:**

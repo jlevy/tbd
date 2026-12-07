@@ -32,6 +32,10 @@ export interface ConfigSectionData {
   syncBranch: string | null;
   remote: string | null;
   displayPrefix: string | null;
+  format?: string | null;
+  checkoutFormat?: string | null;
+  identity?: string | null;
+  policies?: string | null;
 }
 
 /**
@@ -143,6 +147,16 @@ export function renderConfigSection(
   }
   if (data.displayPrefix) {
     console.log(`${colors.dim('ID prefix:')} ${data.displayPrefix}-`);
+  }
+  if (data.format) {
+    const checkoutNote = data.checkoutFormat ? ` (checkout config: ${data.checkoutFormat})` : '';
+    console.log(`${colors.dim('Format:')} ${data.format}${checkoutNote}`);
+  }
+  if (data.identity) {
+    console.log(`${colors.dim('Identity:')} ${data.identity}`);
+  }
+  if (data.policies) {
+    console.log(`${colors.dim('Policies:')} ${data.policies}`);
   }
 }
 

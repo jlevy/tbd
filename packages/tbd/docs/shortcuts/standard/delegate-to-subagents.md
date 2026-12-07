@@ -191,6 +191,53 @@ tbd’s generated `tbd-*` definitions stay in the project (`.claude/agents/` and
 - Continue a sub-agent with a follow-up task, and close finished sub-agents, which
   otherwise hold concurrency slots.
 
+### Antigravity
+
+Antigravity exposes three multi-agent levels—pick the lightest one that fits:
+
+1. **Direct subagents (`invoke_subagent`, `define_subagent`, `manage_subagents`,
+   `send_message`):** default for focused background tasks.
+   Built-in types include `self` (inherits full tools/config) and `research` (read-only
+   codebase/web exploration).
+   Use `define_subagent` for specialized per-session roles with explicit
+   `EnableWriteTools`, `EnableMCPTools`, and (only when a brief authorizes nested
+   delegation) `EnableSubagentTools`. Persistent custom agents live in
+   `.agents/agents/<name>.md`.
+2. **Scripted multi-agent workflows (`run_workflow`):** use when orchestration logic
+   belongs in Python (`agent`, `parallel`, `pipeline`, `phase`, `call_tool`) for
+   deterministic fan-out/fan-in across many files or modules.
+   Covered by `subagents: granted`.
+3. **Multi-agent swarms (`/swarm` or `/teamwork`):** **strictly user-initiated.** Never
+   invoke `swarm` (`add`, `status`, `models`, `title`) unprompted; a `subagents` grant
+   does not authorize starting a swarm.
+
+Platform controls and rules:
+
+- **Model selection:** `invoke_subagent` and `run_workflow` accept abstract tier
+  selectors (`inherit`, `pro`, `flash`, `flash_lite`) with no per-spawn reasoning-effort
+  knob. Record the requested selector and note that per-spawn reasoning effort was not
+  controllable. Inside a user-initiated `/swarm` (or `.agents/agents/<name>.md`),
+  explicit catalog model pinning is available.
+- **Workspace isolation:** keep `Workspace: "inherit"` for read-only reviewers.
+  When spawning parallel writers with `share` or `branch`, verify actual Git topology by
+  comparing canonical `git rev-parse --path-format=absolute --git-common-dir` on parent
+  and sub-agent, then follow `tbd shortcut coordinate-collaborators` (a shared common
+  dir shares beads directly; a separate clone requires `tbd sync` or an outbox).
+  Always integrate edits before calling `manage_subagents` `kill`, which deletes `share`
+  and `branch` workspaces.
+- **Reactive wakeup (no polling):** subagents run asynchronously in the background and
+  deliver completion notifications automatically.
+  Do not poll in a loop; end the turn when waiting for results, and continue an existing
+  sub-agent with `send_message` using its `conversationId`.
+
+### Gemini CLI
+
+- Define persistent project subagents under `.gemini/agents/<name>.md` and configure
+  per-agent overrides in `.gemini/settings.json` under `agents.overrides`
+  (`modelConfig.model`, `runConfig.maxTurns`). Built-in subagents include read-only
+  investigation and generalist helpers.
+- Record the configured model and note any reasoning controls the runtime could not set.
+
 ### Other Platforms
 
 Use the platform’s documented sub-agent mechanism under the same rules, and record which
@@ -207,10 +254,14 @@ Do the tasks in sequence in the current session (see Single-Agent Fallback).
   a fork, and Codex tells its model that a full-history fork keeps the parent’s model
   and reasoning effort.
   Fork only when the sub-agent needs your conversation and the same model will do.
-- **Name the model on every spawn,** and check for overrides that would change or block
-  it.
+- **Name the model (or platform tier selector) on every spawn,** and check for overrides
+  that would change or block it.
+  On platforms with abstract tier selectors (such as Antigravity’s `inherit`, `pro`,
+  `flash`, `flash_lite`), set the selector explicitly and record what could and could
+  not be controlled.
 - **Name a sub-agent** at spawn when you expect to come back to it.
-- **Close finished sub-agents,** which otherwise hold concurrency slots.
+- **Close finished sub-agents,** which otherwise hold concurrency slots (first integrate
+  any edits in isolated `share` or `branch` workspaces).
 
 ## 4. Write a Self-Contained Brief
 
@@ -265,18 +316,20 @@ Current models verify their own work, and extra instructions cause over-verifica
 
 - Keep doing useful, non-overlapping work while sub-agents run, and wait only when the
   next step needs a result.
-  When you must wait, wait in short intervals and check the state between them rather
-  than in one long block.
+  On polling harnesses, wait in short intervals and check state between them rather than
+  in one long block; on event-driven harnesses with reactive wakeup (such as
+  Antigravity), do not poll in a loop—end the turn and let the completion notification
+  wake you.
 - Never predict or report a result that has not arrived; if asked, say the sub-agent is
   still running.
 - Do not read a running sub-agent’s transcript; read it after the sub-agent stops.
 - **Continue, don’t restart.** For follow-up work on the same task, continue the
-  existing sub-agent (SendMessage in Claude Code, a follow-up task in Codex): it keeps
-  its context, and its cache is still warm when the gap is shorter than the TTL. After a
-  longer gap the context survives but the prefix is rewritten, so continuing then costs
-  about what a fresh start costs.
-  A sub-agent that is nearing its context limit should hand off to a fresh one with
-  `tbd shortcut agent-handoff` rather than compact.
+  existing sub-agent (SendMessage in Claude Code, a follow-up task in Codex,
+  `send_message` with its `conversationId` in Antigravity): it keeps its context, and
+  its cache is still warm when the gap is shorter than the TTL. After a longer gap the
+  context survives but the prefix is rewritten, so continuing then costs about what a
+  fresh start costs. A sub-agent that is nearing its context limit should hand off to a
+  fresh one with `tbd shortcut agent-handoff` rather than compact.
 
 ## 6. Verify Every Claim
 

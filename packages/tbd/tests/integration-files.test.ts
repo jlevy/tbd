@@ -453,13 +453,17 @@ describe('integration file formats', () => {
       expect(committed).toBe(composed);
     });
 
-    it('has valid Agent Skills frontmatter', async () => {
+    it('has valid portable Agent Skills frontmatter without Claude-only allowed-tools', async () => {
       const committed = await readDoc(distSkillPath);
       const frontmatter = parseFrontmatter(committed);
       expect(frontmatter).not.toBeNull();
       expect(frontmatter).toContain('name:');
       expect(frontmatter).toContain('description:');
-      expect(frontmatter).toContain('allowed-tools: Bash(tbd:*) Read Write');
+      expect(frontmatter).not.toContain('allowed-tools:');
+
+      const claudeComposed = await readDoc(join(docsDir, 'SKILL-claude.md'));
+      const claudeFrontmatter = parseFrontmatter(claudeComposed);
+      expect(claudeFrontmatter).toContain('allowed-tools: Bash(tbd:*) Read Write');
     });
   });
 

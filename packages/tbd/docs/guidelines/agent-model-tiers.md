@@ -92,6 +92,19 @@ the platform.
   keeps the full Codex prompt and `AGENTS.md`, so the matching definitions `tbd setup`
   generates in `.codex/agents/` are a convenience, not a requirement.
   A definition’s `developer_instructions` replace the parent’s rather than add to them.
+- **Antigravity** selects models on `invoke_subagent` and `run_workflow` through
+  abstract tier selectors (`inherit`, `pro`, `flash`, `flash_lite`) without a per-spawn
+  reasoning-effort knob.
+  Use `inherit` (when the coordinator is already on the strongest model) or `pro` for
+  strong-tier work, `pro` or `inherit` for moderate-tier work, and `flash` /
+  `flash_lite` for fast-tier administrative work, and record both the requested selector
+  and that per-spawn reasoning effort was not controllable in review headers.
+  Inside a user-initiated `/swarm` or persistent `.agents/agents/*.md` definition,
+  explicit catalog model pinning is supported.
+- **Gemini CLI** sets sub-agent models through `.gemini/agents/*.md` definitions and
+  `.gemini/settings.json` `agents.overrides` (`modelConfig.model`,
+  `runConfig.maxTurns`). Record the configured model and any reasoning settings the
+  runtime could not control.
 - **Other platforms** get no generated files.
   Apply the tier definitions directly with the platform’s own controls, and record which
   settings it could not control.
@@ -129,23 +142,29 @@ The figures and sources are in the tbd repository’s
 `docs/project/research/current/research-2026-09-16-subagent-guidance-anthropic-openai.md`
 (github.com/jlevy/tbd), which is not packaged with the CLI.
 
-## Suggested Models as of 2026-09-30
+## Suggested Models as of 2026-12-06
 
-> **Suggestions as of 2026-09-30, not requirements.** Model names and reasoning levels
+> **Suggestions as of 2026-12-06, not requirements.** Model names and reasoning levels
 > change quickly and must be kept current: update these examples when a provider’s
 > lineup changes, and prefer a current equivalent over a retired name.
 > Other providers’ models map to the tiers the same way.
 
-| Tier | Anthropic example | OpenAI example |
-| --- | --- | --- |
-| strong | Opus 5.5 (`claude-opus-5-5`) at `max` or `xhigh` | GPT-6 Astra (`gpt-6-astra`) at `max` or `xhigh` |
-| moderate | Opus 5.5 (`claude-opus-5-5`) at `max` or `xhigh` | GPT-6.1 Sol (`gpt-6.1-sol`) at `max` or `xhigh` |
-| fast | Opus 5.5 (`claude-opus-5-5`) at `high` or `medium` | GPT-6.1 Sol (`gpt-6.1-sol`) at `high` or `medium` |
+| Tier | Anthropic example | OpenAI example | Google (Antigravity / Gemini CLI) example |
+| --- | --- | --- | --- |
+| strong | Opus 5.5 (`claude-opus-5-5`) at `max` or `xhigh` | GPT-6 Astra (`gpt-6-astra`) at `max` or `xhigh` | Gemini 4 Neon (High) / `inherit` or `pro` (highest reasoning available) |
+| moderate | Opus 5.5 (`claude-opus-5-5`) at `max` or `xhigh` | GPT-6.1 Sol (`gpt-6.1-sol`) at `max` or `xhigh` | Gemini 4 Neon or Gemini 4 Pro / `inherit` or `pro` |
+| fast | Opus 5.5 (`claude-opus-5-5`) at `high` or `medium` | GPT-6.1 Sol (`gpt-6.1-sol`) at `high` or `medium` | Gemini 4 Hydrogen or Gemini Flash / `flash` or `flash_lite` |
 
 The standard Claude model is pinned to Opus 5.5 for every tier; reasoning level
 separates the work. Fable 5.1 remains an optional escalation when requested, rather than
 an implicit replacement for that preference.
 The exact pin avoids provider-specific `opus` aliases resolving to an older version.
+
+In Antigravity, `invoke_subagent` and `run_workflow` accept only the abstract tier
+selectors (`inherit`, `pro`, `flash`, `flash_lite`) and inherit the session’s active
+model (for example Gemini 4 Neon) under `inherit`, whereas user-initiated `/swarm`
+workers and `.agents/agents/*.md` definitions can pin specific catalog models (such as
+Gemini 4 Neon, Gemini 4 Carbon, or Gemini 4 Hydrogen) by role.
 
 The current OpenAI examples follow the
 [Codex model documentation](https://learn.chatgpt.com/docs/models).

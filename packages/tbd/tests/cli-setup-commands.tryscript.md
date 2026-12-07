@@ -58,19 +58,6 @@ Global Options:
   --json             Output as JSON
   --color <when>     Colorize output: auto, always, never (default: "auto")
   --debug            Show internal IDs alongside public IDs for debugging
-
-IMPORTANT:
-  Agents unfamiliar with tbd should run `tbd prime` for full workflow context.
-
-Getting Started:
-  npm install -g --ignore-scripts --before="$(node -p 'new Date(Date.now() - 14 * 86400000).toISOString()')" get-tbd
-  tbd setup --auto --prefix=<name>
-
-  This initializes tbd and configures your coding agents automatically.
-  To refresh setup (idempotent, safe anytime): `tbd setup --auto`
-  For managed docs: `tbd docs`
-
-For more on tbd, see: https://github.com/jlevy/tbd
 ? 0
 ```
 

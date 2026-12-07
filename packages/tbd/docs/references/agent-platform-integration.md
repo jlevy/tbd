@@ -1,14 +1,14 @@
 ---
 title: Agent Platform Integration
-description: Managed AGENTS.md, L3 setup and lifecycle, hooks, MCP, and current Claude Code and Codex skill and plugin guidance
+description: Managed AGENTS.md, L3 setup and lifecycle, hooks, MCP, and current Claude Code, Codex, Antigravity, and Gemini CLI skill and plugin guidance
 author: Joshua Levy (github.com/jlevy) with LLM assistance
 category: general
 ---
 # Agent Platform Integration
 
 Load this reference when implementing an L2b managed `AGENTS.md` block, an L3 setup or
-migration system, lifecycle hooks, MCP integration, or Claude Code or Codex plugin
-packaging.
+migration system, lifecycle hooks, MCP integration, or Claude Code, Codex, Antigravity,
+or Gemini CLI plugin packaging.
 
 ## L2b: Managed Project Orientation
 
@@ -220,6 +220,48 @@ Use the smallest combination that serves the audience:
 Do not require `agents/openai.yaml`, a Codex plugin, a Claude plugin, or per-agent
 copies for every portable skill.
 Add each surface only for a concrete consumer or distribution need.
+
+## Antigravity Guidance
+
+Antigravity loads portable repository skills and rules natively and adds its own
+workspace hooks, subagents, and plugin bundles:
+
+- **Skills and rules:** workspace skills load from `.agents/skills/<name>/SKILL.md`
+  (global `~/.gemini/antigravity/skills/`), and always-on instructions load from
+  `AGENTS.md` plus `.agents/rules/*.md`. Keep portable skills free of Claude-only
+  frontmatter such as `allowed-tools`.
+- **Hooks:** configured in `.agents/hooks.json` as a map of named hook groups
+  (`SessionStart`, `PostToolUse`, `Stop`, etc.). Hook commands run with CWD set to the
+  directory containing `hooks.json` (`.agents/`), receive camelCase JSON on stdin
+  (`toolCall`, `conversationId`, `terminationReason`, `continuationActive`), and return
+  JSON on stdout (`injectSteps` on `SessionStart`, `{}` for passive `PostToolUse`
+  observers, `{"decision":"continue","reason":"..."}` on `Stop`).
+- **Subagents and plugins:** persistent custom subagents live in
+  `.agents/agents/<name>.md`; installable plugins bundle `plugin.json`, `hooks.json`,
+  `skills/`, `rules/`, and `agents/`.
+- **Sandboxing and PTYs:** Antigravity executes shell commands in a PTY (`isTTY: true`)
+  with `TERM=dumb`, `PAGER=cat`, and `ANTIGRAVITY_AGENT` set, under a default Seatbelt
+  sandbox that allows workspace writes while blocking `.git/` writes (`EPERM`) and
+  network egress. CLIs should treat `TERM=dumb` and harness env vars as non-interactive
+  (no pagers or spinner frames), keep dry-run previews lock-free, and diagnose `.git/`
+  `EPERM` honestly as sandbox or OS permission restriction.
+
+## Gemini CLI Guidance
+
+Gemini CLI uses `.gemini/` for project settings, hooks, skills, and custom subagents:
+
+- **Context files:** defaults to `GEMINI.md`; configure `context.fileName` in
+  `.gemini/settings.json` to include `AGENTS.md` alongside `GEMINI.md` (preserving
+  existing user entries whether stored as a string or array).
+- **Hooks:** configured in `.gemini/settings.json` (`SessionStart`, `AfterTool` matched
+  on `run_shell_command`). Hook stdout must be **pure JSON**
+  (`{"hookSpecificOutput":{"additionalContext":"..."}}` or `{}`); all diagnostics go to
+  stderr. Do not rely on `PreCompress` to restore model context—it is asynchronous and
+  advisory in Gemini CLI.
+- **Skills, subagents, and extensions:** workspace skills load from `.agents/skills/` or
+  `.gemini/skills/`, custom subagents live in `.gemini/agents/<name>.md` (with
+  `agents.overrides` in `settings.json`), and shareable bundles ship as Gemini CLI
+  extensions.
 
 ## Platform Validation
 

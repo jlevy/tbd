@@ -23,7 +23,7 @@ import { writeFile } from 'atomically';
 
 import { BaseCommand } from '../lib/base-command.js';
 import { CLIError } from '../lib/errors.js';
-import { loadSkillContent, runPrime } from './prime.js';
+import { loadSkillContent, runPrime, type SkillSurface } from './prime.js';
 import { readBeadsImportFile, runImport } from './import.js';
 import {
   CURRENT_FORMAT,
@@ -177,15 +177,23 @@ const COMMON_DOC_FOOTER =
 
 /**
  * Build the full generated SKILL.md payload: the bundled skill content with the
- * shortcut/guideline directory before the terminal footer and a DO NOT EDIT
- * marker after the frontmatter. This is the single source for every skill surface
- * (the portable .agents/skills install and the .claude/skills mirror) so they stay
- * identical.
+ * Build the complete SKILL.md payload for a given surface: surface-specific
+ * frontmatter + skill baseline + shortcut/guideline directory before the terminal
+ * footer + DO NOT EDIT marker after the frontmatter. The portable surface
+ * (`.agents/skills/tbd/SKILL.md`) uses portable Agent Skills frontmatter without
+ * Claude-specific `allowed-tools`; the Claude mirror (`.claude/skills/tbd/SKILL.md`)
+ * keeps `allowed-tools`. Both share the exact same Markdown body.
  *
  * @param quiet - If true, suppress auto-sync output.
+ * @param readOnly - If true, do not mutate doc cache.
+ * @param surface - Skill surface (`portable` or `claude`).
  */
-export async function buildSkillPayload(quiet = false, readOnly = false): Promise<string> {
-  let skillContent = normalizeLineEndings(await loadSkillContent()).trimEnd();
+export async function buildSkillPayload(
+  quiet = false,
+  readOnly = false,
+  surface: SkillSurface = 'portable',
+): Promise<string> {
+  let skillContent = normalizeLineEndings(await loadSkillContent(surface)).trimEnd();
   if (skillContent.endsWith(COMMON_DOC_FOOTER)) {
     skillContent = skillContent.slice(0, -COMMON_DOC_FOOTER.length).trimEnd();
   }
@@ -316,7 +324,8 @@ planning, and on-demand engineering guidelines.
 As the agent, you operate tbd on the user’s behalf: translate their requests into tbd
 actions rather than telling them to run commands.
 
-- Run \`tbd prime\` to load current project state and the full tbd workflow.
+- Run \`tbd prime\` to load current project state and the full tbd workflow (or
+  \`tbd prime --status\` if the tbd skill is already loaded).
 - Run \`tbd skill\` for the complete reusable tbd skill instructions.
 - Run \`tbd shortcut --list\` and \`tbd guidelines --list\` for on-demand resources.
 - Before a GitHub mutation, a merge, or a delegation to sub-agents, check the project’s
@@ -2143,8 +2152,8 @@ class SetupClaudeHandler extends BaseCommand {
       await chmod(claudePaths.closingReminder, 0o755);
       this.output.success('Installed sync reminder hook script');
 
-      // Install Claude Code skill mirror (identical payload to the portable skill)
-      const skillPayload = await buildSkillPayload(this.ctx.quiet);
+      // Install Claude Code skill mirror (same body, Claude-specific allowed-tools frontmatter)
+      const skillPayload = await buildSkillPayload(this.ctx.quiet, false, 'claude');
       await writeSkillFile(skillPath, skillPayload);
       this.output.success('Installed skill file');
       this.output.info(`  ${skillPath}`);
@@ -3650,7 +3659,7 @@ class SetupAutoHandler extends BaseCommand {
       // Before the inspect that reads it and the write that follows, so neither
       // one follows a linked `.agents` out of the project.
       await assertSafeManagedArtifactTarget(portable, { projectRoot: cwd, allowMissing: true });
-      const payload = await buildSkillPayload(this.ctx.quiet, this.ctx.dryRun);
+      const payload = await buildSkillPayload(this.ctx.quiet, this.ctx.dryRun, 'portable');
       const inspection = await inspectManagedArtifact({
         path: portable,
         expectedContent: payload,
@@ -3709,7 +3718,7 @@ class SetupAutoHandler extends BaseCommand {
       for (const target of claudeSurfaceTargets(cwd)) {
         await assertSafeManagedArtifactTarget(target, { projectRoot: cwd, allowMissing: true });
       }
-      const skillPayload = await buildSkillPayload(this.ctx.quiet, this.ctx.dryRun);
+      const skillPayload = await buildSkillPayload(this.ctx.quiet, this.ctx.dryRun, 'claude');
       const skillInspection = await inspectManagedArtifact({
         path: claudePaths.skill,
         expectedContent: skillPayload,
@@ -3908,8 +3917,8 @@ export const setupCommand = new Command('setup')
     console.log('Usage: tbd setup [options]');
     console.log('');
     console.log('Initialize tbd and configure agent integrations.');
-    console.log('Must be run inside a git repository. Installs .tbd/ and .claude/');
-    console.log('at the git root (adjacent to .git/).');
+    console.log('Must be run inside a git repository. Installs .tbd/ and default agent surfaces');
+    console.log('(portable skill, AGENTS.md, Claude Code, Codex) at the git root.');
     console.log('');
     console.log('Modes (one required):');
     console.log(

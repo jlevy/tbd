@@ -2495,7 +2495,7 @@ class DoctorHandler extends BaseCommand {
     displayPath: string,
     surface: 'portable' | 'claude',
   ): Promise<DiagnosticResult> {
-    const expectedContent = await buildSkillPayload(true, true);
+    const expectedContent = await buildSkillPayload(true, true, surface);
     const inspection = await inspectManagedArtifact({
       path: skillPath,
       expectedContent,

@@ -93,9 +93,11 @@ if (phase === 'prebuild') {
     }
   }
 
-  // Compose SKILL.md from header + skill-baseline.md (needed by tbd prime --full)
+  // Compose SKILL.md (portable, no Claude-specific frontmatter) and SKILL-claude.md
+  // (Claude Code mirror with allowed-tools) from their respective headers + skill-baseline.md.
   // Note: The full skill file with shortcuts is dynamically generated at setup time.
-  // This is a minimal version without shortcuts for prime --full output.
+  // These are minimal versions without shortcuts for prime / distribution use.
+  const portableHeader = readFileSync(join(INSTALL_DIR, 'portable-header.md'), 'utf-8');
   const claudeHeader = readFileSync(join(INSTALL_DIR, 'claude-header.md'), 'utf-8');
   const skillContent = readFileSync(join(SHORTCUTS_SYSTEM_DIR, 'skill-baseline.md'), 'utf-8');
   // The header provides the document frontmatter, so strip the baseline's own
@@ -105,15 +107,18 @@ if (phase === 'prebuild') {
   // Join the header frontmatter directly to the body with a single newline so the
   // result is flowmark-stable (no blank line after the closing `---`). This keeps
   // the committed distribution copy from drifting when markdown formatters run.
-  const composedSkill = claudeHeader.replace(/\n+$/, '\n') + skillBody.replace(/^\n+/, '');
-  await writeFile(join(distDocs, 'SKILL.md'), composedSkill);
+  const trimmedBody = skillBody.replace(/^\n+/, '');
+  const composedPortableSkill = portableHeader.replace(/\n+$/, '\n') + trimmedBody;
+  const composedClaudeSkill = claudeHeader.replace(/\n+$/, '\n') + trimmedBody;
+  await writeFile(join(distDocs, 'SKILL.md'), composedPortableSkill);
+  await writeFile(join(distDocs, 'SKILL-claude.md'), composedClaudeSkill);
 
-  // Write the committed distribution copy of the skill at the repo root, for
+  // Write the committed distribution copy of the portable skill at the repo root, for
   // skills.sh-style installers (`npx skills add`) and GitHub browsing. Kept in
-  // sync with the composed skill via a drift test (see integration-files.test.ts).
+  // sync with the composed portable skill via a drift test (see integration-files.test.ts).
   const distSkillPath = join(repoRoot, 'skills', 'tbd', 'SKILL.md');
   mkdirSync(dirname(distSkillPath), { recursive: true });
-  await writeFile(distSkillPath, composedSkill);
+  await writeFile(distSkillPath, composedPortableSkill);
 
   // Copy skill-brief.md from shortcuts/system to dist/docs
   // (needed by `tbd skill --brief` command)

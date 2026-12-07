@@ -198,8 +198,8 @@ function applyColoredHelpToAllCommands(program: Command): void {
   const helpConfig = createColoredHelpConfig(colorOption);
   const epilog = createHelpEpilog(colorOption);
 
-  // Add epilog to main program only - it shows for all help including subcommands
-  program.addHelpText('afterAll', `\n${epilog}`);
+  // Add epilog to root `tbd --help` only (not repeated on every subcommand `--help`)
+  program.addHelpText('after', `\n${epilog}`);
 
   const applyRecursively = (cmd: Command) => {
     cmd.configureHelp(helpConfig);

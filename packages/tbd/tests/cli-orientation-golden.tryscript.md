@@ -52,6 +52,9 @@ Repository: [PATH]
 Sync branch: tbd-sync
 Remote: origin
 ID prefix: go-
+Format: f08
+Identity: [..]
+Policies: 0 answered, 9 unanswered (main)
 
 INTEGRATIONS
   ✗ Portable Agent Skill (./.agents/skills/tbd/SKILL.md)
