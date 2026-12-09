@@ -3,9 +3,9 @@ type: is
 id: is-01m98sv4df5k592efydm0xc9pa
 title: Validate and prepare the tbd 0.14.0 release candidate
 kind: task
-status: in_progress
+status: closed
 priority: 1
-version: 10
+version: 11
 refs:
   - kind: pr
     url: https://github.com/jlevy/tbd/pull/383
@@ -15,9 +15,14 @@ labels: []
 dependencies: []
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-07T17:46:50.666Z
-updated_at: 2026-12-09T08:19:23.455Z
+updated_at: 2026-12-09T08:42:22.680Z
 started_at: 2026-12-07T17:47:01.077Z
+closed_at: 2026-12-09T08:42:22.680Z
+close_reason: Published get-tbd@0.14.0 (tag v0.14.0 at 9991df438, release.yml run 48261471502, SLSA provenance logIndex=4305895228, GitHub Release verified), upgraded local global tbd to 0.14.0, and opened follow-up repo upgrade PR https://github.com/jlevy/tbd/pull/385.
+resolution: null
+duplicate_of: null
 ---
 Review the complete v0.13.0..main range, resolve Antigravity and other compatibility findings, prepare the 0.14.0 metadata and notes, and validate the packed candidate, downstream upgrades, and harness contracts. Record release gating evidence and approval separately from publishing.
 
