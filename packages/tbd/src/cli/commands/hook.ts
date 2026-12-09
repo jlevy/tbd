@@ -13,6 +13,7 @@ import { findTbdRoot } from '../../file/config.js';
 import {
   antigravityConversationId,
   resolveAgentIdentity,
+  sanitizeAgentModel,
   type AgentIdentity,
 } from '../../lib/agent-identity.js';
 import { BaseCommand } from '../lib/base-command.js';
@@ -183,8 +184,52 @@ function isFailedToolCall(payload: Record<string, unknown>): boolean {
 }
 
 /**
+ * Extract plain display text from Gemini CLI's `returnDisplay`, which is either a
+ * string (non-interactive / `--debug` mode) or an `AnsiOutput` array of token lines
+ * (interactive PTY mode).
+ */
+function extractGeminiReturnDisplay(value: unknown): string | undefined {
+  if (typeof value === 'string') {
+    return value.trim().length > 0 ? value : undefined;
+  }
+  if (!Array.isArray(value) || value.length === 0) {
+    return undefined;
+  }
+  const lines: string[] = [];
+  for (const line of value) {
+    if (!Array.isArray(line)) {
+      return undefined;
+    }
+    let text = '';
+    for (const token of line) {
+      const tokenRecord = asRecord(token);
+      if (!tokenRecord || typeof tokenRecord.text !== 'string') {
+        return undefined;
+      }
+      text += tokenRecord.text;
+    }
+    lines.push(text);
+  }
+  const joined = lines.join('\n');
+  return joined.trim().length > 0 ? joined : undefined;
+}
+
+const GEMINI_TRAILER_STATUS_REGEX =
+  /^(?:Exit Code: (-?\d+)(?:\n|$))?(?:Signal: (SIG[A-Z0-9]+|\d+)(?:\n|$))?(?:Background PIDs: \d+(?:, \d+)*(?:\n|$))?(?:Process Group PGID: \d+)?$/u;
+
+function hasFailedGeminiTrailer(trailer: string): boolean {
+  const status = GEMINI_TRAILER_STATUS_REGEX.exec(trailer);
+  return (
+    status !== null &&
+    ((status[1] !== undefined && Number(status[1]) !== 0) || status[2] !== undefined)
+  );
+}
+
+/**
  * Gemini CLI 0.62 forwards shell exit status only in llmContent's generated trailer.
- * Match after the displayed stdout so command output cannot impersonate that status.
+ * Handles non-interactive string displays, interactive PTY AnsiOutput arrays,
+ * `--debug` mode (unwrapped llmContent), and user-cancelled / timed-out aborts while
+ * matching after displayed stdout so command output cannot impersonate that status.
  */
 function isFailedGeminiShellCall(payload: Record<string, unknown>): boolean {
   if (stringField(payload, 'tool_name', 'toolName') !== 'run_shell_command') {
@@ -192,30 +237,59 @@ function isFailedGeminiShellCall(payload: Record<string, unknown>): boolean {
   }
   const response = asRecord(payload.tool_response) ?? asRecord(payload.toolResponse);
   const content = stringField(response, 'llmContent');
-  const display = stringField(response, 'returnDisplay');
-  if (!content || !display) {
+  const suffix = '\n</untrusted_context>';
+  if (!content?.endsWith(suffix)) {
     return false;
   }
+  // Cancelled or timed-out shell commands omit `Output:` and place Gemini CLI's
+  // cancellation notice directly after `<untrusted_context>\n`, so stdout cannot spoof it.
+  if (
+    content.startsWith('<untrusted_context>\nCommand was cancelled by user') ||
+    content.startsWith('<untrusted_context>\nCommand was automatically cancelled')
+  ) {
+    return true;
+  }
+
+  const display = extractGeminiReturnDisplay(response?.returnDisplay);
+  if (!display) {
+    return false;
+  }
+  const escapedDisplay = display.replaceAll('</untrusted_context>', '&lt;/untrusted_context&gt;');
+
+  // `--debug` mode sets returnDisplay to the raw unwrapped llmContent body.
+  if (
+    content === `<untrusted_context>\n${escapedDisplay}${suffix}` &&
+    escapedDisplay.startsWith('Output: ')
+  ) {
+    const lines = escapedDisplay.split('\n');
+    const trailerLines: string[] = [];
+    for (let i = lines.length - 1; i >= 1; i--) {
+      const line = lines[i]!;
+      if (
+        /^(?:Exit Code: -?\d+|Signal: (?:SIG[A-Z0-9]+|\d+)|Background PIDs: \d+(?:, \d+)*|Process Group PGID: \d+)$/u.test(
+          line,
+        )
+      ) {
+        trailerLines.unshift(line);
+      } else {
+        break;
+      }
+    }
+    return trailerLines.length > 0 && hasFailedGeminiTrailer(trailerLines.join('\n'));
+  }
+
   const output =
-    /^(?:Command exited with code: -?\d+|Command terminated by signal: SIG[A-Z0-9]+)$/u.test(
+    /^(?:Command exited with code: -?\d+|Command terminated by signal: (?:SIG[A-Z0-9]+|\d+))$/u.test(
       display,
     ) && content.startsWith('<untrusted_context>\nOutput: (empty)\n')
       ? '(empty)'
-      : display;
-  const prefix = `<untrusted_context>\nOutput: ${output.replaceAll('</untrusted_context>', '&lt;/untrusted_context&gt;')}\n`;
-  const suffix = '\n</untrusted_context>';
-  if (!content.startsWith(prefix) || !content.endsWith(suffix)) {
+      : escapedDisplay;
+  const prefix = `<untrusted_context>\nOutput: ${output}\n`;
+  if (!content.startsWith(prefix)) {
     return false;
   }
   const trailer = content.slice(prefix.length, -suffix.length);
-  const status =
-    /^(?:Exit Code: (-?\d+)(?:\n|$))?(?:Signal: (SIG[A-Z0-9]+|\d+)(?:\n|$))?(?:Background PIDs: \d+(?:, \d+)*(?:\n|$))?(?:Process Group PGID: \d+)?$/u.exec(
-      trailer,
-    );
-  return (
-    status !== null &&
-    ((status[1] !== undefined && Number(status[1]) !== 0) || status[2] !== undefined)
-  );
+  return hasFailedGeminiTrailer(trailer);
 }
 
 const NON_CONTINUABLE_STOP_REASONS = new Set([
@@ -224,6 +298,9 @@ const NON_CONTINUABLE_STOP_REASONS = new Set([
   'MAX_INVOCATIONS',
   'MAX_FORCED_INVOCATIONS',
   'MAX_TOKEN_BUDGET_EXCEEDED',
+  'TERMINAL_CUSTOM_HOOK',
+  'TERMINAL_STEP_TYPE',
+  'INJECTED_RESPONSE',
 ]);
 
 interface SessionStartOptions {
@@ -241,7 +318,7 @@ class HookSessionStartHandler extends BaseCommand {
       const parsed = readHookStdinJson();
       if (parsed.ok) {
         stdinConvId = stringField(parsed.data, 'conversationId', 'conversation_id');
-        stdinModel = stringField(parsed.data, 'modelName', 'model_name');
+        stdinModel = sanitizeAgentModel(stringField(parsed.data, 'modelName', 'model_name'));
       }
     }
     const tbdRoot = await findTbdRoot(process.cwd());
@@ -342,10 +419,12 @@ class HookClosingCheckHandler extends BaseCommand {
         'continuation_active',
       );
       const terminationReason = stringField(parsed.data, 'terminationReason', 'termination_reason');
+      const stopError = stringField(parsed.data, 'error');
       if (
         parsed.data.fullyIdle === false ||
         parsed.data.fully_idle === false ||
         continuationActive ||
+        Boolean(stopError) ||
         (terminationReason && NON_CONTINUABLE_STOP_REASONS.has(terminationReason))
       ) {
         process.stdout.write('{}\n');
@@ -376,13 +455,10 @@ class HookClosingCheckHandler extends BaseCommand {
         process.stdout.write('{}\n');
         return;
       }
-      if (isFailedToolCall(parsed.data) || isFailedGeminiShellCall(parsed.data)) {
-        process.stdout.write('{}\n');
-        return;
-      }
+      const succeeded = !isFailedToolCall(parsed.data) && !isFailedGeminiShellCall(parsed.data);
       const toolInput = asRecord(parsed.data.tool_input) ?? asRecord(parsed.data.toolInput);
       const command = stringField(toolInput, 'command');
-      if (!command || classifyHookShellCommand(command) !== 'push') {
+      if (!command || classifyHookShellCommand(command, succeeded) !== 'push') {
         process.stdout.write('{}\n');
         return;
       }

@@ -346,4 +346,40 @@ describe('hook ownership across setup and uninstall', () => {
       '#!/bin/bash',
     );
   });
+
+  it('uninstalls all unmodified launchers when Gemini settings include HOOKS_CONFIG_FIELDS (A1)', async () => {
+    const gemPath = join(root, '.gemini/settings.json');
+    const settings = JSON.parse(await readFile(gemPath, 'utf8')) as {
+      hooks: Record<string, unknown>;
+    };
+    settings.hooks.enabled = true;
+    settings.hooks.notifications = false;
+    settings.hooks.disabled = ['other-hook'];
+    await writeFile(gemPath, JSON.stringify(settings, null, 2) + '\n');
+
+    const plan = await planHarnessHookUninstall(root);
+    expect(plan.ownedScripts).toHaveLength(5);
+    const result = await applyHarnessHookUninstall(root, plan);
+    expect(result.removedScripts).toBe(5);
+    expect(result.warnings).toEqual([]);
+    const remaining = JSON.parse(await readFile(gemPath, 'utf8')) as {
+      hooks: Record<string, unknown>;
+    };
+    expect(remaining.hooks).toEqual({
+      enabled: true,
+      notifications: false,
+      disabled: ['other-hook'],
+    });
+  });
+
+  it('retains launchers when Gemini or Antigravity enabled config key has invalid non-boolean type (A1)', async () => {
+    const gemPath = join(root, '.gemini/settings.json');
+    const settings = JSON.parse(await readFile(gemPath, 'utf8')) as {
+      hooks: Record<string, unknown>;
+    };
+    settings.hooks.enabled = 'yes';
+    await writeFile(gemPath, JSON.stringify(settings, null, 2) + '\n');
+    const plan = await planHarnessHookUninstall(root);
+    expect(plan.ownedScripts).toEqual([]);
+  });
 });

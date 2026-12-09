@@ -539,11 +539,13 @@ export async function installAntigravityHooksSurface(projectRoot: string): Promi
   const merged = mergeAntigravityHooks(existing);
 
   await mkdir(paths.scriptsDir, { recursive: true });
-  await writeFile(paths.sessionScript, scripts.session, { encoding: 'utf-8', mode: 0o755 });
-  await writeFile(paths.postToolScript, scripts.postTool, { encoding: 'utf-8', mode: 0o755 });
-  await writeFile(paths.stopScript, scripts.stop, { encoding: 'utf-8', mode: 0o755 });
+  for (const [scriptPath, content] of pairs) {
+    await assertSafeManagedArtifactTarget(scriptPath, { projectRoot, allowMissing: true });
+    await writeFile(scriptPath, content, { encoding: 'utf-8', mode: 0o755 });
+  }
 
   await mkdir(dirname(paths.hooks), { recursive: true });
+  await assertSafeManagedArtifactTarget(paths.hooks, { projectRoot, allowMissing: true });
   await writeFile(paths.hooks, JSON.stringify(merged, null, 2) + '\n');
 }
 
@@ -939,10 +941,13 @@ export async function installGeminiHooksSurface(projectRoot: string): Promise<vo
   const merged = mergeGeminiSettings(existing);
 
   await mkdir(paths.scriptsDir, { recursive: true });
-  await writeFile(paths.sessionScript, scripts.session, { encoding: 'utf-8', mode: 0o755 });
-  await writeFile(paths.closingScript, scripts.closing, { encoding: 'utf-8', mode: 0o755 });
+  for (const [scriptPath, content] of pairs) {
+    await assertSafeManagedArtifactTarget(scriptPath, { projectRoot, allowMissing: true });
+    await writeFile(scriptPath, content, { encoding: 'utf-8', mode: 0o755 });
+  }
 
   await mkdir(dirname(paths.settings), { recursive: true });
+  await assertSafeManagedArtifactTarget(paths.settings, { projectRoot, allowMissing: true });
   await writeFile(paths.settings, JSON.stringify(merged, null, 2) + '\n');
 }
 
@@ -1120,15 +1125,29 @@ function settingsNeedScript(
     if (settings.hooks !== undefined && !isRecord(settings.hooks)) {
       return true;
     }
-    if (isRecord(settings.hooks) && Object.values(settings.hooks).some(hasOpaqueHookEntries)) {
+    if (
+      isRecord(settings.hooks) &&
+      Object.entries(settings.hooks).some(([key, value]) => {
+        // Gemini CLI HOOKS_CONFIG_FIELDS (enabled, notifications, disabled) sit alongside
+        // hook event arrays under settings.hooks; validate them explicitly instead of
+        // treating them as opaque event lists.
+        if (key === 'enabled' || key === 'notifications') {
+          return typeof value !== 'boolean';
+        }
+        if (key === 'disabled') {
+          return !Array.isArray(value) || !value.every((entry) => typeof entry === 'string');
+        }
+        return hasOpaqueHookEntries(value);
+      })
+    ) {
       return true;
     }
   } else if (
     Object.values(settings).some(
       (group) =>
         !isRecord(group) ||
-        Object.entries(group).some(
-          ([event, entries]) => event !== 'enabled' && hasOpaqueHookEntries(entries),
+        Object.entries(group).some(([event, entries]) =>
+          event === 'enabled' ? typeof entries !== 'boolean' : hasOpaqueHookEntries(entries),
         ),
     )
   ) {

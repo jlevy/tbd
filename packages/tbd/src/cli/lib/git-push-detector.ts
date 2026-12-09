@@ -288,6 +288,34 @@ function tsTokenize(command: string): {
       escaped = true;
     } else if (char === '"' || char === "'") {
       quote = char;
+    } else if (char === '#' && word === '') {
+      // POSIX shell comment: skip to the newline so commented-out commands never execute
+      // or clear a pending push reminder.
+      while (i + 1 < trimmed.length && trimmed[i + 1] !== '\n') {
+        i++;
+      }
+    } else if (char === '`') {
+      // Backtick command substitution is not parsed; never allow aggregate exit 0 to prove sync ran.
+      successProvesAllCommands = false;
+      word += char;
+    } else if (char === '$' && trimmed[i + 1] === "'") {
+      // ANSI-C $'...' quoting escapes \' inside single quotes; do not let it prove sync ran.
+      successProvesAllCommands = false;
+      word += char;
+    } else if ((char === '>' || char === '<') && trimmed[i + 1] === '&') {
+      // FD redirections like 2>&1, >&2, 0<&3 are not backgrounding `&` separators.
+      if (word !== '' && !/^\d+$/u.test(word)) {
+        flush();
+      }
+      word += `${char}&`;
+      i++;
+    } else if (char === '&' && trimmed[i + 1] === '>') {
+      // Combined stdout+stderr redirections like &>/dev/null or &>>/tmp/log are not `&` separators.
+      if (word !== '') {
+        flush();
+      }
+      word += '&>';
+      i++;
     } else if (TS_SEPARATORS.has(char)) {
       flush();
       tokens.push(null);

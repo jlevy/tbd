@@ -26,7 +26,7 @@ import {
 } from '../../lib/paths.js';
 import { readEffectiveFormat } from '../../file/common-dir-layout.js';
 import { identityFor } from '../lib/acting-identity.js';
-import type { AgentIdentity } from '../../lib/agent-identity.js';
+import { sanitizeAgentModel, type AgentIdentity } from '../../lib/agent-identity.js';
 import { getClaudePaths, getCodexPaths } from '../../lib/integration-paths.js';
 import { hasAntigravityHooksInstalled, hasGeminiHooksInstalled } from '../lib/harness-hooks.js';
 import { assertSafeManagedArtifactTarget } from '../lib/managed-artifact.js';
@@ -443,7 +443,8 @@ class PrimeHandler extends BaseCommand {
     // Acting agent identity
     try {
       const identity = this.sessionIdentity ?? (await identityFor(tbdRoot));
-      const model = identity.model ? `, model: ${identity.model}` : '';
+      const safeModel = sanitizeAgentModel(identity.model);
+      const model = safeModel ? `, model: ${safeModel}` : '';
       console.log(
         `Identity: ${identity.name} (${identity.harness}, via ${identity.source}${model})`,
       );
