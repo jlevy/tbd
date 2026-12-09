@@ -5,7 +5,7 @@ title: Validate and prepare the tbd 0.14.0 release candidate
 kind: task
 status: in_progress
 priority: 1
-version: 9
+version: 10
 refs:
   - kind: pr
     url: https://github.com/jlevy/tbd/pull/383
@@ -16,7 +16,7 @@ dependencies: []
 hold: null
 hold_until: null
 created_at: 2026-12-07T17:46:50.666Z
-updated_at: 2026-12-09T01:07:21.090Z
+updated_at: 2026-12-09T08:19:23.455Z
 started_at: 2026-12-07T17:47:01.077Z
 ---
 Review the complete v0.13.0..main range, resolve Antigravity and other compatibility findings, prepare the 0.14.0 metadata and notes, and validate the packed candidate, downstream upgrades, and harness contracts. Record release gating evidence and approval separately from publishing.
@@ -32,3 +32,5 @@ The exact 0.14.0 package also passed upgrades from older f06 and f08 repositorie
 The remaining release gate is a live smoke test in the installed Antigravity 2.38.0 desktop app, tracked by tbd-msby. The worktree-symlink sandbox issue and missing shell accessibility prevented native desktop automation. No tag or package was published.
 
 Update (2026-12-08): Completed formal PR #383 Round 1 Senior Review A (6227972662), Round 1 Security Review B (6227909950), and Round 2 Follow-up Review C (6252046217). Addressed all findings (A1-A5, B1-B4, C1-C2) in commits a56aeafb, 141482b5, and 954f74c2 (head 954f74c27baea4601eb885c23c4347635c146cc7). Verified 11/11 CI green at run https://github.com/jlevy/tbd/actions/runs/48200338469 (MERGEABLE/CLEAN) and posted marked disposition replies for Reviews A (7536653551), B (7536653954), and C (7536654383). Closed addressing bead tbd-lsst (and its 11 child beads). Remaining gate before merge and v0.14.0 tagging: live interactive Antigravity 2.38.0 desktop smoke test (tbd-msby).
+
+Update (2026-12-09): PR #383 merged into main at 9991df4384c1881551c8f78ef0c2a135f2185d70 via --merge after passing full merge gate (Reviews A/B/C + dispositions, 11/11 CI green at run 48200338469). Closed the 6 landed implementation beads (tbd-qcyh, tbd-dki4, tbd-ndgi, tbd-9sa9, tbd-qt0h, tbd-4bg5). Sole remaining blocker before tagging/publishing v0.14.0 is live Antigravity desktop smoke test (tbd-msby) + verifying post-merge main CI.
