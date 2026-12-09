@@ -186,11 +186,12 @@ function isFailedToolCall(payload: Record<string, unknown>): boolean {
 /**
  * Extract plain display text from Gemini CLI's `returnDisplay`, which is either a
  * string (non-interactive / `--debug` mode) or an `AnsiOutput` array of token lines
- * (interactive PTY mode).
+ * (interactive PTY mode, where rows are space-padded to terminal width and may end
+ * with blank cursor rows).
  */
-function extractGeminiReturnDisplay(value: unknown): string | undefined {
+function extractGeminiReturnDisplay(value: unknown): { text: string; isAnsi: boolean } | undefined {
   if (typeof value === 'string') {
-    return value.trim().length > 0 ? value : undefined;
+    return value.trim().length > 0 ? { text: value, isAnsi: false } : undefined;
   }
   if (!Array.isArray(value) || value.length === 0) {
     return undefined;
@@ -208,10 +209,12 @@ function extractGeminiReturnDisplay(value: unknown): string | undefined {
       }
       text += tokenRecord.text;
     }
-    lines.push(text);
+    lines.push(text.trimEnd());
   }
-  const joined = lines.join('\n');
-  return joined.trim().length > 0 ? joined : undefined;
+  while (lines.length > 0 && lines[lines.length - 1] === '') {
+    lines.pop();
+  }
+  return { text: lines.join('\n'), isAnsi: true };
 }
 
 const GEMINI_TRAILER_STATUS_REGEX =
@@ -254,10 +257,14 @@ function isFailedGeminiShellCall(payload: Record<string, unknown>): boolean {
   if (!display) {
     return false;
   }
-  const escapedDisplay = display.replaceAll('</untrusted_context>', '&lt;/untrusted_context&gt;');
+  const escapedDisplay = display.text.replaceAll(
+    '</untrusted_context>',
+    '&lt;/untrusted_context&gt;',
+  );
 
   // `--debug` mode sets returnDisplay to the raw unwrapped llmContent body.
   if (
+    !display.isAnsi &&
     content === `<untrusted_context>\n${escapedDisplay}${suffix}` &&
     escapedDisplay.startsWith('Output: ')
   ) {
@@ -278,17 +285,24 @@ function isFailedGeminiShellCall(payload: Record<string, unknown>): boolean {
     return trailerLines.length > 0 && hasFailedGeminiTrailer(trailerLines.join('\n'));
   }
 
-  const output =
-    /^(?:Command exited with code: -?\d+|Command terminated by signal: (?:SIG[A-Z0-9]+|\d+))$/u.test(
-      display,
-    ) && content.startsWith('<untrusted_context>\nOutput: (empty)\n')
-      ? '(empty)'
-      : escapedDisplay;
+  const isEmptyOutput =
+    content.startsWith('<untrusted_context>\nOutput: (empty)\n') &&
+    ((display.isAnsi && display.text === '') ||
+      (!display.isAnsi &&
+        /^(?:Command exited with code: -?\d+|Command terminated by signal: (?:SIG[A-Z0-9]+|\d+))$/u.test(
+          display.text,
+        )));
+  const output = isEmptyOutput ? '(empty)' : escapedDisplay;
   const prefix = `<untrusted_context>\nOutput: ${output}\n`;
   if (!content.startsWith(prefix)) {
     return false;
   }
-  const trailer = content.slice(prefix.length, -suffix.length);
+  let trailer = content.slice(prefix.length, -suffix.length);
+  if (display.isAnsi && !isEmptyOutput && trailer.startsWith('\n')) {
+    // PTY output whose final line ended with `\n` leaves one newline before the trailer
+    // after trailing blank cursor rows are popped from AnsiOutput.
+    trailer = trailer.slice(1);
+  }
   return hasFailedGeminiTrailer(trailer);
 }
 

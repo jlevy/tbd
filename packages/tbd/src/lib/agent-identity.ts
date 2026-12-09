@@ -37,7 +37,6 @@ import { createHash } from 'node:crypto';
 import { hostname, userInfo } from 'node:os';
 
 import { generateInternalId, extractUlidFromInternalId } from './ids.js';
-import { stripControlCharacters } from './format-utils.js';
 
 /** Prefix for agent ids. Parallel to `is-` for issues. */
 export const AGENT_ID_PREFIX = 'agid';
@@ -159,9 +158,10 @@ export function sanitizeAgentModel(raw: string | undefined): string | undefined 
   if (!raw) {
     return undefined;
   }
-  const singleLine = stripControlCharacters(
-    stripAnsiSequences(raw).replace(/[\r\n\t\u2028\u2029]+/gu, ' '),
-  )
+  // Keep agent-identity.ts a leaf module (do not import format-utils.ts -> paths.ts -> child_process).
+  const singleLine = stripAnsiSequences(raw)
+    .replace(/[\r\n\t\u2028\u2029]+/gu, ' ')
+    .replace(/[\p{Cc}\p{Cf}]/gu, '')
     .replace(/\s+/gu, ' ')
     .trim();
   if (singleLine.length === 0) {

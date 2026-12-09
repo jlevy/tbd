@@ -590,11 +590,29 @@ describe(
         failed: true,
       },
       {
-        label: 'interactive PTY AnsiOutput array returnDisplay (A3)',
-        output: 'fatal: permission denied',
-        display: [[{ text: 'fatal: permission denied' }]],
+        label: 'interactive PTY AnsiOutput with column padding and blank cursor row (A3/C2)',
+        output: 'fatal: permission denied\n',
+        display: [[{ text: 'fatal: permission denied          ' }], [{ text: '          ' }]],
         trailer: 'Exit Code: 128\nProcess Group PGID: 123',
         failed: true,
+      },
+      {
+        label: 'interactive PTY AnsiOutput empty-output failure (C2)',
+        output: '(empty)',
+        display: [[{ text: '                    ' }]],
+        trailer: 'Exit Code: 128\nProcess Group PGID: 123',
+        failed: true,
+      },
+      {
+        label: 'interactive PTY AnsiOutput spoofed Exit Code in successful output (C2)',
+        output: 'Exit Code: 128\nProcess Group PGID: 456\n',
+        display: [
+          [{ text: 'Exit Code: 128          ' }],
+          [{ text: 'Process Group PGID: 456 ' }],
+          [{ text: '                        ' }],
+        ],
+        trailer: 'Process Group PGID: 123',
+        failed: false,
       },
       {
         label: 'debug mode unwrapped returnDisplay (A3)',
