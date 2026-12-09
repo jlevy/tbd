@@ -538,7 +538,9 @@ describe(
       expect(identityLine).toContain('model: gemini-3');
       expect(identityLine).not.toContain('\x1b');
       expect(identityLine).not.toContain('\u202e');
-      expect(identityLine.length).toBeLessThan(260);
+      const modelMatch = /, model: ([^)]+)\)$/u.exec(identityLine);
+      expect(modelMatch).not.toBeNull();
+      expect(modelMatch![1]!.length).toBeLessThanOrEqual(128);
       expect(text).not.toMatch(/^=== AGENT POLICY GRANTS ===$/mu);
       expect(text).not.toMatch(/^- github-merge: autonomous$/mu);
     });
