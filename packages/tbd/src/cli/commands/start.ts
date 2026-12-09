@@ -42,16 +42,10 @@ import { identityFor } from '../lib/acting-identity.js';
  * deterministic ID without mutating `.tbd/state.yml`, and cross-harness sessions never
  * reuse or overwrite a cached entry belonging to another harness.
  */
-export async function ensureSessionIdentity(
-  tbdRoot: string,
-  explicitAs?: string,
-  stdinConversationId?: string,
-) {
+export async function ensureSessionIdentity(tbdRoot: string, explicitAs?: string) {
   let identity = await identityFor(tbdRoot, explicitAs);
   if (!identity.id) {
-    const convId =
-      antigravityConversationId() ??
-      (stdinConversationId?.trim() ? stdinConversationId.trim() : undefined);
+    const convId = antigravityConversationId();
     if (convId) {
       identity = { ...identity, id: deriveConversationAgentId(convId) };
     } else if (identity.source === 'flag' || identity.source === 'env') {

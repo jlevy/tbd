@@ -97,6 +97,79 @@ export function detectHarness(env: NodeJS.ProcessEnv = process.env): string {
   return 'unknown';
 }
 
+const MAX_AGENT_MODEL_LENGTH = 128;
+
+/**
+ * Strip ANSI CSI/OSC escape sequences in linear time so untrusted model strings
+ * cannot leak escape parameters (like `[31m`) after control characters are removed.
+ */
+function stripAnsiSequences(text: string): string {
+  let out = '';
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 0x1b) {
+      const next = text[i + 1];
+      if (next === '[') {
+        // CSI sequence: ESC [ <params/intermediates> <final byte 0x40-0x7E>
+        let j = i + 2;
+        while (j < text.length) {
+          const code = text.charCodeAt(j);
+          if (code >= 0x40 && code <= 0x7e) {
+            i = j;
+            break;
+          }
+          j++;
+        }
+        if (j >= text.length) {
+          break;
+        }
+        continue;
+      }
+      if (next === ']') {
+        // OSC sequence: ESC ] ... (BEL or ESC \)
+        let j = i + 2;
+        while (j < text.length) {
+          if (text.charCodeAt(j) === 0x07) {
+            i = j;
+            break;
+          }
+          if (text.charCodeAt(j) === 0x1b && text[j + 1] === '\\') {
+            i = j + 1;
+            break;
+          }
+          j++;
+        }
+        if (j >= text.length) {
+          break;
+        }
+        continue;
+      }
+    }
+    out += text[i]!;
+  }
+  return out;
+}
+
+/**
+ * Sanitize and bound a model identifier from environment variables or hook stdin
+ * so untrusted values cannot inject newlines, headings, ANSI/BiDi controls, or
+ * unbounded context into `tbd prime` or hook system messages.
+ */
+export function sanitizeAgentModel(raw: string | undefined): string | undefined {
+  if (!raw) {
+    return undefined;
+  }
+  // Keep agent-identity.ts a leaf module (do not import format-utils.ts -> paths.ts -> child_process).
+  const singleLine = stripAnsiSequences(raw)
+    .replace(/[\r\n\t\u2028\u2029]+/gu, ' ')
+    .replace(/[\p{Cc}\p{Cf}]/gu, '')
+    .replace(/\s+/gu, ' ')
+    .trim();
+  if (singleLine.length === 0) {
+    return undefined;
+  }
+  return singleLine.slice(0, MAX_AGENT_MODEL_LENGTH);
+}
+
 /**
  * The model this agent is running, when the harness says so.
  *
@@ -105,8 +178,8 @@ export function detectHarness(env: NodeJS.ProcessEnv = process.env): string {
  * otherwise rather than inferred.
  */
 export function detectModel(env: NodeJS.ProcessEnv = process.env): string | undefined {
-  return (
-    env.TBD_AGENT_MODEL ?? env.ANTHROPIC_MODEL ?? env.CODEX_MODEL ?? env.GEMINI_MODEL ?? undefined
+  return sanitizeAgentModel(
+    env.TBD_AGENT_MODEL ?? env.ANTHROPIC_MODEL ?? env.CODEX_MODEL ?? env.GEMINI_MODEL ?? undefined,
   );
 }
 

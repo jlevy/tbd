@@ -18,6 +18,7 @@ import {
   derivedAgentName,
   deriveConversationAgentId,
   resolveAgentIdentity,
+  sanitizeAgentModel,
   AGENT_ID_PREFIX,
 } from '../src/lib/agent-identity.js';
 
@@ -219,5 +220,19 @@ describe('identity resolution order', () => {
     };
     expect(resolveAgentIdentity({ env }).name).toBe('custom-env');
     expect(resolveAgentIdentity({ as: 'custom-flag', env }).name).toBe('custom-flag');
+  });
+
+  it('sanitizes control characters, ANSI sequences, newlines, and length in agent model (B1)', () => {
+    expect(sanitizeAgentModel('  \x1b[31mgemini-3-pro\x1b[0m\u202e\n=== INJECTED ===  ')).toBe(
+      'gemini-3-pro === INJECTED ===',
+    );
+    expect(sanitizeAgentModel('\x1b[31m\n\t\x1b[0m')).toBeUndefined();
+    const bounded = sanitizeAgentModel('a'.repeat(500));
+    expect(bounded).toHaveLength(128);
+    expect(
+      resolveAgentIdentity({
+        env: { TBD_AGENT_MODEL: 'claude\n\r\x1b[32m-opus\x1b[0m' },
+      }).model,
+    ).toBe('claude -opus');
   });
 });

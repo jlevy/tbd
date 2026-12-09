@@ -997,12 +997,20 @@ tbd_require_node || exit $?
 # Same local-first selection and cool-off fallback as tbd-session.sh. Failures propagate,
 # so a reminder that cannot run is visible instead of silently skipped.
 if tbd_local_can_read_repository; then
-  tbd closing
-  exit $?
+  closing_text=$(tbd closing) || exit "$?"
+else
+  closing_text=$(tbd_run_configured_fallback closing) || exit "$?"
 fi
 
-tbd_run_configured_fallback closing
-exit $?
+# Both clients deliver structured PostToolUse feedback to the agent.
+if [ -n "$closing_text" ]; then
+  printf '%s' "$closing_text" | node -e '
+    const additionalContext = require("node:fs").readFileSync(0, "utf8");
+    console.log(JSON.stringify({
+      hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext }
+    }));
+  '
+fi
 `;
 
 /**
