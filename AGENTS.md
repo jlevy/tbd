@@ -27,7 +27,7 @@ requires `github-editing` and opening or merging a PR follows `pr-delivery` and
    `tbd sync`ed
 7. **Hand off** — Provide concise context and any open decisions for the next session
 
-<!-- BEGIN TBD INTEGRATION format=f101 surface=agents-md -->
+<!-- BEGIN TBD INTEGRATION format=f102 surface=agents-md -->
 ## tbd
 
 This repository uses **tbd** for git-native issue tracking (beads), spec-driven
