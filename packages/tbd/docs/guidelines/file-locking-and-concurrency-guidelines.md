@@ -6,8 +6,7 @@ category: general
 examples:
   - Add file locking or prevent concurrent writes
   - Is flock safe on NFS?
-  - Replace flock or fcntl for network filesystem safety
-  - Design multi-process or multi-host shared directory state
+  - Design multi-process or multi-host shared file state
 ---
 # File Locking and Filesystem Concurrency Guidelines
 
@@ -76,9 +75,10 @@ Before adding a mutex, check four lock-free layouts:
   retry; Windows writers hit `EPERM`, `EACCES`, or `EBUSY` while another handle lacks
   `FILE_SHARE_DELETE` (including Python’s default `open()`) and need bounded retries.
 - **Write-once or content-addressed artifacts:** stage beside the destination and commit
-  with an atomic no-replace primitive (`renameat2(RENAME_NOREPLACE)` where supported, or
-  `link(2)` followed by `unlink(temp)` on POSIX and NFS, noting that a crash before
-  `unlink` can leave a residual staging link).
+  with an atomic no-replace primitive (`renameat2(RENAME_NOREPLACE)` on Linux /
+  `renameatx_np(RENAME_EXCL)` on macOS where supported, or `link(2)` followed by
+  `unlink(temp)` on POSIX and NFS, noting that a crash before `unlink` can leave a
+  residual staging link).
 - **Create-only generation files for lock-free read-modify-write:** commit `key/000123`
   with a no-replace primitive; the loser re-reads the winning generation and retries.
 - **Per-writer append logs:** give each writer its own append file and merge on read.
@@ -125,7 +125,9 @@ Hold four preconditions:
   other, and closing *any* fd to that inode drops all of the process’s locks.
   `flock(2)` belongs to the open file description, so each contender must open its own
   fd (shared fds, `dup`, and `fork` do not exclude).
-  `F_OFD_SETLK` fixes `fcntl` on Linux only.
+  `F_OFD_SETLK` (POSIX.1-2024) fixes `fcntl`’s per-process and close-any-fd bugs on
+  Linux and macOS (and illumos/NetBSD), but is unavailable on Windows and some BSDs (and
+  still shares kernel locks’ network-mount caveats).
 - **Never probe `flock` non-blockingly as a liveness check before recursive deletion.**
   Any fallback to host-local locking turns a staging sweeper into live-data destruction.
 
@@ -149,34 +151,42 @@ NFSv3/NFSv4. Two boundaries apply:
   Safety holds; liveness relies on empty-directory recovery or operator cleanup.
 - **Avoid `link(2)` in portable lock protocols:** unlike regular-file create-only
   commits, hard links fail on FAT/exFAT, some SMB shares, and `gcsfuse` (`ENOSYS`).
-  `mkdir` and directory `rename` work everywhere.
+  `mkdir` and directory `rename` work across macOS, Linux, Windows, SMB, and NFS (not
+  object-store FUSE mounts; see below).
 
 **Do not hand-roll stale-lock recovery from prose.** Either use a simple `mkdir` lock
 with automatic reclaim off (`stale_threshold = None`, operator clears), or vendor a
 tested implementation with its race tests enforcing six invariants:
 
-1. *Install owner before entering:* build a non-empty sidecar directory containing
+1. **Install owner before entering:** build a non-empty sidecar directory containing
    `{version, token, host, pid, ...}`, win `mkdir(<lock>)`, and `rename` the sidecar to
    `<lock>/owner` before entering the critical section.
    Because `<lock>/owner` is a non-empty directory, a delayed installer cannot overwrite
    a successor.
-2. *Refuse symlinks and non-directories at `<lock>`:* check without following symlinks
+2. **Refuse symlinks and non-directories at `<lock>`:** check without following symlinks
    (`lstat`) before inspecting or removing anything so a symlink on a shared mount
    cannot redirect deletion outside the lock.
-3. *Release by rename:* verify `<lock>/owner` matches this holder’s token,
+3. **Release by rename:** verify `<lock>/owner` matches this holder’s token,
    `rename(<lock>, <lock>.released-<token>)`, then best-effort delete the sidecar.
    Never `unlink(owner)` then `rmdir(<lock>)` in place (a crash or Windows `EBUSY`
    between them strands an ownerless lock).
-4. *Quarantine dead locks by deterministic owner token:* reclaim via
+   Because verification and `rename` are separate syscalls, external removal or a
+   false-death probe in between can still displace a successor; this release path
+   depends on never automatically reclaiming a live holder.
+4. **Quarantine dead locks by deterministic owner token:** reclaim via
    `rename(<lock>, <lock>.stale-<owner.token>)` and retain the non-empty tombstone so a
    delayed second waiter targets the occupied path and cannot displace a successor.
+   Using separate `.released-<token>` and `.stale-<token>` targets prevents ABA **only
+   when automatic reclaim is restricted to proven-dead owners**—under a timed lease, a
+   live holder finishing normally to `.released-<token>` leaves `.stale-<token>`
+   unoccupied for a delayed waiter to evict the successor.
    Name the pruning owner for sidecars (`.owner-*`, `.released-*`, `.stale-*`), prune
    `.stale-*` tombstones only when older than the longest acquisition timeout plus a
    wide safety margin, and document that pruned-tombstone ABA safety is time-bounded.
-5. *Fail loud on timeout and non-`EEXIST` errors:* never proceed unlocked on timeout,
+5. **Fail loud on timeout and non-`EEXIST` errors:** never proceed unlocked on timeout,
    and never spin on `EACCES`, `EPERM`, `ENOSPC`, or `EROFS` (except the bounded ~1s
    Windows NTFS delete-pending `EPERM` retry window).
-6. *Keep in-process locks optional and fork-safe:* `mkdir` already excludes threads in
+6. **Keep in-process locks optional and fork-safe:** `mkdir` already excludes threads in
    one process. Any in-process mutex or token map added to cut polling must be keyed on
    the resolved canonical path, never held across `fork()`, and reset in child
    processes.
@@ -187,7 +197,7 @@ Age-only reclaim evicts live holders paused by laptop sleep, `SIGSTOP`, GC, or a
 stall.
 
 - **Scope PID probes to one PID namespace and one boot.** Matching only
-  `host == hostname()` and `kill(pid, 0) -> ESRCH` is unsafe across containers sharing a
+  `host == hostname()` and `kill(pid, 0) → ESRCH` is unsafe across containers sharing a
   mount and hostname (`--uts=host`, fixed Compose hostname), WSL alongside Windows on
   one checkout, or cloned VMs; without start time and boot ID, PID reuse also wedges
   recovery. Record `host`, `pid`, process start time, boot identity, and (on Linux)
@@ -228,6 +238,10 @@ Choose one guarantee:
 
 When a heartbeat or ownership check sees lease loss, abort or stop the displaced
 holder—never skip heartbeats silently while the old owner keeps mutating state.
+Do not pair time-based takeover with check-then-rename directory release using separate
+`.released-`/`.stale-` targets (which lets a displaced live holder or delayed waiter
+evict a successor); prefer fail-closed dead-only reclaim on POSIX mounts, or use a
+transactional store or CAS for timed leases.
 
 ## Keep Ephemeral State, SQLite, and Active Mutable State Off Unsuitable Mounts
 
@@ -271,12 +285,12 @@ Every lock or coordination module needs five checks:
 | Language | Need | Reference | Verified Notes |
 | --- | --- | --- | --- |
 | TypeScript | Atomic file write | [`atomically`](https://github.com/fabiospampinato/atomically) (`writeFile`) | Retries rename via `stubborn-fs` and `fsync`s staged file by default; no parent-dir `fsync`. |
-| TypeScript | Hardened `mkdir` lock | [`jlevy/tbd` `lockfile.ts`](https://github.com/jlevy/tbd/blob/main/packages/tbd/src/utils/lockfile.ts) | 43 tests across 4 files; age-gated same-host PID check (shared PID namespace), release-by-rename, `.stale-<token>` quarantine, 1s Windows `EPERM` retry. |
+| TypeScript | Hardened `mkdir` lock | [`jlevy/tbd` `lockfile.ts`](https://github.com/jlevy/tbd/blob/main/packages/tbd/src/utils/lockfile.ts) | 43 tests across 4 files; age-gated same-host PID check (shared PID namespace), release-by-rename, `.stale-<token>` quarantine, 1s Windows `EPERM` retry. Shipped limits: uses `stat` (not `lstat`), compares client clock against `mtime`, omits `.released-*` from sidecar enumeration, omits holder metadata from timeout errors, and callers must age-bound `.stale-*` pruning. |
 | TypeScript | Lock-free readers over locked writers | [`data-sync-epoch.ts`](https://github.com/jlevy/tbd/blob/main/packages/tbd/src/file/data-sync-epoch.ts) and [`snapshot-consistency.ts`](https://github.com/jlevy/tbd/blob/main/packages/tbd/src/cli/web/snapshot-consistency.ts) | Persistent `active:<uuid>` / `quiescent:<uuid>` epoch written inside writer mutex; readers verify lock absence and matching quiescent epoch. |
 | TypeScript | Bounded reads and create-only commit | [`bounded-file.ts`](https://github.com/jlevy/tbd/blob/main/packages/tbd/src/file/bounded-file.ts) | Same-dir temp with `link(2)` no-replace commit and `onPhase` hooks. |
 | Python | Atomic file write | [`strif`](https://github.com/jlevy/strif) (`atomic_write_text`, `atomic_output_file`) | Visibility only (single `Path.replace`, no Windows retry or `fsync`); avoid `backup_suffix` when readers need uninterrupted visibility. |
 | Python | Portable `mkdir` lock | Simple `mkdir` with `stale_threshold = None`, or port the hardened protocol with its race suite | Avoid helpers that reclaim by in-place `rmdir` or release without checking ownership (see [jlevy/metaproc#136](https://github.com/jlevy/metaproc/issues/136)). |
-| Rust | Atomic file write (replace / no-replace) | [`tempfile`](https://docs.rs/tempfile/) (`NamedTempFile::new_in` -> `persist` / `persist_noclobber`) | `persist` uses `MoveFileExW` on Windows (no retry while open); `persist_noclobber` falls back to hard link plus unlink (residual link on crash). |
+| Rust | Atomic file write (replace / no-replace) | [`tempfile`](https://docs.rs/tempfile/) (`NamedTempFile::new_in` → `persist` / `persist_noclobber`) | `persist` uses `MoveFileExW` on Windows (no retry while open); `persist_noclobber` uses `renameat2(RENAME_NOREPLACE)` on Linux / `renameatx_np(RENAME_EXCL)` on macOS and falls back to hard link plus unlink (residual link on crash). |
 
 ## Quick-Scan Review Checklist
 
