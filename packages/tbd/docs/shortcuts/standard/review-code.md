@@ -112,8 +112,9 @@ Create a to-do list with the following items then perform all of them:
    - Load each language present in the diff
    - Add the topic guidelines the diff touches, in any language (full table in
      `code-review-rules`): `filesystem-rules` (paths, traversal, file mutation),
-     `ci-and-gates-rules` (build config, CI, hooks, gate scripts),
-     `release-engineering-rules` (artifacts, publishing, version identity),
+     `file-locking-and-concurrency-guidelines` (file locking and multi-process
+     filesystem coordination), `ci-and-gates-rules` (build config, CI, hooks, gate
+     scripts), `release-engineering-rules` (artifacts, publishing, version identity),
      `supply-chain-hardening` (dependencies added or upgraded),
      `backward-compatibility-rules` (public API or persisted data shape)
 

@@ -19,6 +19,8 @@ reports when half of it worked—so every caller assumes a different one.
 
 **Related**:
 
+- `file-locking-and-concurrency-guidelines` (coordinating concurrent writers across
+  processes, hosts, and network filesystems)
 - `rust-filesystem-rules` (path and string types, platform metadata)
 - `python-modern-guidelines` (Strif atomic-output helpers)
 - `typescript-rules` (the `atomically` publication helper)

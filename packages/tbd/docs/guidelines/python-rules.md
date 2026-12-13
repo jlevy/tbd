@@ -9,7 +9,8 @@ examples:
 # Python Rules
 
 **Related**: `python-modern-guidelines` (uv and modern Python practices),
-`python-cli-patterns` (for CLI tools).
+`python-cli-patterns` (for CLI tools), `file-locking-and-concurrency-guidelines`
+(multi-process and shared-mount locking).
 
 These are general rules that *must* be followed on this project for Python code.
 

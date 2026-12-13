@@ -26,6 +26,8 @@ yet production-ready**—do not adopt for shipped builds.
 - `pnpm-monorepo-patterns` and `bun-monorepo-patterns`
 - `supply-chain-hardening`—the 14-day package-age rule applies to every TypeScript
   dependency (`zod`, `commander`, `vitest`, `eslint`, type packages, etc.).
+- `file-locking-and-concurrency-guidelines`—coordinating concurrent writers across
+  processes, hosts, and network filesystems.
 
 ## Coding Style
 

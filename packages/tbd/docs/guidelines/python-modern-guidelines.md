@@ -7,7 +7,8 @@ category: python
 # Python Modern Guidelines
 
 **Related**: `python-rules` (general Python coding rules), `python-cli-patterns` (for
-CLI tools).
+CLI tools), `file-locking-and-concurrency-guidelines` (multi-process and shared-mount
+locking).
 
 These are rules for a modern Python project using uv.
 

@@ -94,6 +94,11 @@ Project-specific specifications, architecture, and research docs:
     orchestration practice, backing the review lifecycle and delegation plan.
     It absorbed the archived February 2026 Claude Code sub-agents brief.
 
+  - [Cross-platform file locking and filesystem concurrency](project/research/current/research-2026-12-13-file-locking-and-concurrency.md)
+    verifies Linux kernel NFS/FUSE locking mechanics, `gcsfuse` and SQLite mount limits,
+    and `tbd` and `metaproc` locking case studies, backing the bundled
+    `file-locking-and-concurrency-guidelines`.
+
 ### tbd CLI Documentation Commands
 
 In addition to these repository docs, tbd provides managed documentation via the

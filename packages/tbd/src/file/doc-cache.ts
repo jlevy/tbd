@@ -504,6 +504,7 @@ const CROSS_CUTTING_NAMES = new Set([
   'code-review-rules',
   'commit-conventions',
   'error-handling-rules',
+  'file-locking-and-concurrency-guidelines',
   'filesystem-rules',
   'general-coding-rules',
   'general-comment-rules',
