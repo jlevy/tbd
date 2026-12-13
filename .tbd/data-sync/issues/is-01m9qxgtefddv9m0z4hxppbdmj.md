@@ -1,15 +1,31 @@
 ---
 type: is
 id: is-01m9qxgtefddv9m0z4hxppbdmj
-title: Add research brief and bundled guideline file-locking-and-concurrency-rules (#386)
+title: Add research brief and bundled guideline file-locking-and-concurrency-guidelines (#386)
 kind: task
-status: open
+status: closed
 priority: 2
-version: 1
+version: 10
+delegate: antigravity-72e84a5c@spud10.local
 labels: []
 dependencies: []
+child_order_hints:
+  - is-01m9r182t1553b48vzhy9dg3d7
+  - is-01m9r191b7bsp6hkkwffk6gv3n
+  - is-01m9r1a4hqdmgv622d4ka6dfxc
+  - is-01m9r1at13xafc2a9z908kjbt5
+  - is-01m9r1b7g128416nnq8k6047dh
+  - is-01m9rmdacap1zw8d1skf3tf9bz
+hold: null
+hold_until: null
+review: null
 created_at: 2026-12-13T14:39:43.549Z
-updated_at: 2026-12-13T14:39:43.549Z
+updated_at: 2026-12-13T21:39:47.656Z
+started_at: 2026-12-13T15:44:08.251Z
+closed_at: 2026-12-13T21:39:47.656Z
+close_reason: "Fixed in PR #387 (head a8eaaca2, CI 11/11 passed in run 49166159038, Review A addressed with marked dispositions, guided review verified ready)"
+resolution: null
+duplicate_of: null
 ---
 Move the reconciled and source-verified #386 plan into `tbd` as a two-document pair:
 
@@ -24,3 +40,7 @@ Registration and verification required:
 - Build and validate through the local build (`pnpm build`, `node packages/tbd/dist/bin.mjs docs sync`, `node packages/tbd/dist/bin.mjs setup --auto`, `guidelines` lookup) and run full quality gates.
 
 Reference: https://github.com/jlevy/tbd/issues/386
+
+## Notes
+
+Renamed from file-locking-and-concurrency-rules to file-locking-and-concurrency-guidelines per user request.
