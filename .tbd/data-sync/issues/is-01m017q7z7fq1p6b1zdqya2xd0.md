@@ -5,14 +5,14 @@ title: A crashed sync leaves the bead store unwritable for up to 30 minutes
 kind: bug
 status: open
 priority: 2
-version: 4
+version: 5
 spec_path: docs/project/specs/active/plan-2026-08-14-external-sync-and-traceability.md
 labels:
   - sync-efficiency
 dependencies: []
 parent_id: is-01m00h43nvt17wxyhxqm88wh3c
 created_at: 2026-08-14T22:54:11.431Z
-updated_at: 2026-08-16T00:14:21.113Z
+updated_at: 2026-12-13T14:41:57.158Z
 extensions:
   linear:
     id: 9c50fe97-2266-4a27-b017-00883b295288
@@ -27,3 +27,7 @@ That is a defensible design for a lock protecting fetch/merge/push, but for an a
 Worth considering: (a) break the lock immediately when the owner pid is provably dead on this host and the record is unchanged across the check — the safety argument for waiting is about SUSPENDED processes, which ESRCH already excludes; or at minimum (b) print a waiting-on-lock notice naming the holder pid and the expected stale time, so the stall is legible instead of looking like a hang.
 
 Reproduced: three lock generations, all owner pids dead (verified via kill -0 -> ESRCH), hostname matching, and writes still blocked.
+
+## Notes
+
+Safety gate from #386 review (B1): hostname + ESRCH does not prove owner death across separate PID namespaces sharing a mount and hostname (reproduced under unshare --pid). Blocked on tbd-s20n to record boot ID, PID-namespace identity, and process start time before moving ownerIsDefinitelyDead ahead of staleMs.
