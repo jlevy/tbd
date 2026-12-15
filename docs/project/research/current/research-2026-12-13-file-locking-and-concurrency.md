@@ -358,8 +358,17 @@ Inspected at commit `87b5521` and executed via `vitest` on macOS APFS:
     no age bound. If a delayed waiter captured dead token `T`, stalled before
     `rename(lockPath, .stale-T)`, and resumed after `tbd doctor --fix` deleted
     `.stale-T` while successor `S` held `lockPath`, the delayed rename would displace
-    `S`. Pruning requires `age > max_acquisition_timeout + wide safety margin`, making
-    pruned-tombstone ABA safety explicitly time-bounded.
+    `S`. Age-bounded pruning (`age > max_acquisition_timeout + wide safety margin`)
+    makes pruned-tombstone ABA safety explicitly time-bounded and still fragile under
+    mixed caller timeouts (e.g., a `timeout=0` pruner vs.
+    a `timeout=600` or OS-paused reclaimer); eliminating that window entirely requires
+    either liveness-checked `.reclaiming-*` hazard-pointer files (blocking `.stale-T`
+    pruning while any live, unknown, or unreadable guard exists) or avoiding automatic
+    `.stale-*` pruning while reclaimers can still be pending.
+    Likewise, pruning `.stage-*` sidecars must verify complete single-file ownership
+    before touching anything (never deleting unrelated directories or sibling live
+    locks) and atomically `rename(.stage-*, .cleanup-*)` before unlinking `owner.json`
+    so a paused waiter can never publish a partially pruned empty stage.
 - **Lock-free readers over locked writers (`data-sync-epoch.ts`,
   `snapshot-consistency.ts`, `common-dir-layout.ts`, `board.ts`):** Not fully lock-free—
   `withSharedDataSyncLock` (`common-dir-layout.ts:414-428`) acquires the writer mutex,
@@ -478,7 +487,8 @@ Auditing production Python and TypeScript pipelines repeatedly surfaces four def
    displaced holder on lease loss.
 3. **Hostname equality does not prove a shared PID namespace:** Fast dead-PID reclaim
    without an age gate is unsafe unless owner metadata records boot ID, process start
-   time, and (on Linux) PID-namespace identity, and mismatches fail closed.
+   time, and (on Linux) PID-namespace identity, and mismatches—including two missing
+   Linux PID-namespace IDs (`recorded == None` and `local == None`)—fail closed.
 4. **Separate timing bounds cleanly:** Without a heartbeat, `stale_threshold` must
    exceed the worst-case hold (or be disabled); with a heartbeat,
    `stale_threshold >= 3 * heartbeat_interval + max_tolerated_pause`; and
