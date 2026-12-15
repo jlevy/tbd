@@ -1,6 +1,6 @@
 ---
 title: File Locking and Filesystem Concurrency Guidelines
-description: 'Language-neutral guidelines for coordinating concurrent writers across processes, hosts, and network filesystems: when to avoid locks, when kernel locks (flock/LockFileEx) are safe versus opt-in, portable mkdir locks, lease fencing, and concurrency testing. Load when code adds a lock, a shared ledger, a staging sweeper, or multi-process file state.'
+description: 'Language-neutral guidelines for coordinating concurrent writers across processes, hosts, and network filesystems: eliminating locks first, using portable mkdir locks as the default filesystem mutex (even for local tools), why OS advisory locks (flock/fcntl/lockf/LockFileEx) are discouraged, lease fencing, and concurrency testing. Load when code adds a lock, a shared ledger, a staging sweeper, or multi-process file state.'
 author: Joshua Levy (github.com/jlevy) with LLM assistance
 category: general
 examples:
@@ -16,12 +16,13 @@ governs coordination *between* concurrent writers across threads, processes, hos
 network filesystems.
 
 The default is explicit: **do not use OS advisory locks (`flock`, `fcntl`, `lockf`,
-`filelock`, or `portalocker`) unless you have confirmed that every contender runs on one
-host and locks the same fixed host-local file path.** Shared network mounts—NFS (such as
-GCP Filestore, AWS EFS, or cluster home directories) and SMB—are common enough that
-designs should eliminate locks first, use kernel locks only on verified single-host
-paths, and use portable `mkdir` locks or a transactional store whenever storage may be
-shared.
+`filelock`, or `portalocker`) as a general filesystem lock—even for “local” tools.**
+Users routinely run “local” CLI tools and workspaces on NFS home directories, cloud
+POSIX mounts (GCP Filestore, AWS EFS), SMB shares, or container bind mounts where OS
+advisory locks silently degrade to host-local or fail.
+Eliminate locks first; when a filesystem mutex is unavoidable, default to a hardened
+portable `mkdir` lock (or use a transactional database or object-store conditional write
+for high-frequency or object-storage workloads).
 
 Kernel, runtime, and filesystem source evidence lives in the
 [file locking and concurrency research brief](https://github.com/jlevy/tbd/blob/main/docs/project/research/current/research-2026-12-13-file-locking-and-concurrency.md).
@@ -43,26 +44,32 @@ Choose by who contends and what invariants must hold, in order:
    before introducing filesystem coordination.
 2. **Prefer a lock-free storage layout.** Partition by key, write immutable or
    generation-numbered files, or give each writer its own append log.
-3. **If all contenders are confirmed to run on one host**, use the OS kernel lock
-   (`flock` or Windows `LockFileEx`, directly or via a wrapper) on a dedicated writable
-   regular file at a fixed host-local path that every contender computes identically.
-4. **If contenders may span hosts on a shared POSIX mount (NFS or SMB), or local-only
-   storage cannot be confirmed**, use a portable `mkdir` lock—either with automatic
-   reclaim disabled, or by vendoring a tested fail-closed implementation along with its
-   race tests. Never hand-roll stale-lock recovery from prose.
-5. **If the workload needs high-frequency multi-host coordination or runs over object
-   storage (including object-store FUSE mounts)**, use a transactional database or
-   native object-store conditional writes (`ifGenerationMatch` on GCS, `If-None-Match`
-   on S3).
+3. **Default filesystem mutex: use a hardened portable `mkdir` lock**—either with
+   automatic reclaim disabled, or via a tested fail-closed library/vendored
+   implementation with its race tests.
+   Because a portable `mkdir` lock is fast on local disks and works identically across
+   threads, processes, macOS, Linux, Windows, SMB, and NFSv3/v4, “local” tools do not
+   silently break when run on a network home directory or shared mount.
+   Never hand-roll stale-lock recovery from prose.
+4. **If the workload needs high-frequency coordination or runs over object storage
+   (including object-store FUSE mounts)**, use a transactional database (local SQLite
+   for single-host hot state; a server DB for multi-host) or native object-store
+   conditional writes (`ifGenerationMatch` on GCS, `If-None-Match` on S3).
+5. **Treat OS kernel locks (`flock`, `LockFileEx`, `filelock`) as a discouraged narrow
+   exception**, not a default for local code.
+   Only audit or retain one when every contender is proven single-host on a fixed
+   host-local path and a single-writer daemon, SQLite, or portable `mkdir` lock cannot
+   meet a measured requirement.
 
 | Workload | Preferred Choice | Condition |
 | --- | --- | --- |
 | Single writer feasible | Owner daemon or queue | No concurrent filesystem writers |
 | Independent keys, immutable outputs, or append logs | Lock-free layout | Verify whether last-write-wins is acceptable |
 | Read-only views over locked writers | Lock-free reader with atomic epoch fence | Writers hold a mutex; readers retry on contention |
-| Confirmed single-host exclusion | Kernel lock on a fixed host-local regular file | Do not use `$TMPDIR` or multi-threaded `fcntl`/`lockf` |
-| Shared POSIX mount (NFS, SMB) or unverified path | Portable `mkdir` lock (no reclaim or vendored hardened protocol) | Never break live locks by age alone; include operator recovery |
-| High-frequency multi-host writes or object storage | Transactional DB or object-store CAS | Do not stretch filesystem locks or object-store FUSE |
+| Filesystem mutex (local or shared POSIX mount: NFS, SMB) | Portable `mkdir` lock (no reclaim or tested hardened library) | Default even for “local” tools; never break live locks by age alone; include operator recovery |
+| High-frequency single-host state | Single-writer daemon or local SQLite | Keep mutable SQLite off NFS/SMB |
+| High-frequency multi-host writes or object storage | Server transactional DB or object-store CAS | Do not stretch filesystem locks or object-store FUSE |
+| Legacy/exceptional kernel lock audit | `flock`/`LockFileEx` on fixed host-local regular file | Discouraged; verify single-host local mount, post-lock `fstat == lstat`, no `$TMPDIR`, no `fcntl`/`lockf` in threads |
 
 ## Design the Lock Away Before Adding One
 
@@ -107,89 +114,119 @@ On `active`, a held lock, or a changed epoch, keep the last accepted snapshot an
 later with a bound. A crashed writer leaves `active` on disk until the next writer
 completes; readers must tolerate that without tearing or spinning.
 
-## Use Kernel Locks Only on Verified Single-Host Local Paths
+## Use a Portable mkdir Lock as the Default Filesystem Mutex
 
-When every contender shares one host, a kernel lock (`flock(2)`, Windows `LockFileEx`,
-or `filelock`) is the simplest crash-safe primitive because the kernel releases it on
-process exit or `SIGKILL`, avoiding stale-lock recovery.
-
-Hold four preconditions:
-
-- **Agree on one fixed host-local path.** Do not assume `$TMPDIR` is shared across users
-  (macOS `/var/folders`), systemd `PrivateTmp` units, or containers; a mismatched path
-  excludes nobody.
-- **Lock a dedicated writable regular file**, never a directory descriptor and never a
-  data file replaced via `rename(2)` (which creates a new inode).
-- **Avoid `fcntl(F_SETLK)` and `lockf(3)` in multi-threaded processes.** POSIX locks are
-  per-process on every filesystem: two threads or fds in one process do not exclude each
-  other, and closing *any* fd to that inode drops all of the process’s locks.
-  `flock(2)` belongs to the open file description, so each contender must open its own
-  fd (shared fds, `dup`, and `fork` do not exclude).
-  `F_OFD_SETLK` (POSIX.1-2024) fixes `fcntl`’s per-process and close-any-fd bugs on
-  Linux and macOS (and illumos/NetBSD), but is unavailable on Windows and some BSDs (and
-  still shares kernel locks’ network-mount caveats).
-- **Never probe `flock` non-blockingly as a liveness check before recursive deletion.**
-  Any fallback to host-local locking turns a staging sweeper into live-data destruction.
-
-Do not use kernel locks on NFS, SMB, or unverified user paths: on Linux NFS, `flock` on
-a directory fd never contacts the server (`nfs_dir_operations` has no `.flock` handler)
-and succeeds silently as a host-local lock; on NFS regular files, `flock` is emulated
-via server byte-range locks (`flock` and `fcntl` interact, and `LOCK_EX` needs a
-writable fd—`EBADF` on NFSv4 regular files); `nolock` and `local_lock=flock`/`all`
-silently degrade to host-local; and an NFSv3 client hard crash leaves NLM locks held
-until the client reboots and notifies via `statd` or an admin clears them (the NLM grace
-period is for *server* restart; NFSv4 frees locks on lease expiry).
-
-## Use a Portable mkdir Lock for Shared POSIX Mounts
-
-`mkdir(2)` is server-atomic (`EEXIST`) across macOS, Linux, Windows NTFS, SMB, and
-NFSv3/NFSv4. Two boundaries apply:
+Directory creation (`mkdir(2)`) and non-empty directory `rename(2)` are server-atomic
+across macOS, Linux, Windows NTFS, SMB, and NFSv3/NFSv4. Using a portable `mkdir` lock
+as the default filesystem mutex protects both shared mounts and “local” tools that end
+up running on NFS home directories or SMB shares.
+Three boundaries apply:
 
 - **NFS `MKDIR` liveness caveat (RFC 1813 §4.3):** `MKDIR` is non-idempotent; if a reply
   is lost and a retry misses the server’s duplicate-request cache, the creator gets
   `EEXIST` and leaves an empty orphan directory.
   Safety holds; liveness relies on empty-directory recovery or operator cleanup.
+- **Greenfield 1-syscall staged-rename publication:** When no legacy bare-`mkdir`
+  callers share the lock path, building a non-empty staging directory containing
+  `owner.json` and acquiring via `rename(stage_dir, lock_path)` makes the lock directory
+  born non-empty in one atomic syscall—eliminating the empty-directory creation window
+  and allowing lost NFSv3 `RENAME` replies (`ENOENT` on retry) to recover by checking
+  `lock_path/owner.json` for your own token.
+  Note the POSIX boundary: `rename(non_empty_dir, existing_empty_dir)` overwrites an
+  empty directory, so staged rename requires exclusive ownership of `lock_path` (never
+  mix with bare empty-`mkdir` callers at the same path).
 - **Avoid `link(2)` in portable lock protocols:** unlike regular-file create-only
   commits, hard links fail on FAT/exFAT, some SMB shares, and `gcsfuse` (`ENOSYS`).
   `mkdir` and directory `rename` work across macOS, Linux, Windows, SMB, and NFS (not
   object-store FUSE mounts; see below).
 
 **Do not hand-roll stale-lock recovery from prose.** Either use a simple `mkdir` lock
-with automatic reclaim off (`stale_threshold = None`, operator clears), or vendor a
+with automatic reclaim off (`stale_threshold = None`, operator clears), or reuse a
 tested implementation with its race tests enforcing six invariants:
 
-1. **Install owner before entering:** build a non-empty sidecar directory containing
-   `{version, token, host, pid, ...}`, win `mkdir(<lock>)`, and `rename` the sidecar to
-   `<lock>/owner` before entering the critical section.
-   Because `<lock>/owner` is a non-empty directory, a delayed installer cannot overwrite
-   a successor.
-2. **Refuse symlinks and non-directories at `<lock>`:** check without following symlinks
-   (`lstat`) before inspecting or removing anything so a symlink on a shared mount
-   cannot redirect deletion outside the lock.
-3. **Release by rename:** verify `<lock>/owner` matches this holder’s token,
-   `rename(<lock>, <lock>.released-<token>)`, then best-effort delete the sidecar.
+1. **Install owner before entering:** either publish a pre-populated staging directory
+   via 1-syscall `rename(stage_dir, <lock>)` (greenfield exclusive path), or—when
+   coexisting with empty-`mkdir` callers—win `mkdir(<lock>)` and install a pre-built
+   non-empty sidecar directory into `<lock>/owner` via pinned `dst_dir_fd` before
+   entering the critical section so a delayed installer cannot overwrite a successor.
+2. **Refuse symlinks, NTFS reparse points, and non-directories at `<lock>`:** check
+   without following symlinks (`O_DIRECTORY | O_NOFOLLOW` / `lstat`) before inspecting
+   or removing anything, and on Windows also refuse NTFS directory junctions / reparse
+   points (`FILE_ATTRIBUTE_REPARSE_POINT` / `st_reparse_tag != 0`, since `S_ISLNK` is
+   `False` on junctions) so a redirect on a shared mount cannot target deletion outside
+   the lock.
+3. **Release by rename:** verify `<lock>`’s owner record matches this holder’s token
+   (and re-verify inside any Windows `PermissionError` retry loop), rename `<lock>` to a
+   detached sidecar, then delete the sidecar.
    Never `unlink(owner)` then `rmdir(<lock>)` in place (a crash or Windows `EBUSY`
    between them strands an ownerless lock).
+   In fail-closed dead-only mode, renaming normal release into the same deterministic
+   `<lock>.stale-<token>` target (and deleting it immediately on normal release) lets a
+   retained quarantine tombstone atomically block any late release with `ENOTEMPTY`.
    Because verification and `rename` are separate syscalls, external removal or a
    false-death probe in between can still displace a successor; this release path
    depends on never automatically reclaiming a live holder.
-4. **Quarantine dead locks by deterministic owner token:** reclaim via
-   `rename(<lock>, <lock>.stale-<owner.token>)` and retain the non-empty tombstone so a
-   delayed second waiter targets the occupied path and cannot displace a successor.
+4. **Quarantine dead locks by deterministic owner token:** refresh the dead lock’s
+   `mtime` *before* renaming `<lock>` to `<lock>.stale-<owner.token>` (otherwise a
+   concurrent pruner can immediately delete a newly quarantined old lock’s tombstone!),
+   and retain the non-empty tombstone so a delayed second waiter targets the occupied
+   path and cannot displace a successor.
    Using separate `.released-<token>` and `.stale-<token>` targets prevents ABA **only
    when automatic reclaim is restricted to proven-dead owners**—under a timed lease, a
    live holder finishing normally to `.released-<token>` leaves `.stale-<token>`
    unoccupied for a delayed waiter to evict the successor.
-   Name the pruning owner for sidecars (`.owner-*`, `.released-*`, `.stale-*`), prune
-   `.stale-*` tombstones only when older than the longest acquisition timeout plus a
-   wide safety margin, and document that pruned-tombstone ABA safety is time-bounded.
+   Name the pruning owner for sidecars (`.owner-*`/`.stage-*`, `.released-*`,
+   `.stale-*`), prune `.stale-*` tombstones only when older than the longest acquisition
+   timeout plus a wide safety margin, and document that pruned-tombstone ABA safety is
+   time-bounded.
 5. **Fail loud on timeout and non-`EEXIST` errors:** never proceed unlocked on timeout,
    and never spin on `EACCES`, `EPERM`, `ENOSPC`, or `EROFS` (except the bounded ~1s
    Windows NTFS delete-pending `EPERM` retry window).
-6. **Keep in-process locks optional and fork-safe:** `mkdir` already excludes threads in
-   one process. Any in-process mutex or token map added to cut polling must be keyed on
-   the resolved canonical path, never held across `fork()`, and reset in child
-   processes.
+6. **Keep in-process locks optional and fork-safe:** `mkdir` and staged `rename` already
+   exclude threads in one process.
+   Any in-process mutex or token map added to cut polling or serialize concurrent
+   `release()` calls must be keyed on the resolved canonical path, never held across
+   `fork()`, and reset in child processes.
+
+## Avoid OS Kernel Locks (`flock`, `fcntl`, `lockf`, `LockFileEx`)
+
+Do not recommend or default to OS advisory locks (`flock(2)`, `fcntl(F_SETLK)`,
+`lockf(3)`, Windows `LockFileEx`, `filelock`, or `portalocker`) even for “local” tools.
+“Local” workspaces routinely sit on NFS home directories, cloud POSIX mounts, SMB
+shares, or container bind mounts, and kernel locks fail in distinct, often silent ways:
+
+- **Silent host-local degradation on Linux NFS and object-store FUSE:** `flock` on an
+  NFS directory fd never contacts the server (`nfs_dir_operations` has no `.flock`
+  handler) and succeeds silently as a host-local lock; `nolock` and
+  `local_lock=flock`/`all` silently degrade to host-local; `gcsfuse` never negotiates
+  FUSE locks (`no_flock=1`, `no_lock=1`); on NFS regular files, `flock` is emulated via
+  server byte-range locks (`flock` and `fcntl` interact, and `LOCK_EX` on an `O_RDONLY`
+  regular file returns `EBADF` on NFSv4); and an NFSv3 client hard crash orphans NLM
+  locks until reboot + `statd` or admin intervention (the NLM grace period is for
+  *server* restart; NFSv4 frees locks on lease expiry).
+- **Multi-thread breakage in `fcntl(F_SETLK)` and `lockf(3)`:** POSIX byte-range locks
+  are per-process on every filesystem: two threads or fds in one process do not exclude
+  each other, and closing *any* fd to that inode drops all of the process’s locks.
+  `F_OFD_SETLK` (POSIX.1-2024) fixes `fcntl`’s per-process and close-any-fd bugs on
+  Linux and macOS (and illumos/NetBSD), but is unavailable on Windows and some BSDs and
+  still shares kernel locks’ network-mount caveats.
+- **Unlink-while-waiting and path-isolation hazards even on local disks:** `$TMPDIR`
+  differs across users (macOS `/var/folders`), systemd `PrivateTmp` units, and
+  containers; and if a cleaner (such as `/var/tmp` tmpwatch) unlinks a lock file while
+  waiters are queued, two holders acquire `flock` on different inodes unless every
+  caller re-verifies `fstat(fd) == lstat(path)` after acquiring the lock.
+- **Liveness-probe data destruction:** never probe `flock` non-blockingly as a liveness
+  check before recursive deletion—any host-local fallback turns a staging sweeper into
+  live-data destruction.
+
+If auditing or forced to maintain an existing single-host kernel lock (where a
+single-writer daemon, SQLite, or portable `mkdir` lock cannot be used), verify all five
+preconditions: every contender is proven single-host on one fixed local path (not
+`$TMPDIR`, not a network mount); the target is a dedicated writable regular file (never
+a directory fd or renamed data file); each contender opens its own fd and uses
+`flock`/`LockFileEx`/`F_OFD_SETLK` (never `fcntl`/`lockf` in threads); every acquisition
+re-verifies `fstat(fd) == lstat(path)` after locking; and no sweeper probes it before
+recursive deletion.
 
 ## Prove Death Before Reclaiming—Never Break a Lock by Age Alone
 
@@ -200,9 +237,13 @@ stall.
   `host == hostname()` and `kill(pid, 0) → ESRCH` is unsafe across containers sharing a
   mount and hostname (`--uts=host`, fixed Compose hostname), WSL alongside Windows on
   one checkout, or cloned VMs; without start time and boot ID, PID reuse also wedges
-  recovery. Record `host`, `pid`, process start time, boot identity, and (on Linux)
-  PID-namespace identity; reclaim only when all scope fields match and the probe proves
-  absence. Any mismatch or missing field fails closed.
+  recovery. Record `host`, `pid`, process start time (prefer monotonic kernel start ticks
+  on Linux over wall-clock `btime + ticks`, which shifts across NTP steps), boot
+  identity, and (on Linux) PID-namespace identity; reclaim only when all scope fields
+  match and the probe proves absence.
+  On Linux `hidepid=2` mounts, `/proc/<pid>/stat` returns `ENOENT` for other users’ live
+  processes, so confirm absence with `kill(pid, 0) → ESRCH` (treating `EPERM` as alive).
+  Any mismatch or missing field fails closed.
   Keep an age/heartbeat gate in front of any probe whose record lacks those fields.
 - **Confirm the platform probe is non-destructive.** POSIX `kill(pid, 0)` and Node.js
   `process.kill(pid, 0)` (via `libuv`) probe liveness (`ESRCH` = absent, `EPERM` =
@@ -246,9 +287,9 @@ transactional store or CAS for timed leases.
 ## Keep Ephemeral State, SQLite, and Active Mutable State Off Unsuitable Mounts
 
 Place paths by the semantics they require: host-local storage for private ephemeral
-state (rate limiters, scratch caches); the target’s own directory (same mount) for
-atomic renames (`filesystem-rules`); and a fixed shared host-local path for single-host
-kernel locks.
+state (rate limiters, scratch caches, local SQLite indexes); and the target’s own
+directory (same mount) for atomic renames (`filesystem-rules`) and portable `mkdir`
+locks.
 
 - **SQLite:** never place mutable SQLite databases or WAL files on NFS or SMB; stage
   derived indexes locally.
@@ -295,9 +336,11 @@ Every lock or coordination module needs five checks:
 ## Quick-Scan Review Checklist
 
 - Could one writer process or a lock-free layout eliminate this lock?
-- On any `flock`/`fcntl`/`lockf`/`filelock`/`portalocker` call: are all contenders
-  verified single-host, locking a dedicated writable regular file at a fixed local path
-  (not `$TMPDIR`, not a directory fd, not a renamed data file)?
+- Does any new code introduce `flock`/`fcntl`/`lockf`/`filelock`/`portalocker` instead
+  of a lock-free layout, a hardened portable `mkdir` lock, or SQLite/single-writer
+  daemon? If auditing an existing kernel lock, verify single-host local mount, fixed path
+  (not `$TMPDIR`, not a directory fd, not a renamed data file), post-lock
+  `fstat == lstat`, and no `fcntl`/`lockf` in threads.
 - Does any code use `fcntl`/`lockf` in a multi-threaded process, probe `flock` before
   recursive delete, or use shared `O_APPEND` from multiple NFS clients?
 - Does a `mkdir` lock reclaim by in-place `rmdir`, release without verifying ownership

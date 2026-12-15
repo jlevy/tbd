@@ -162,14 +162,21 @@ frequently surprise callers who treat them as interchangeable.
   host-local degradation (`nolock`, `local_lock`, directory fd, or FUSE mount) into
   active deletion of live data.
 
-#### When kernel locks are the right choice
+#### Why OS kernel locks are discouraged even for “local” tools
 
-When every contender is confirmed to run on **one host** and can agree on a **fixed
-host-local lock file path** (not per-user `$TMPDIR`, which differs across users on macOS
-`/var/folders`, systemd `PrivateTmp` units, and containers), a kernel lock on a
-dedicated writable regular file is simpler and safer than any directory-lock protocol:
-the kernel releases it immediately on `SIGKILL` or crash, eliminating stale-lock
-recovery, PID-namespace hazards, and ABA races.
+Even when every contender starts on a single workstation or cluster node, users
+routinely run “local” tools against NFS home directories, cloud POSIX mounts (GCP
+Filestore, AWS EFS), SMB shares, or container bind mounts—where `flock` degrades
+silently on directory fds or `nolock` mounts and NFSv3 client crashes orphan NLM locks.
+Even on confirmed local disks, kernel locks carry `$TMPDIR` isolation mismatches (macOS
+`/var/folders`, systemd `PrivateTmp`, containers), `fcntl`/`lockf` multi-thread
+breakage, and the unlink-while-waiting race (if a cleaner such as `/var/tmp` tmpwatch
+unlinks the lock file while waiters are queued, two holders acquire `flock` on separate
+inodes unless every acquisition re-verifies `fstat(fd) == lstat(path)`). Once a tested,
+zero-dependency portable `mkdir` lock is available—sub-millisecond on local disk with
+automatic scoped local dead-PID recovery—defaulting to it avoids the local-to-shared
+failure trap altogether; high-frequency single-host workloads are better served by a
+single-writer daemon or local SQLite than by reaching for `flock`.
 
 ### Network Filesystem Primitives: `mkdir(2)`, `rename(2)`, `link(2)`, and `O_APPEND`
 
@@ -182,6 +189,26 @@ recovery, PID-namespace hazards, and ABA races.
   misses the server’s duplicate-request cache (e.g., server reboot or cache eviction),
   the creator itself receives `NFS3ERR_EXIST` (`EEXIST`). Safety holds (no second holder
   enters), but liveness requires empty-directory stale recovery or operator cleanup.
+- **1-syscall staged-rename publication for greenfield lock paths (executed on macOS
+  APFS; RFC 1813 §3.3.14 / RFC 7530 §16.26):** Instead of two-step `mkdir(lock)` + owner
+  installation, a greenfield library owning `lock_path` exclusively can create
+  `stage_dir/owner.json` and publish via `os.rename(stage_dir, lock_path)`. On POSIX,
+  NFSv3/v4, SMB, and Windows NTFS (`MoveFileExW` without replace), renaming a non-empty
+  directory onto an existing non-empty directory fails atomically
+  (`ENOTEMPTY`/`EEXIST`), and onto a regular file or symlink fails (`ENOTDIR` on POSIX;
+  `FileExistsError` on Windows, checked via `lstat`). Every lock is born
+  non-empty—eliminating empty-lock creation windows and enabling single-syscall
+  non-empty `.stale-<token>` quarantine (refreshing `mtime` *before* renaming to
+  `.stale-<token>` so a concurrent pruner cannot delete a newly quarantined old dead
+  lock) as well as lost NFSv3 `RENAME` reply recovery (`ENOENT` → inspect
+  `lock_path/owner.json` for own `token`). Caveat (verified on macOS APFS): POSIX
+  `rename(non_empty_dir, existing_empty_dir)` silently overwrites an empty directory, so
+  staged rename must not share paths with legacy bare-`mkdir` callers.
+  On Windows, refusal checks must also reject NTFS directory junctions / reparse points
+  (`FILE_ATTRIBUTE_REPARSE_POINT` / `st_reparse_tag != 0`, since `S_ISLNK` is `False` on
+  junctions). On Linux, `/proc/<pid>/stat` `ENOENT` must fall through to `kill(pid, 0)`
+  so `hidepid=2` other-user live processes (`EPERM`) are never evicted, and raw
+  monotonic `starttime` ticks avoid false PID-reuse eviction across NTP `btime` steps.
 - **`rename(2)` replacement across NFS and Windows (source-verified):**
   - On NFS, replacing a file via `rename(2)` can cause readers on other clients holding
     the replaced file handle to receive `ESTALE` (and concurrent lookups can see
@@ -436,12 +463,14 @@ Auditing production Python and TypeScript pipelines repeatedly surfaces four def
 
 ## Key Insights
 
-1. **Choose by who contends, not only where data lives:** Ask first whether one writer
-   process or a lock-free layout eliminates the lock.
-   If all contenders are confirmed to be on one host and share a fixed local path, a
-   kernel lock (`flock` / `LockFileEx`) is the simplest crash-safe primitive.
-   Only when contenders may span hosts or storage is unverified should you pay the
-   complexity cost of a `mkdir` lock, and never hand-roll stale recovery from prose.
+1. **Default away from OS advisory locks even for “local” tools:** Ask first whether one
+   writer process or a lock-free layout eliminates the lock.
+   When a filesystem mutex is unavoidable, default to a tested portable `mkdir` lock
+   (never hand-rolling stale recovery from prose) rather than recommending `flock` /
+   `LockFileEx` for “local” paths—users routinely run local tools over NFS home
+   directories, SMB shares, or bind mounts where kernel locks fail silently.
+   For high-frequency local state, prefer a single-writer daemon or local SQLite; treat
+   OS kernel locks strictly as a discouraged legacy/exceptional opt-in.
 2. **A time-reclaimed lock is a lease, not a mutex:** Checking `assert_owned()` before a
    commit narrows the race window and does not close it.
    Without fencing (create-only generation writes, or DB/object-store conditional
