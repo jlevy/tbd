@@ -152,9 +152,9 @@ tested implementation with its race tests enforcing six invariants:
    pre-built non-empty sidecar directory into `<lock>/owner` via pinned `dst_dir_fd`
    before entering the critical section so a delayed installer cannot overwrite a
    successor. Cover `rename(stage_dir, <lock>)` through handle handoff with
-   ownership-aware interrupt cleanup (releasing only a proven matching
-   `(token, dev, ino)`) so a `KeyboardInterrupt` or signal landing right after the
-   kernel commits the rename does not strand a live-owned lock.
+   ownership-aware interrupt and ambiguous-I/O cleanup (releasing only a proven matching
+   `(token, dev, ino)`) so a `KeyboardInterrupt`, signal, or ambiguous `EIO` landing
+   right after the kernel commits the rename does not strand a live-owned lock.
 2. **Refuse symlinks, NTFS reparse points, FIFOs, and non-directories at `<lock>`:**
    check without following symlinks (`O_DIRECTORY | O_NOFOLLOW` / `lstat`) before
    inspecting or removing anything, open `owner.json` with `O_NONBLOCK` before `fstat`
@@ -162,44 +162,46 @@ tested implementation with its race tests enforcing six invariants:
    also refuse NTFS directory junctions / reparse points (`FILE_ATTRIBUTE_REPARSE_POINT`
    / `st_reparse_tag != 0`, since `S_ISLNK` is `False` on junctions) so a redirect on a
    shared mount cannot target deletion outside the lock.
-3. **Release by rename:** verify `<lock>`’s owner record matches this holder’s token
-   (and re-verify inside any Windows `PermissionError` retry loop), rename `<lock>` to a
-   detached sidecar, then delete the sidecar.
-   Never `unlink(owner)` then `rmdir(<lock>)` in place (a crash or Windows `EBUSY`
-   between them strands an ownerless lock).
-   In fail-closed dead-only mode, a live process releasing its own lock can rename
-   `<lock>` to a private `.cleanup-<token>` sidecar and remove it immediately (because
-   `self_release < process_exit < probe_dead < re-inspect` on the same kernel VFS,
-   normal acquire/release leaves zero `.stale-*` tombstones), while cross-process
-   release uses the same `.stale-<token>` quarantine path as dead-owner recovery.
-   Because verification and `rename` are separate syscalls, external removal or a
-   false-death probe in between can still displace a successor; this release path
-   depends on never automatically reclaiming a live holder.
+3. **Release by guarded deterministic rename:** verify `<lock>`’s owner record matches
+   this holder’s token (propagating genuine I/O errors such as `EIO`/`EACCES` rather
+   than silently returning `False` while the lock remains held), publish a `.guard-<id>`
+   hazard pointer *before* re-verifying identity, rename `<lock>` to the deterministic
+   `<lock>.stale-<token>` target (re-verifying inside any Windows `PermissionError`
+   retry loop), and delete that tombstone immediately **only** when a post-rename guard
+   scan confirms zero other active guards for `<token>`. Never `unlink(owner)` then
+   `rmdir(<lock>)` in place (a crash or Windows `EBUSY` between them strands an
+   ownerless lock), and never skip the guard/deterministic target even on
+   self-release—otherwise a delayed self-release racing a cross-process release of the
+   same handle can rename away a successor’s live lock.
+   Use identical sidecar-name overhead across stage, stale, cleanup, and guard sidecars
+   so any lock basename that passes acquisition also fits on release without hitting
+   `ENAMETOOLONG`.
 4. **Quarantine dead locks by deterministic owner token and prune sidecars safely:**
    refresh the dead lock’s `mtime` *before* renaming `<lock>` to
-   `<lock>.stale-<owner.token>` (otherwise a concurrent pruner can immediately delete a
-   newly quarantined old lock’s tombstone), and retain the non-empty tombstone so a
-   delayed second waiter targets the occupied path and cannot displace a successor.
+   `<lock>.stale-<owner.token>` (treating `ESTALE` as inconclusive rather than absent so
+   repeated stale handles cannot bypass `timeout=0`), and retain the non-empty tombstone
+   so a delayed second waiter targets the occupied path and cannot displace a successor.
    Enforce three sidecar-pruning invariants:
    - *Verify complete sidecar ownership before removing anything:* match a strict
      sidecar pattern, verify the directory holds only its expected `owner.json` (or is
-     an empty stage/cleanup dir), and verify `owner.token` (and lock name) match the
-     sidecar before unlinking—skipping unrelated or multi-file directories and
-     independent live locks intact.
+     an empty stage/cleanup dir), and require explicit matching `lock_name` and suffix
+     `owner.token` before unlinking—skipping ambiguous, legacy-missing-name, unrelated,
+     or multi-file directories and independent live locks intact.
    - *Atomically detach expired staging dirs before unlinking:* rename an expired
-     `.stage-*` directory to a unique `.cleanup-*` path *before* unlinking `owner.json`;
+     `.stage-*` directory to a unique `.clean-*` path *before* unlinking `owner.json`;
      unlinking in place lets a paused waiter rename a partially pruned empty stage into
      `<lock>`, which POSIX `rename` then lets a second acquirer overwrite.
    - *Do not let one caller’s short timeout expire another reclaimer’s tombstone:* a
      caller with `timeout=0` can prune `.stale-<token>` while a `timeout=600` or
      OS-paused reclaimer is still poised right before `rename(<lock>, .stale-<token>)`.
-     Either publish a liveness-checked `.reclaiming-<id>` hazard-pointer file before
-     re-inspecting `<lock>` (skipping `.stale-<token>` pruning while any live, unknown,
-     or unreadable guard remains, and unlinking guards only when their process is proven
-     dead), or avoid automatic `.stale-*` pruning across active reclaimers.
-     Using separate `.released-<token>` and `.stale-<token>` targets without hazard
-     guards prevents ABA **only** when automatic reclaim is restricted to proven-dead
-     owners and `.stale-*` pruning exceeds every possible waiter pause (time-bounded).
+     Publish a liveness-checked `.guard-<id>` hazard-pointer file before re-inspecting
+     `<lock>` (and before pruning an orphaned `.stale-<token>`), scan guards by
+     `target_token` across all path spellings/cases on case-insensitive volumes, treat
+     `ESTALE` or any non-`ENOENT` error opening/reading a guard as unknown (blocking
+     pruning rather than declaring absence), and unlink guards only when their process
+     is strictly proven dead.
+     Age-based `.stale-*` pruning without hazard guards is explicitly time-bounded and
+     fragile under mixed timeouts.
 5. **Fail loud on timeout and non-`EEXIST` errors:** never proceed unlocked on timeout,
    and never spin on `EACCES`, `EPERM`, `ENOSPC`, or `EROFS` (except the bounded ~1s
    Windows NTFS delete-pending `EPERM` retry window).
