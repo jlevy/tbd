@@ -96,7 +96,8 @@ Project-specific specifications, architecture, and research docs:
 
   - [Cross-platform file locking and filesystem concurrency](project/research/current/research-2026-12-13-file-locking-and-concurrency.md)
     verifies Linux kernel NFS/FUSE locking mechanics, `gcsfuse` and SQLite mount limits,
-    and `tbd` and `metaproc` locking case studies, backing the bundled
+    and `tbd` and `metaproc` locking case studies, and compares them with strif’s
+    `mkdir_lock/v1.0` reference protocol, backing the bundled
     `file-locking-and-concurrency-guidelines`.
 
 ### tbd CLI Documentation Commands

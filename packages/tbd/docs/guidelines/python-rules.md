@@ -97,6 +97,11 @@ These are general rules that *must* be followed on this project for Python code.
   See `python-modern-guidelines` for examples and `filesystem-rules` for the full
   decision boundary.
 
+- When processes must take turns on files at a user-chosen or possibly shared path, use
+  Strif’s `mkdir_lock` instead of `fcntl.flock`, `filelock.FileLock`, or `portalocker`.
+  See `python-modern-guidelines` for an example and
+  `file-locking-and-concurrency-guidelines` for when a kernel lock is still sound.
+
 ## Types and Type Annotations
 
 - ALWAYS use `@override` decorators to override methods from base classes.

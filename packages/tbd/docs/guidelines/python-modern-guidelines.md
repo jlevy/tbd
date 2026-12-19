@@ -69,6 +69,37 @@ destination is briefly absent.
 Strif provides atomic visibility but does not promise that the replacement survives
 power loss; use a durability-specific implementation when that is part of the contract.
 
+## Use `strif.mkdir_lock` for Cross-Process Locks on Shared Paths
+
+When processes or hosts must take turns on files at a user-chosen or possibly shared
+path (a repository, a workspace, a home or data directory), use Strif’s `mkdir_lock`
+(Strif 4.0.0 or later) instead of `fcntl.flock`, `fcntl.lockf`, `filelock.FileLock`, or
+`portalocker`. Its exclusion does not depend on the mount’s lock support, it reclaims
+only a holder proven dead on the same host, boot, and PID namespace, and it needs every
+contender to run as the same user.
+Pair it with atomic writes for read-modify-write:
+
+```python
+import json
+from pathlib import Path
+
+from strif import atomic_write_text, mkdir_lock
+
+index_path = Path("state/index.json")
+with mkdir_lock("state/index.lock", timeout=15.0):
+    try:
+        data = json.loads(index_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        data = {"count": 0}
+    data["count"] += 1
+    atomic_write_text(index_path, json.dumps(data))
+```
+
+A kernel lock remains a sound choice on a path the tool creates in a host-local location
+it controls. Like any new release, Strif 4.0.0 is subject to the dependency cool-off in
+`supply-chain-hardening`: wait it out or record a package-scoped exception.
+See `file-locking-and-concurrency-guidelines` for the full decision.
+
 ## String Abbreviations, Plurals, and Date, Time, and Time Delta Formats
 
 Use [prettyfmt](https://github.com/jlevy/prettyfmt) to format human friendly log outputs

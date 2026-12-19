@@ -22,7 +22,7 @@ reports when half of it worked—so every caller assumes a different one.
 - `file-locking-and-concurrency-guidelines` (coordinating concurrent writers across
   processes, hosts, and network filesystems)
 - `rust-filesystem-rules` (path and string types, platform metadata)
-- `python-modern-guidelines` (Strif atomic-output helpers)
+- `python-modern-guidelines` (Strif atomic-output helpers and `mkdir_lock`)
 - `typescript-rules` (the `atomically` publication helper)
 - `error-handling-rules` (partial failure and error context)
 - `general-testing-rules` (fixture isolation for the tests below)
