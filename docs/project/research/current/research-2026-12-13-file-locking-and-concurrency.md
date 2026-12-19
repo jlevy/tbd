@@ -1,19 +1,25 @@
 # Research: Cross-Platform File Locking and Filesystem Concurrency
 
-**Date:** 2026-12-13 (last updated 2026-12-13)
+**Date:** 2026-12-13 (last updated 2026-12-19)
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
 **Status:** Complete as backing research for
 [`file-locking-and-concurrency-guidelines`](../../../../packages/tbd/docs/guidelines/file-locking-and-concurrency-guidelines.md).
-Follow-up runtime hardening (`tbd-s20n`, `tbd-iiys`, `tbd-7gvg`, and
+Follow-up runtime hardening (`tbd-s20n`, `tbd-iiys`, `tbd-7gvg`, `tbd-7253`, and
 [jlevy/metaproc#136](https://github.com/jlevy/metaproc/issues/136)) is tracked
 separately from the documentation landing.
+The portable-lock protocol itself is specified in strif’s
+[`mkdir_lock/v1.0` reference](https://github.com/jlevy/strif/blob/master/docs/mkdir-lock-reference.md);
+this brief keeps the line-cited kernel and FUSE evidence, the case studies, and the
+library audit that back the guideline.
 
 **Source baseline:** `jlevy/tbd` at `87b5521`, `jlevy/metaproc` at `b115dc2` (plus
-branch commit `90e0bb6`), `jlevy/strif` (`3.1.0`), `fabiospampinato/atomically`
-(`2.1.1`), `Stebalien/tempfile`, `GoogleCloudPlatform/gcsfuse`, `jacobsa/fuse`,
-`torvalds/linux` master, `python/cpython` master, and `libuv/libuv` master.
+branch commit `90e0bb6`), `jlevy/strif` `v3.2.0` (atomic writes) and PR #17 at `df4b92e`
+(`mkdir_lock/v1.0`, shipping in strif 4.0.0), `fabiospampinato/atomically` (`2.1.1`),
+`Stebalien/tempfile`, `GoogleCloudPlatform/gcsfuse`, `jacobsa/fuse`, `git/git`
+`v2.56.0`, `torvalds/linux` `v7.3` (every kernel line number below is at this tag),
+`python/cpython` master, and `libuv/libuv` master.
 
 ## Overview
 
@@ -71,14 +77,20 @@ Every finding below is labelled by how it was established:
   cross-PID-namespace two-holder reproduction under `unshare --pid`; `metaproc`
   `mkdir_lock.py` two-holder and age-eviction reproductions; local `lockf` versus
   `flock` intra-process and close-any-fd tests.
-- **Executed on macOS APFS** (this pass): full `tbd` lockfile test suite (43 tests
+- **Executed on macOS APFS** (first pass): full `tbd` lockfile test suite (43 tests
   across 4 files, all passing); `flock` versus `lockf` on `O_RDONLY` directory fds,
   separate opens, `dup`, and close-any-fd; `F_OFD_SETLK` separate-fd exclusion and
   close-any-fd preservation; 4-thread `mkdir` exclusion without `threading.Lock`;
   `metaproc` `mkdir_lock.py` two-holder ABA race, age-only live eviction, and displaced
   `release()` deleting the successor’s lock.
+- **Executed on Linux 6.18 ext4 with Python 3.13** (review B of #387): directory
+  `rename` semantics; `flock` with `fstat == lstat` re-verification and an unlink during
+  the hold; `flock` across a PID namespace and a bind mount; and strif `mkdir_lock` (PR
+  #17 at `43fa7b4` and `df4b92e`) across the same boundary, uncontended cost, `fork()`
+  inside the critical section, and two users in a sticky directory.
 - **Verified from primary source or official documentation only (not live-executed):**
-  NFSv3, NFSv4, Windows NTFS, and `gcsfuse`.
+  NFSv3, NFSv4, SMB (RFC text and the Linux SMB client source), Windows NTFS, and
+  `gcsfuse`.
 
 ## Findings
 
@@ -105,15 +117,17 @@ frequently surprise callers who treat them as interchangeable.
   local Linux ext4.
 - **`F_OFD_SETLK` (open file description locks)** entered POSIX.1-2024 and fixes
   `fcntl`’s per-process and close-any-fd defects on Linux (`fs/locks.c:2589-2606`,
-  setting `flc_owner = filp`) and macOS (XNU `sys/fcntl.h:309-313`; verified live on
+  setting `flc_owner = filp`), macOS (XNU `bsd/sys/fcntl.h:354-358`; verified live on
   macOS APFS, where separate fds in one process exclude with `EAGAIN` and closing an
-  unlocked fd preserves the lock), as well as illumos and NetBSD. It remains unavailable
-  on Windows and some BSDs (such as FreeBSD), and shares kernel locks’ network-mount
-  caveats.
+  unlocked fd preserves the lock), and illumos (`sys/fcntl.h`). It is unavailable on
+  Windows and on the BSDs: NetBSD’s `sys/sys/fcntl.h` (revision 1.59) defines no
+  `F_OFD_*` command, and neither do FreeBSD, OpenBSD, or DragonFly BSD. It shares kernel
+  locks’ network-mount caveats.
 - **Windows** has no `fcntl.flock`; it provides mandatory byte-range locking
   (`LockFileEx` / `msvcrt.locking`) with different file-sharing and rename rules.
-  Python’s `filelock` wraps `fcntl.flock` on Unix (`UnixFileLock`), `msvcrt` on Windows
-  (`WindowsFileLock`), and an `O_CREAT | O_EXCL` fallback (`SoftFileLock`).
+  Python’s `filelock.FileLock` wraps `fcntl.flock` on Unix (`UnixFileLock`) and `msvcrt`
+  on Windows (`WindowsFileLock`); its `SoftFileLock` is an `O_CREAT | O_EXCL` existence
+  lock, not a kernel lock.
 
 #### Linux NFSv3 and NFSv4 semantics (source-verified against `torvalds/linux`)
 
@@ -129,29 +143,33 @@ frequently surprise callers who treat them as interchangeable.
   whole-file byte-range locks on the server (`fs/nfs/file.c:977-995`). Consequences:
   - `flock` and `fcntl` locks interact on the NFS server (unlike local Linux, where they
     are independent).
-  - On **NFSv4**, `nfs4_proc_lock` (`fs/nfs/nfs4proc.c:7812-7824`, added by commit
+  - On **NFSv4**, `nfs4_proc_lock` (`fs/nfs/nfs4proc.c:7789-7801`, added by commit
     `55725513b5ef9d462aa3e18527658a0362aaae83`) explicitly checks `FMODE_READ` for
     `F_RDLCK` and `FMODE_WRITE` for `F_WRLCK`, returning `-EBADF` for `flock(LOCK_EX)`
     on an `O_RDONLY` regular file.
-  - On **NFSv3**, `nfs3_proc_lock` (`fs/nfs/nfs3proc.c:1016`) delegates directly to
-    `nlmclnt_proc` (`fs/lockd/clntproc.c:162`) with no client-side `FMODE_WRITE` check;
-    because NFSv3 is stateless (no open RPC), a Linux `nfsd` server’s `nlm_fopen`
-    (`fs/nfsd/lockd.c:52-80`, `fs/lockd/svcsubs.c:76`) checks server-side write
-    permission (`NFSD_MAY_WRITE | NFSD_MAY_OWNER_OVERRIDE`) rather than the client fd’s
-    `O_RDONLY` mode and maps open errors to `-ENOLCK` (`:79`) or `-ESTALE`, not
-    `-EBADF`.
+  - On **NFSv3**, `nfs3_proc_lock` (`fs/nfs/nfs3proc.c:1008`) delegates directly to
+    `nlmclnt_proc` (`:1023`, `fs/lockd/clntproc.c:162`) with no client-side
+    `FMODE_WRITE` check; because NFSv3 is stateless (no open RPC), a Linux `nfsd`
+    server’s `nlm_fopen` (`fs/nfsd/lockd.c:29-82`, opening with the mode from
+    `fs/lockd/svcsubs.c:76`) checks server-side write permission (`NFSD_MAY_WRITE` with
+    `NFSD_MAY_OWNER_OVERRIDE`, `:51-52`) rather than the client fd’s `O_RDONLY` mode and
+    maps open errors to `-ESTALE` (`:76`) or `-ENOLCK` (`:78`), not `-EBADF`.
   - **Close-any-fd does not apply to `flock` on Linux NFS:** `flock_make_lock`
-    (`fs/locks.c:484-494`) sets `flc_owner = filp` and `FL_FLOCK`. Both NFSv3
-    (`fs/lockd/clntproc.c:491-492, :501`) and NFSv4 (`fs/nfs/nfs4state.c:958`,
-    `fs/nfs/nfs4proc.c:7643, :7656`; `:7633-7634` is the `FL_ACCESS` pre-check) key the
-    remote lock owner on `flc_owner` (`filp`) and insert VFS tracking into
-    `ctx->flc_flock`. `locks_remove_posix` (`fs/locks.c:2768-2782`), called on every
-    `close()`, checks only `ctx->flc_posix` and leaves `FL_FLOCK` locks on other fds
-    intact.
-- **Mount-option degradation and crash recovery:** Mounting with `nolock` or
-  `local_lock=flock`/`all` sets `NFS_MOUNT_LOCAL_FLOCK` (`fs/nfs/file.c:988-994`),
-  silently turning `flock` into a host-local lock.
-  Under NFSv3 NLM, the server’s **grace period** (`fs/lockd/svclock.c:508-513`) applies
+    (`fs/locks.c:484-491`) sets `flc_owner = filp` and `FL_FLOCK`. Both NFSv3
+    (`fs/lockd/clntproc.c:491-492, :501`) and NFSv4 (`fs/nfs/nfs4state.c:945`;
+    `fs/nfs/nfs4proc.c:7633` sends the lock and `:7639` records it, after the
+    `FL_ACCESS` pre-check at `:7616-7617`) key the remote lock owner on `flc_owner`
+    (`filp`) and insert VFS tracking into `ctx->flc_flock`. `locks_remove_posix`
+    (`fs/locks.c:2768-2782`), called on every `close()`, checks only `ctx->flc_posix`
+    and leaves `FL_FLOCK` locks on other fds intact.
+- **Mount-option degradation and crash recovery:** On NFSv2 and NFSv3 mounts, `nolock`
+  sets `NFS_MOUNT_LOCAL_FLOCK` and `NFS_MOUNT_LOCAL_FCNTL`
+  (`fs/nfs/fs_context.c:665-674`) and `local_lock=flock` or `all` sets
+  `NFS_MOUNT_LOCAL_FLOCK` (`:995-1004`); `nfs_flock` reads the flag
+  (`fs/nfs/file.c:988`) and silently takes a host-local lock.
+  For an NFSv4 mount the client clears these flags (`fs/nfs/fs_context.c:1552-1554`), so
+  neither option degrades NFSv4 locking.
+  Under NFSv3 NLM, the server’s **grace period** (`fs/lockd/svclock.c:505-512`) applies
   to *server* restart so clients can reclaim locks; if an **NFSv3 client** hard-crashes
   without rebooting and sending an NSM (`statd`) notification, its NLM locks persist
   until that client reboots or an administrator clears them.
@@ -162,53 +180,97 @@ frequently surprise callers who treat them as interchangeable.
   host-local degradation (`nolock`, `local_lock`, directory fd, or FUSE mount) into
   active deletion of live data.
 
-#### Why OS kernel locks are discouraged even for “local” tools
+#### When kernel locks are the right choice, and what a portable lock costs
 
-Even when every contender starts on a single workstation or cluster node, users
-routinely run “local” tools against NFS home directories, cloud POSIX mounts (GCP
-Filestore, AWS EFS), SMB shares, or container bind mounts—where `flock` degrades
-silently on directory fds or `nolock` mounts and NFSv3 client crashes orphan NLM locks.
-Even on confirmed local disks, kernel locks carry `$TMPDIR` isolation mismatches (macOS
-`/var/folders`, systemd `PrivateTmp`, containers), `fcntl`/`lockf` multi-thread
-breakage, and the unlink-while-waiting race (if a cleaner such as `/var/tmp` tmpwatch
-unlinks the lock file while waiters are queued, two holders acquire `flock` on separate
-inodes unless every acquisition re-verifies `fstat(fd) == lstat(path)`). Once a tested,
-zero-dependency portable `mkdir` lock is available—sub-millisecond on local disk with
-automatic scoped local dead-PID recovery—defaulting to it avoids the local-to-shared
-failure trap altogether; high-frequency single-host workloads are better served by a
-single-writer daemon or local SQLite than by reaching for `flock`.
+A kernel lock is the right choice when the tool creates the lock path in a host-local
+location it controls (`$XDG_RUNTIME_DIR`, `/run/<name>`): the kernel releases it on any
+process death, `SIGKILL` included, and a `flock` cycle takes microseconds.
+It is a hazard when the path is user-chosen or may be shared (a repository, a workspace,
+a home directory), because the cases above degrade silently (an NFS directory fd, a
+`nolock` or `local_lock` NFSv2/v3 mount, an object-store FUSE mount) and a crashed NFSv3
+client orphans its NLM locks.
+Not every network case fails: `flock` on an NFS regular file reaches the server, and
+NFSv4 frees a dead client’s locks when its lease expires.
+Git takes the same position for repository paths: its lockfile API creates
+`<target>.lock` with `O_CREAT | O_EXCL` (`tempfile.c:141-146` at `v2.56.0`), uses no
+kernel lock, and never breaks a stale lock automatically (`lockfile.c:254-300` reads an
+optional PID file only to word the error).
+
+A portable lock buys independence from the mount’s lock support at a price.
+Review B of #387 measured it on Linux 6.18 ext4 with Python 3.13 against strif PR #17
+(`43fa7b4` and `df4b92e`; numbers below are at `df4b92e`):
+
+- **Recovery is local.** A portable lock infers death from its record, automatically
+  only for an owner on the same host, boot, and PID namespace.
+  With the holder in the host PID namespace and a contender in a new PID namespace
+  reaching the lock through a bind mount, a `SIGKILL`ed holder’s lock could not be
+  reclaimed (`LockTimeoutError` after the full 3 s timeout), as the scoping rule
+  requires; a contender in the original namespace reclaimed it in 1 ms.
+  `flock` in the same setup excluded the contender while the holder lived and passed to
+  it at once after the kill, since a bind mount shares one kernel.
+  VM-backed file sharing (such as Docker Desktop), where two kernels are involved, was
+  not tested.
+- **Contenders must run as one user.** In a mode-`1777` directory, with user A holding
+  the strif lock and user B waiting, A’s release raised `PermissionError`, the lock
+  stayed on disk after A exited, and B timed out (at `43fa7b4`, B failed at once with
+  `EPERM` instead). A `flock` on a mode-`0644` file in the same directory excluded both
+  users and passed to B when A exited.
+- **Cost.** An uncontended acquire and release took 1.09 ms at the median on ext4 (p99
+  1.73 ms; 0.55 ms on tmpfs) and 135 system calls, against 1.8 µs for `open`, `flock`,
+  unlock, and `close`. A portable lock also polls and has no shared mode.
+
+Two hazards often attributed to kernel locks apply to every lock path:
+
+- **`$TMPDIR` isolation** (macOS `/var/folders` per user, systemd `PrivateTmp`,
+  containers): processes that compute different paths exclude nobody, whatever the lock.
+- **Age-based cleaners** (`systemd-tmpfiles`, `tmpwatch`) remove an old lock directory
+  as readily as a lock file.
+  `systemd-tmpfiles` skips any entry with a BSD lock held on it (`tmpfiles.d(5)`,
+  “Age”), which protects a held `flock` file and never a lock directory.
+
+The unlink-while-waiting race needs a stronger precondition than re-verification.
+With every contender re-verifying `fstat(fd) == lstat(path)` after `flock`, holder A
+acquired and verified, a cleaner unlinked the file, and C opened the path (a new inode),
+acquired, and verified while A still held its lock (review B, Linux ext4).
+Re-verification protects a waiter that opened the file before the unlink, not the
+current holder, so a kernel lock needs a file that nothing unlinks or replaces while any
+contender may hold or wait for it.
+
+SQLite coordinates through the same OS byte-range locks (see the SQLite section below),
+so its rule of keeping mutable databases on host-local storage is the same precondition.
 
 ### Network Filesystem Primitives: `mkdir(2)`, `rename(2)`, `link(2)`, and `O_APPEND`
 
-- **`mkdir(2)` atomicity and RFC 1813 §4.3 liveness caveat (source-verified):**
-  `mkdir(2)` is server-atomic for mutual exclusion (`EEXIST`) across macOS, Linux,
-  Windows NTFS, SMB, and NFSv3/NFSv4, and excludes threads within one process without a
-  separate `threading.Lock` (verified on macOS APFS: 4-thread stress test yielded
-  `max_concurrent_holders = 1`). Under RFC 1813 §4.3, NFSv3 `MKDIR` is non-idempotent:
-  if the server creates the directory, the reply is lost, and the client retransmission
-  misses the server’s duplicate-request cache (e.g., server reboot or cache eviction),
-  the creator itself receives `NFS3ERR_EXIST` (`EEXIST`). Safety holds (no second holder
-  enters), but liveness requires empty-directory stale recovery or operator cleanup.
-- **1-syscall staged-rename publication for greenfield lock paths (executed on macOS
-  APFS; RFC 1813 §3.3.14 / RFC 7530 §16.26):** Instead of two-step `mkdir(lock)` + owner
-  installation, a greenfield library owning `lock_path` exclusively can create
-  `stage_dir/owner.json` and publish via `os.rename(stage_dir, lock_path)`. On POSIX,
-  NFSv3/v4, SMB, and Windows NTFS (`MoveFileExW` without replace), renaming a non-empty
-  directory onto an existing non-empty directory fails atomically
-  (`ENOTEMPTY`/`EEXIST`), and onto a regular file or symlink fails (`ENOTDIR` on POSIX;
-  `FileExistsError` on Windows, checked via `lstat`). Every lock is born
-  non-empty—eliminating empty-lock creation windows and enabling single-syscall
-  non-empty `.stale-<token>` quarantine (refreshing `mtime` *before* renaming to
-  `.stale-<token>` so a concurrent pruner cannot delete a newly quarantined old dead
-  lock) as well as lost NFSv3 `RENAME` reply recovery (`ENOENT` → inspect
-  `lock_path/owner.json` for own `token`). Caveat (verified on macOS APFS): POSIX
-  `rename(non_empty_dir, existing_empty_dir)` silently overwrites an empty directory, so
-  staged rename must not share paths with legacy bare-`mkdir` callers.
-  On Windows, refusal checks must also reject NTFS directory junctions / reparse points
-  (`FILE_ATTRIBUTE_REPARSE_POINT` / `st_reparse_tag != 0`, since `S_ISLNK` is `False` on
-  junctions). On Linux, `/proc/<pid>/stat` `ENOENT` must fall through to `kill(pid, 0)`
-  so `hidepid=2` other-user live processes (`EPERM`) are never evicted, and raw
-  monotonic `starttime` ticks avoid false PID-reuse eviction across NTP `btime` steps.
+- **`mkdir(2)` atomicity and the RFC 1813 §4.5 liveness caveat:** `mkdir(2)` fails with
+  `EEXIST` when the directory exists on local macOS, Linux, and Windows NTFS, and
+  excludes threads within one process without a separate `threading.Lock` (verified on
+  macOS APFS: a 4-thread stress test yielded `max_concurrent_holders = 1`). NFSv3 and
+  NFSv4 servers refuse an existing name (`NFS3ERR_EXIST`) by specification; NFS and SMB
+  were not executed. NFSv3 `MKDIR` is non-idempotent: if the server creates the
+  directory, the reply is lost, and the client retransmission misses the server’s
+  duplicate request cache (RFC 1813 §4.5; for example after a server reboot or cache
+  eviction), the creator itself receives `NFS3ERR_EXIST` (`EEXIST`). Safety holds (no
+  second holder enters), but liveness requires empty-directory stale recovery or
+  operator cleanup.
+- **Directory `rename(2)` onto an existing directory (executed on Linux 6.18 ext4; NFS
+  and SMB source-inferred):** renaming a non-empty directory onto a non-empty directory
+  fails with `ENOTEMPTY`, onto an *empty* directory silently replaces it, and onto a
+  regular file or a symlink fails with `ENOTDIR`, so a lock published by rename must own
+  its path exclusively.
+  - **NFS:** RFC 1813 §3.3.14 says an NFSv3 server “should” return `NFS3ERR_EXIST` for a
+    non-empty directory target, and RFC 7530 §16.27 gives `NFS4ERR_EXIST` for NFSv4. The
+    Linux NFS client rejects all rename flags (`fs/nfs/dir.c:2786-2787`), so there is no
+    `RENAME_NOREPLACE` to fall back on; exclusion rests on server behavior that no test
+    here exercises.
+  - **SMB:** when a rename fails with `EACCES` or `EEXIST` and the target exists, the
+    Linux SMB client removes the target (`cifs_rmdir` for a directory) and renames again
+    (`cifs_rename2`, `fs/smb/client/inode.c:2683-2710`). For a non-empty target the
+    removal fails and the caller gets `ENOTEMPTY` or `EEXIST`, so exclusion holds; an
+    empty target is replaced in two steps, and any other removal failure returns the
+    first error, which can be `EACCES`. A protocol must therefore classify `EACCES` or
+    `EPERM` from its commit rename by inspecting the lock path.
+  - **Windows:** `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING` refuses an existing
+    destination; strif’s Windows CI exercises this for directories.
 - **`rename(2)` replacement across NFS and Windows (source-verified):**
   - On NFS, replacing a file via `rename(2)` can cause readers on other clients holding
     the replaced file handle to receive `ESTALE` (and concurrent lookups can see
@@ -223,17 +285,57 @@ single-writer daemon or local SQLite than by reaching for `flock`.
   `tempfile::NamedTempFile::persist_noclobber` when `renameat2(RENAME_NOREPLACE)` on
   Linux or `renameatx_np(RENAME_EXCL)` on macOS is unavailable), with the known caveat
   that a crash before `unlink(temp)` leaves a residual staging hard link.
-  Portable **lock protocols** avoid `link(2)` because hard links are unsupported on
-  FAT/exFAT, some SMB shares, and `gcsfuse` (`ENOSYS`), whereas `mkdir` and directory
-  `rename` work across macOS, Linux, Windows, SMB, and NFS (asserted by
-  `packages/tbd/tests/lockfile-acquisition-race.test.ts:268`).
+  Lock protocols avoid `link(2)` because hard links are unsupported on FAT/exFAT and
+  `gcsfuse` (`ENOSYS`, below).
+  tbd’s lock keeps acquiring when `link` fails
+  (`packages/tbd/tests/lockfile-acquisition-race.test.ts:268`, which mocks the failure
+  on a local disk).
 - **`O_APPEND` across NFS clients (source-verified):** NFS has no wire-level append RPC;
   every `WRITE` RPC carries an explicit byte offset.
-  In Linux `nfs_file_write` (`fs/nfs/file.c:769-784`), `IOCB_APPEND` revalidates the
-  cached file size (`nfs_revalidate_file_size`), sets `ki_pos = i_size`, and writes at
-  that offset. Two NFS clients appending concurrently to one file can read the same
+  In Linux `nfs_file_write` (`fs/nfs/file.c:769-783`), `IOCB_APPEND` revalidates the
+  cached file size (`nfs_revalidate_file_size`), and the generic write path then writes
+  at `i_size`. Two NFS clients appending concurrently to one file can read the same
   `i_size` and **overwrite** each other’s bytes rather than merely interleaving lines.
   Use one append file per writer (merged on read) or serialize writers under a mutex.
+
+### Reference Protocol: strif `mkdir_lock/v1.0`
+
+strif PR #17 (`src/strif/dir_lock.py` at `df4b92e`, shipping in strif 4.0.0) implements
+the staged-rename family and specifies it in
+[`docs/mkdir-lock-reference.md`](https://github.com/jlevy/strif/blob/master/docs/mkdir-lock-reference.md),
+which defines the layout, record schemas, and step order this brief does not repeat.
+
+- **Layout and record:** the lock directory `<name>/` holds only `lock_info.json`
+  (`format`, `lock_name`, `token`, `acquired_at`, and a nested `owner` with `pid`,
+  `host`, `boot_id`, `pidns`, `create_time`, and `start_ticks`). Staging directories,
+  tombstones, cleanup directories, and hazard guards (`stage-<id>/`, `stale-<token>/`,
+  `clean-<id>`, `guard-<id>`) live in one `.<name>.locktmp/` directory beside it, which
+  is removed whenever empty.
+  An unknown major format or a missing `format` fails closed.
+- **The case-study defects it closes:** tbd `lockfile.ts` releases to a separate
+  unguarded `.released-<token>` path and prunes tombstones without guards; strif
+  releases and reclaims through one deterministic `stale-<token>` tombstone behind
+  `guard-<id>` hazard guards.
+  tbd compares host and PID only; strif scopes liveness to host, boot ID, PID namespace,
+  and start ticks, treats a PID namespace unreadable on both sides as unknown, and falls
+  back to `kill(pid, 0)` when `/proc/<pid>/stat` returns `ENOENT`, which Linux returns
+  for other users’ live processes under `hidepid=2` (`fs/proc/base.c:759-768`). metaproc
+  `mkdir_lock.py` reclaims by in-place `rmdir`, evicts by age, and releases without an
+  ownership check; strif reclaims only proven-dead owners, by rename, and releases only
+  a matching token and inode.
+- **Process ownership:** a handle is released only by the process that acquired it, so a
+  forked child that leaves the critical section does not release the parent’s lock.
+  At `43fa7b4` it did, and a second acquisition then succeeded while the parent was
+  still inside (review B); `df4b92e` fixed this.
+  Git has the same rule for its exit cleanup, which removes lockfiles only when
+  `owner == getpid()` (`tempfile.c:66-75`).
+- **Preconditions and boundary:** every contender runs as the same user, or shares a
+  group on a setgid, non-sticky directory.
+  strif’s CI runs its multi-process and fault-injection tests on Linux, macOS, and
+  Windows local filesystems; NFS and SMB are designed for but not live-tested.
+- **Not interoperable with `lockfile.ts`:** the layouts differ, so the two must never
+  share a lock path, and moving a path from one protocol to the other needs a
+  stop-everything cutover.
 
 ### FUSE Mounts Over Object Storage (`gcsfuse` Source Audit)
 
@@ -243,8 +345,8 @@ Verified against `GoogleCloudPlatform/gcsfuse`, `jacobsa/fuse`, and Linux `fs/fu
 - **`flock` and `fcntl` are silently host-local:** `gcsfuse` `cmd/mount.go:183-206`
   mounts via `jacobsa/fuse.MountConfig`. `jacobsa/fuse/connection.go:187-247` sets
   `initOp.Flags` and never sets `FUSE_FLOCK_LOCKS` or `FUSE_POSIX_LOCKS`. Linux
-  `fs/fuse/inode.c:1403-1410` therefore sets `fc->no_lock = 1` and `fc->no_flock = 1`,
-  and `fs/fuse/file.c:2626-2641` services both `fcntl` and `flock` purely in the local
+  `fs/fuse/inode.c:1298-1306` therefore sets `fc->no_lock = 1` and `fc->no_flock = 1`,
+  and `fs/fuse/file.c:2552-2592` services both `fcntl` and `flock` purely in the local
   kernel VFS with no calls to GCS.
 - **Hard links fail with `ENOSYS`:** `internal/fs/fs.go:470` embeds
   `fuseutil.NotImplementedFileSystem` without defining `CreateLink`, and
@@ -352,6 +454,9 @@ Inspected at commit `87b5521` and executed via `vitest` on macOS APFS:
     persistent skew can livelock empty provisional directories at `:760-766`); and
     `LockAcquisitionError` (`:111-120`) reports only `lockPath` and `timeoutMs` without
     holder host, PID, token, or age.
+    Against the guideline’s portable-lock properties, release also renames to a separate
+    `.released-<token>` target with no hazard guard (`:560-565`), and nothing refuses a
+    FIFO or an NTFS reparse point at the owner record or lock path.
   - **Tombstone pruning ABA window (`tbd-7gvg`, inferred from code):**
     `clearableLockSidecars` and `checkAbandonedLockRecords`
     (`doctor.ts:839-843, :3153-3155`) remove dead-owner `.stale-<token>` sidecars with
@@ -362,13 +467,9 @@ Inspected at commit `87b5521` and executed via `vitest` on macOS APFS:
     makes pruned-tombstone ABA safety explicitly time-bounded and still fragile under
     mixed caller timeouts (e.g., a `timeout=0` pruner vs.
     a `timeout=600` or OS-paused reclaimer); eliminating that window entirely requires
-    either liveness-checked `.reclaiming-*` hazard-pointer files (blocking `.stale-T`
-    pruning while any live, unknown, or unreadable guard exists) or avoiding automatic
-    `.stale-*` pruning while reclaimers can still be pending.
-    Likewise, pruning `.stage-*` sidecars must verify complete single-file ownership
-    before touching anything (never deleting unrelated directories or sibling live
-    locks) and atomically `rename(.stage-*, .cleanup-*)` before unlinking `owner.json`
-    so a paused waiter can never publish a partially pruned empty stage.
+    either liveness-checked hazard guards (blocking `.stale-T` pruning while any live,
+    unknown, or unreadable guard exists) or avoiding automatic `.stale-*` pruning while
+    reclaimers can still be pending.
 - **Lock-free readers over locked writers (`data-sync-epoch.ts`,
   `snapshot-consistency.ts`, `common-dir-layout.ts`, `board.ts`):** Not fully lock-free—
   `withSharedDataSyncLock` (`common-dir-layout.ts:414-428`) acquires the writer mutex,
@@ -433,13 +534,21 @@ excluded from “verified reference implementations” until fixed:
   `create_time` (`:247, :392-405`) to defend against PID reuse, though `_remove_slot`
   (`:408-415`) still calls `shutil.rmtree(slot_dir)` in place (noted in `#136`).
 
+Fixes for `#136` are in review as stacked pull requests
+[jlevy/metaproc#137](https://github.com/jlevy/metaproc/pull/137) (hardened locking,
+leases, and host admission) and
+[jlevy/metaproc#138](https://github.com/jlevy/metaproc/pull/138) (`mkdir_lock` and host
+admission on a one-rename protocol); this brief has not reviewed them.
+
 ### Supporting Atomic-Write Libraries (Source-Verified)
 
-- **Python `strif` (`3.1.0`, `src/strif/strif.py:498-567`):** Stages in `dest_path`’s
-  directory and calls a single `tmp_path.replace(dest_path)` (`:566`) with no Windows
-  retry loop and no `fsync` (visibility only).
+- **Python `strif` (`v3.2.0`, unchanged in PR #17; `atomic_output_file` at
+  `src/strif/strif.py:1411-1490`):** Stages in `dest_path`’s directory and commits with
+  a single `staged.replace(dest)` (`_replace_with_recovery`, `:835-864`; the replace at
+  `:857`) with no Windows retry loop and no `fsync` (visibility only).
   Passing `backup_suffix` moves the old file aside before installing the new one
-  (`:530-533, :557-558`), creating a brief absence window for concurrent readers.
+  (`_commit_with_backup`, `:867-920`; `dest.replace(backup_path)` at `:898`), creating a
+  brief absence window for concurrent readers.
 - **TypeScript `atomically` (`2.1.1`, `src/index.ts:149-191`):** Calls `fsync` on the
   staged fd by default (`options.fsync !== false`), retries
   open/write/fsync/close/rename via `stubborn-fs`, and does not `fsync` the parent
@@ -472,93 +581,122 @@ Auditing production Python and TypeScript pipelines repeatedly surfaces four def
 
 ## Key Insights
 
-1. **Default away from OS advisory locks even for “local” tools:** Ask first whether one
-   writer process or a lock-free layout eliminates the lock.
-   When a filesystem mutex is unavoidable, default to a tested portable `mkdir` lock
-   (never hand-rolling stale recovery from prose) rather than recommending `flock` /
-   `LockFileEx` for “local” paths—users routinely run local tools over NFS home
-   directories, SMB shares, or bind mounts where kernel locks fail silently.
-   For high-frequency local state, prefer a single-writer daemon or local SQLite; treat
-   OS kernel locks strictly as a discouraged legacy/exceptional opt-in.
+1. **Choose the lock by who controls its path:** Ask first whether one writer process or
+   a lock-free layout eliminates the lock.
+   For a lock at a user-chosen or possibly shared path, use a tested portable `mkdir`
+   lock (never hand-rolling stale recovery from prose): kernel locks degrade silently on
+   NFS directory fds, `nolock` and `local_lock` NFSv2/v3 mounts, and object-store FUSE,
+   and an NFSv3 client crash orphans their locks.
+   For a lock on a path the tool creates in a host-local location it controls, a kernel
+   lock is the simpler crash-safe primitive, because the kernel releases it on any
+   process death; a portable lock recovers automatically only from owners on the same
+   host, boot, and PID namespace, needs same-user contenders, and costs about a
+   millisecond per cycle.
+   For high-frequency local state, prefer a single-writer daemon or local SQLite.
 2. **A time-reclaimed lock is a lease, not a mutex:** Checking `assert_owned()` before a
    commit narrows the race window and does not close it.
    Without fencing (create-only generation writes, or DB/object-store conditional
    writes), either fail closed with an operator recovery path or actively abort the
    displaced holder on lease loss.
-3. **Hostname equality does not prove a shared PID namespace:** Fast dead-PID reclaim
+3. **Host name equality does not prove a shared PID namespace:** Fast dead-PID reclaim
    without an age gate is unsafe unless owner metadata records boot ID, process start
-   time, and (on Linux) PID-namespace identity, and mismatches—including two missing
-   Linux PID-namespace IDs (`recorded == None` and `local == None`)—fail closed.
+   time, and (on Linux) PID-namespace identity, and mismatches fail closed, including a
+   Linux PID namespace that neither the record nor the reader can identify.
 4. **Separate timing bounds cleanly:** Without a heartbeat, `stale_threshold` must
    exceed the worst-case hold (or be disabled); with a heartbeat,
    `stale_threshold >= 3 * heartbeat_interval + max_tolerated_pause`; and
    `acquisition_timeout` must exceed `stale_threshold` if waiters should recover a
    crashed holder. Measure cross-host staleness over a local monotonic interval rather
    than comparing two hosts’ wall clocks.
+   A lock that reclaims only proven-dead owners needs none of these bounds.
 
 ## Comparison Matrix
 
-Evidence notes: local POSIX behaviors were executed on Linux 6.18 ext4 and macOS APFS;
-NFS, Windows, and `gcsfuse` cells are verified from kernel/upstream source and
-documentation (not live-executed).
+Evidence notes: local POSIX behaviors were executed on Linux 6.18 ext4 and macOS APFS,
+and the strif column also in strif’s Windows CI; NFS, SMB, Windows kernel-lock, and
+`gcsfuse` cells are verified from kernel/upstream source and documentation (not
+live-executed).
 
-| Criterion | Lock-Free Layout (Per-Key / Write-Once / Gen Files / Per-Writer Log) | Hardened `mkdir` and Owner-Gen Rename (`tbd` `lockfile.ts`) | Simple `mkdir` Lock (No Reclaim, `stale=None`) | Simple `mkdir` Lock (Age Reclaim, `metaproc` `b115dc2`) | Kernel Lock (`flock` / `LockFileEx`) | DB or Object-Store CAS |
-| --- | --- | --- | --- | --- | --- | --- |
-| **Local POSIX (macOS, Linux)** | Atomic replace (single-owner/LWW) or no-replace | Atomic; 43 tests pass | Atomic | Atomic acquire; ABA bug on reclaim | Atomic (per-OFD on `flock`; avoid `fcntl` in threads) | Atomic |
-| **Windows (NTFS)** | Retry replace on `EPERM`/`EACCES`/`EBUSY` (`FILE_SHARE_DELETE`) | Tested; 1s `EPERM` delete-pending retry | Needs `EPERM` retry | Needs `EPERM` retry; cleanup races | `LockFileEx` works locally (fixed local path) | Atomic |
-| **NFSv3 / NFSv4** | Atomic rename (readers retry `ESTALE`/`ENOENT`); avoid shared `O_APPEND` | Server-atomic (RFC 1813 `MKDIR` DRC liveness caveat) | Server-atomic (DRC orphan needs operator) | Server-atomic acquire; ABA bug on reclaim | Dir fd silently local; `nolock`/NLM hazards; v4 `EBADF` on `O_RDONLY` file | Independent of FS |
-| **Object-store FUSE (`gcsfuse`)** | Single-writer ok; cross-mount flush gets `ESTALE` | Unsafe (`rmdir` non-atomic, caches on, no dir `mtime`, flat dir rename off) | Unsafe (`rmdir` non-atomic, caches on) | Unsafe | Silently host-local (`no_flock=1`, `no_lock=1`) | Native (`ifGenerationMatch` / `If-None-Match`) |
-| **Multi-thread (same process)** | Safe (distinct keys/writers) | Safe (`mkdir` excludes threads; in-process lock optional) | Safe (`mkdir` excludes threads) | Safe acquire; reclaim race still fires across threads | `flock`: separate `open()` per contender; `fcntl`/`lockf`: broken | Safe |
-| **Sleep / `SIGSTOP` safety** | N/A | Fail-closed PID check (same PID ns; `tbd-s20n` extends identity) | Never evicts live holder | Evicts live holder on age; displaced release deletes successor | Kernel-held (local only) | Lease timeout needs fencing |
-| **ABA stale-reclaim safety** | N/A | Deterministic token quarantine (time-bounded once `tbd-7gvg` age-bounds pruning) | No automatic reclaim (operator clears) | Vulnerable (reproduced two-holder race) | Kernel-managed (auto-released on crash) | Generation / version CAS |
-| **Same-key read-modify-write** | Create-only generation files (retry on collision) | Full mutual exclusion | Full mutual exclusion | Broken under stale reclaim | Reliable on verified single-host local path | Full ACID / CAS |
+| Criterion | Lock-Free Layout (Per-Key / Write-Once / Gen Files / Per-Writer Log) | Staged Rename (strif `mkdir_lock/v1.0`) | `mkdir` Election and Owner Install (`tbd` `lockfile.ts`) | Simple `mkdir` Lock (No Reclaim) | Simple `mkdir` Lock (Age Reclaim, `metaproc` `b115dc2`) | Kernel Lock (`flock` / `LockFileEx`) | DB or Object-Store CAS |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **Local POSIX (macOS, Linux)** | Atomic replace (single-owner/LWW) or no-replace | Atomic one-rename publication; about 1 ms per cycle | Atomic; 43 tests pass | Atomic | Atomic acquire; ABA bug on reclaim | Atomic (per-OFD on `flock`; avoid `fcntl` in threads); microseconds | Atomic |
+| **Windows (NTFS)** | Retry replace on `EPERM`/`EACCES`/`EBUSY` (`FILE_SHARE_DELETE`) | Tested in CI; delete-pending retry; refuses junctions | Tested; 1s `EPERM` delete-pending retry | Needs `EPERM` retry | Needs `EPERM` retry; cleanup races | `LockFileEx` works locally (fixed local path) | Atomic |
+| **NFSv3 / NFSv4 / SMB** | Atomic rename (readers retry `ESTALE`/`ENOENT`); avoid shared `O_APPEND` | Source-inferred: server refuses non-empty rename target; lost NFSv3 `RENAME` reply recovered; SMB `EACCES` classified by inspection | Source-inferred server-atomic `MKDIR` (DRC liveness caveat) | Source-inferred server-atomic (DRC orphan needs operator) | Server-atomic acquire; ABA bug on reclaim | Dir fd silently local; `nolock`/`local_lock` (v2/v3) and NLM orphan hazards; v4 `EBADF` on `O_RDONLY` file | Independent of FS |
+| **Object-store FUSE (`gcsfuse`)** | Single-writer ok; cross-mount flush gets `ESTALE` | Unsafe (rename and `rmdir` non-atomic, caches on) | Unsafe (`rmdir` non-atomic, caches on, no dir `mtime`, flat dir rename off) | Unsafe (`rmdir` non-atomic, caches on) | Unsafe | Silently host-local (`no_flock=1`, `no_lock=1`) | Native (`ifGenerationMatch` / `If-None-Match`) |
+| **Multi-thread (same process)** | Safe (distinct keys/writers) | Safe (`rename` excludes threads; per-path release serialization) | Safe (`mkdir` excludes threads; in-process lock optional) | Safe (`mkdir` excludes threads) | Safe acquire; reclaim race still fires across threads | `flock`: separate `open()` per contender; `fcntl`/`lockf`: broken | Safe |
+| **Sleep / `SIGSTOP` safety** | N/A | Never evicts live holder (scoped dead-only reclaim) | Fail-closed PID check (same PID ns; `tbd-s20n` extends identity) | Never evicts live holder | Evicts live holder on age; displaced release deletes successor | Kernel-held (local only) | Lease timeout needs fencing |
+| **Dead holder on another host, boot, or PID namespace** | N/A | Held until operator releases by token | Held until operator clears | Held until operator clears | Evicted by age | Released by the kernel; NFSv4 on lease expiry; NFSv3 client crash orphans | Lease expiry; needs fencing |
+| **ABA stale-reclaim safety** | N/A | Deterministic `stale-<token>` tombstone behind hazard guards | Deterministic token quarantine (time-bounded once `tbd-7gvg` age-bounds pruning) | No automatic reclaim (operator clears) | Vulnerable (reproduced two-holder race) | Kernel-managed (released on any holder death) | Generation / version CAS |
+| **Several users sharing one lock** | Per-writer files avoid the question | Same user, or shared group on a setgid, non-sticky directory | Not examined | Not examined | Not examined | `flock` needs only read access | Database or bucket permissions |
+| **Same-key read-modify-write** | Create-only generation files (retry on collision) | Full mutual exclusion | Full mutual exclusion | Full mutual exclusion | Broken under stale reclaim | Reliable on a host-local path the tool controls | Full ACID / CAS |
 
 ## Recommendations
 
 1. **Bundle `packages/tbd/docs/guidelines/file-locking-and-concurrency-guidelines.md`**
    under `Cross-cutting engineering topics` in `doc-cache.ts`, structured as concise,
-   language-neutral guidelines backed by this brief and deduplicated against
-   `filesystem-rules` and `error-handling-rules`.
-2. **Track runtime lock fixes independently of documentation:**
+   language-neutral guidelines backed by this brief, deduplicated against
+   `filesystem-rules` and `error-handling-rules`, and deferring protocol detail to the
+   `mkdir_lock/v1.0` specification.
+2. **Cite strif 4.0.0 or later (`strif.mkdir_lock`) as the Python reference
+   implementation,** and port its specification with its race tests, not prose, to other
+   languages.
+3. **Track runtime lock fixes independently of documentation:**
    - `tbd-s20n` (blocking `tbd-iiys`): add boot ID, process start time, and (on Linux)
      PID-namespace identity to `LockOwnerRecord` before moving `ownerIsDefinitelyDead`
      ahead of `staleMs`.
    - `tbd-7gvg`: age-bound `.stale-*` tombstone pruning in `doctor.ts`
      `clearableLockSidecars`.
+   - `tbd-7253`: refuse symlinks with `lstat`, enumerate `.released-*` sidecars, and
+     report holder metadata in `LockAcquisitionError`. The unguarded `.released-<token>`
+     release target, unguarded tombstone pruning, and missing FIFO and reparse-point
+     refusal also belong there.
    - [jlevy/metaproc#136](https://github.com/jlevy/metaproc/issues/136): fix
-     `mkdir_lock.py` and `orchestrator_lease.py` before citing either as a verified
-     reference implementation.
+     `mkdir_lock.py` and `orchestrator_lease.py` (in review as metaproc #137 and #138)
+     before citing either as a verified reference implementation.
 
 ## Methodology
 
 - **Source inspection:** Cloned `jlevy/metaproc`, `jlevy/strif`,
   `fabiospampinato/atomically`, `GoogleCloudPlatform/gcsfuse`, and `Stebalien/tempfile`
-  locally into `attic/` and inspected `torvalds/linux` (`fs/locks.c`, `fs/nfs/dir.c`,
-  `fs/nfs/file.c`, `fs/nfs/nfs3proc.c`, `fs/nfs/nfs4proc.c`, `fs/nfs/nfs4state.c`,
-  `fs/lockd/clntproc.c`, `fs/lockd/svclock.c`, `fs/lockd/svcsubs.c`, `fs/nfsd/lockd.c`,
-  `fs/fuse/file.c`, `fs/fuse/inode.c`), `python/cpython` (`Modules/posixmodule.c`,
-  `Doc/library/os.rst`), `libuv/libuv` (`src/win/process.c`), and `jacobsa/fuse`
-  (`connection.go`, `mount_config.go`, `fuseutil/file_system.go`,
+  locally into `attic/` and inspected `torvalds/linux` at `v7.3` (`fs/locks.c`,
+  `fs/nfs/dir.c`, `fs/nfs/file.c`, `fs/nfs/fs_context.c`, `fs/nfs/nfs3proc.c`,
+  `fs/nfs/nfs4proc.c`, `fs/nfs/nfs4state.c`, `fs/lockd/clntproc.c`,
+  `fs/lockd/svclock.c`, `fs/lockd/svcsubs.c`, `fs/nfsd/lockd.c`, `fs/fuse/file.c`,
+  `fs/fuse/inode.c`, `fs/proc/base.c`, `fs/smb/client/inode.c`), `git/git` at `v2.56.0`
+  (`lockfile.c`, `tempfile.c`), the `fcntl.h` headers of XNU, illumos, NetBSD, FreeBSD,
+  OpenBSD, and DragonFly BSD, systemd `tmpfiles.d(5)`, `python/cpython`
+  (`Modules/posixmodule.c`, `Doc/library/os.rst`), `libuv/libuv` (`src/win/process.c`),
+  and `jacobsa/fuse` (`connection.go`, `mount_config.go`, `fuseutil/file_system.go`,
   `fuseutil/not_implemented_file_system.go`).
 - **Local experiments:** Executed `vitest` lockfile suites and Python `fcntl`/`mkdir`/
   `metaproc` reproductions on macOS APFS; reconciled with the prior reviewer’s Linux
   6.18 ext4 reproductions (`unshare --pid` against `withLockfile`, `mkdir_lock.py`, and
-  `lockf`/`flock`).
-- **Remaining gap:** Live NFSv3/NFSv4 (e.g., loopback `nfsd`), Windows NTFS, and live
-  `gcsfuse` mounts were not executed; all claims for those targets are derived from
-  primary source code and official documentation and marked accordingly.
+  `lockf`/`flock`) and with review B’s Linux 6.18 ext4 runs (directory `rename`
+  semantics, `flock` unlink during a hold, PID namespace and bind mount, strif lock
+  cost, fork, and two users).
+- **Remaining gap:** Live NFSv3/NFSv4 (e.g., loopback `nfsd`), SMB, Windows NTFS kernel
+  locks, VM-backed file sharing, and live `gcsfuse` mounts were not executed; all claims
+  for those targets are derived from primary source code and official documentation and
+  marked accordingly.
 
 ## References
 
 - **Linux kernel and protocol specifications:**
-  - [`torvalds/linux`](https://github.com/torvalds/linux): `fs/locks.c`, `fs/nfs/dir.c`,
-    `fs/nfs/file.c`, `fs/nfs/nfs3proc.c`, `fs/nfs/nfs4proc.c` (commit
+  - [`torvalds/linux` `v7.3`](https://github.com/torvalds/linux/tree/v7.3):
+    `fs/locks.c`, `fs/nfs/dir.c`, `fs/nfs/file.c`, `fs/nfs/fs_context.c`,
+    `fs/nfs/nfs3proc.c`, `fs/nfs/nfs4proc.c` (commit
     [`55725513`](https://github.com/torvalds/linux/commit/55725513b5ef9d462aa3e18527658a0362aaae83)),
     `fs/nfs/nfs4state.c`, `fs/lockd/clntproc.c`, `fs/lockd/svclock.c`,
-    `fs/nfsd/lockd.c`, `fs/fuse/file.c`, `fs/fuse/inode.c`
-  - [RFC 1813: NFS Version 3 Protocol Specification (§4.3 Duplicate Request Cache / `MKDIR`)](https://www.rfc-editor.org/rfc/rfc1813)
-  - [`flock(2)`](https://man7.org/linux/man-pages/man2/flock.2.html) and
-    [`nfs(5)`](https://man7.org/linux/man-pages/man5/nfs.5.html)
+    `fs/lockd/svcsubs.c`, `fs/nfsd/lockd.c`, `fs/fuse/file.c`, `fs/fuse/inode.c`,
+    `fs/proc/base.c`, `fs/smb/client/inode.c`
+  - [RFC 1813: NFS Version 3 Protocol Specification (§3.3.14 `RENAME`, §4.5 Duplicate request cache)](https://www.rfc-editor.org/rfc/rfc1813)
+  - [RFC 7530: NFS Version 4 Protocol (§16.27 `RENAME`)](https://www.rfc-editor.org/rfc/rfc7530)
+  - [`flock(2)`](https://man7.org/linux/man-pages/man2/flock.2.html),
+    [`nfs(5)`](https://man7.org/linux/man-pages/man5/nfs.5.html), and
+    [`tmpfiles.d(5)`](https://www.freedesktop.org/software/systemd/man/latest/tmpfiles.d.html)
+- **Git lockfiles:** [`git/git` `v2.56.0`](https://github.com/git/git/tree/v2.56.0):
+  `lockfile.c` (`unable_to_lock_message`), `tempfile.c` (`repo_create_tempfile_mode`,
+  `remove_tempfiles`)
 - **Runtime and storage upstream sources:**
   - [`python/cpython`](https://github.com/python/cpython): `Modules/posixmodule.c`
     (`os_kill_impl`) and `Doc/library/os.rst`
@@ -585,11 +723,17 @@ documentation (not live-executed).
   - [`src/metaproc/io/mkdir_lock.py`](https://github.com/jlevy/metaproc/blob/main/src/metaproc/io/mkdir_lock.py),
     [`src/metaproc/io/orchestrator_lease.py`](https://github.com/jlevy/metaproc/blob/main/src/metaproc/io/orchestrator_lease.py),
     [`src/metaproc/runpool/host_admission.py`](https://github.com/jlevy/metaproc/blob/main/src/metaproc/runpool/host_admission.py)
-  - [jlevy/metaproc#136](https://github.com/jlevy/metaproc/issues/136)
-- **Supporting atomic-write libraries:**
-  - [`jlevy/strif`](https://github.com/jlevy/strif),
-    [`fabiospampinato/atomically`](https://github.com/fabiospampinato/atomically),
-    [`Stebalien/tempfile`](https://github.com/Stebalien/tempfile)
+  - [jlevy/metaproc#136](https://github.com/jlevy/metaproc/issues/136),
+    [#137](https://github.com/jlevy/metaproc/pull/137), and
+    [#138](https://github.com/jlevy/metaproc/pull/138)
+- **`jlevy/strif`:**
+  - [`mkdir_lock/v1.0` reference and specification](https://github.com/jlevy/strif/blob/master/docs/mkdir-lock-reference.md)
+    and [PR #17](https://github.com/jlevy/strif/pull/17) (`src/strif/dir_lock.py`)
+  - [`src/strif/strif.py` at `v3.2.0`](https://github.com/jlevy/strif/blob/v3.2.0/src/strif/strif.py)
+    (atomic writes)
+- **Other atomic-write libraries:**
+  [`fabiospampinato/atomically`](https://github.com/fabiospampinato/atomically),
+  [`Stebalien/tempfile`](https://github.com/Stebalien/tempfile)
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.
