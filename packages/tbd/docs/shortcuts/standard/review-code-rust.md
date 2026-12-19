@@ -30,6 +30,8 @@ Create a to-do list with the following items then perform all of them:
    - Cargo layout, features, toolchains, workspace shape: `rust-project-setup`
    - Arguments, streams, terminal behavior, exits: `rust-cli-rules`
    - Paths, traversal, file mutation, metadata: `filesystem-rules rust-filesystem-rules`
+   - File locking, leases, multi-process or multi-host shared state:
+     `file-locking-and-concurrency-guidelines`
    - Tests, fixtures, snapshots, matrices, coverage: `rust-testing-rules`
    - Artifacts, publishing, version identity:
      `release-engineering-rules rust-release-rules`
