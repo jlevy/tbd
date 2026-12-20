@@ -19,11 +19,13 @@ hold; for that choice the guideline governs.
 
 **Pending strif 4.0.0:** as of 2026-12-20, strif 4.0.0 is not released (the latest
 release on PyPI is 3.2.0), and the specification URL above resolves only once strif PR
-#17 merges. Everything here about strif’s `mkdir_lock` describes PR #17 at `987fb7c` and
+#17 merges. Everything here about strif’s `mkdir_lock` describes PR #17 at `5cf6ea9` and
 must be checked again against the `v4.0.0` tag before the guideline merges.
+`5cf6ea9` changes only the `dead` advice in the reference and one docstring from
+`987fb7c`, so runs at `987fb7c` still hold.
 
 **Source baseline:** `jlevy/tbd` at `87b5521`, `jlevy/metaproc` at `b115dc2` (plus
-branch commit `90e0bb6`), `jlevy/strif` `v3.2.0` (atomic writes) and PR #17 at `987fb7c`
+branch commit `90e0bb6`), `jlevy/strif` `v3.2.0` (atomic writes) and PR #17 at `5cf6ea9`
 (`mkdir_lock/v1.0`, to ship in strif 4.0.0), `fabiospampinato/atomically` (`2.1.1`),
 `Stebalien/tempfile`, `GoogleCloudPlatform/gcsfuse`, `jacobsa/fuse`, `git/git`
 `v2.56.0`, `torvalds/linux` `v7.3` (every kernel line number below is at this tag),
@@ -110,6 +112,11 @@ Every finding below is labelled by how it was established:
   under the node name `(none)` (private UTS namespace), each also at `45d9e49`; the
   `holder_state` of a live, a dead (`reclaim_dead=False`), and an invalid holder; and
   blank and unexpanded instance IDs.
+- **Executed on Linux 6.18 ext4 with Python 3.13** (review D of #387, run again at strif
+  `5cf6ea9`): two containers of one pod under one instance ID and under one ID each; a
+  crashed daily run retried under its dated ID; a live holder reported `dead`, then
+  retried with reclaim switched on; a nested acquire; machine IDs unreadable on one or
+  both sides; and earlier-boot records under generic host names.
 - **Verified from primary source or official documentation only (not live-executed):**
   NFSv3, NFSv4, SMB (RFC text and the Linux SMB client source), Windows NTFS, and
   `gcsfuse`.
@@ -256,20 +263,25 @@ Review B of #387 measured it on Linux 6.18 ext4 with Python 3.13 against strif P
   `987fb7c`. Under the node name `(none)`, a dead holder’s record rewritten to another
   exact boot ID was reclaimed at `45d9e49` (11 ms) and timed out at `987fb7c`; under
   `vm2` it was reclaimed (3 ms).
+  At `5cf6ea9` (review D), the same case timed out with `unknown` under
+  `localhost.localdomain` and `LOCALHOST` and was reclaimed under `vm2` (4 ms).
+  With the machine ID unreadable on both sides, a dead holder was reclaimed (3 ms),
+  since two absent machine IDs compare equal (rule 6.1); with only the contender’s
+  unreadable, it timed out with `unknown`.
 - **Contenders must run as one user,** or share a group with umask `002` on a setgid,
   non-sticky directory.
   In a mode-`1777` directory, with user A holding the strif lock and user B waiting, A’s
   release raised `PermissionError`, the lock stayed on disk after A exited, and B timed
   out (at `43fa7b4`, B failed at once with `EPERM` instead).
   Review C ran the same case at `4c49134`: B raised `PermissionError` at once, naming
-  the rule, and A released normally, which strif’s reference at `987fb7c` specifies.
+  the rule, and A released normally, which strif’s reference at `5cf6ea9` specifies.
   In review C’s mode-`2775` setgid directory, B took over and reclaimed a dead holder’s
   lock with umask `002`, and failed at once with umask `022`. A `flock` on a mode-`0644`
   file in the same directory excluded both users and passed to B when A exited.
 - **Cost.** An uncontended acquire and release took 1.09 ms at the median on ext4 (p99
   1.73 ms; 0.55 ms on tmpfs) and 135 system calls, against 1.8 µs for `open`, `flock`,
   unlock, and `close`. Later commits flush the staged record before publishing it;
-  strif’s reference at `987fb7c` counts 136 system calls per cycle and about 0.3 ms more
+  strif’s reference at `5cf6ea9` counts 136 system calls per cycle and about 0.3 ms more
   per cycle on a disk mounted `nobarrier`, and more on a disk that honors flushes.
   A portable lock also polls and has no shared mode.
 
@@ -367,7 +379,7 @@ so its rule of keeping mutable databases on host-local storage is the same preco
 
 ### Reference Protocol: strif `mkdir_lock/v1.0`
 
-strif PR #17 (`src/strif/dir_lock.py` at `987fb7c`, to ship in strif 4.0.0) implements
+strif PR #17 (`src/strif/dir_lock.py` at `5cf6ea9`, to ship in strif 4.0.0) implements
 the staged-rename family and specifies it in Part 2 of
 [`docs/mkdir-lock-reference.md`](https://github.com/jlevy/strif/blob/master/docs/mkdir-lock-reference.md),
 which defines the layout, record schemas, and step order this brief does not repeat.
@@ -426,6 +438,12 @@ which defines the layout, record schemas, and step order this brief does not rep
   variable defined later in the `env` list is left literal, so every replica would share
   it), raises `ValueError` before anything is written.
   A new random ID per start is safe but recovers nothing; the ID is not a lease.
+  Run at `5cf6ea9` (review D): two processes in separate PID namespaces, as two
+  containers of a pod are by default, both held a lock under `web-0` (the second
+  acquired in 4 ms during the first’s hold, whose release returned `False`); under
+  `web-0/app` and `web-0/sidecar` the second timed out with `unknown`. A daily run under
+  `nightly-pipeline-2026-12-20` killed while holding was reclaimed by a retry under the
+  same ID in a new PID namespace in 4 ms; with no ID the retry timed out with `unknown`.
   Run at `987fb7c`: a dead holder under `worker-01` whose record names another PID
   namespace, or another host, machine ID, and boot, was reclaimed by a `worker-01`
   contender in 4 ms, and a contender with no ID or with `worker-02` timed out with
@@ -443,11 +461,20 @@ which defines the layout, record schemas, and step order this brief does not rep
   on NFS or SMB. `LockTimeoutError.holder_state` is `running` (a live process with the
   holder’s PID and start time, possibly the caller, since the lock is not reentrant),
   `contended`, `unknown` (not proven dead), `dead` (proven dead, not reclaimed), or
-  `invalid`; callers retry the first two later, retry `unknown` within the budget for a
-  busy lock and then escalate, retry `dead` only where reclaim is enabled and permitted,
-  and escalate `invalid`. Run at `987fb7c`: an unchanged live holder gave `running`, a
-  dead holder with `reclaim_dead=False` gave `dead` with the token-bound release call in
-  the message, and a lock directory holding a non-JSON record gave `invalid`.
+  `invalid`; callers retry the first two later (never `running` held by the caller
+  itself), retry `unknown` within the budget for a busy lock and then escalate, retry
+  `dead` only if they already passed `reclaim_dead=True` and the timeout came first, and
+  otherwise escalate, as for `invalid`. Never switch `reclaim_dead` on to get past
+  `dead`: a deployment turns reclaim off where the proof is not trustworthy (for
+  example, machines cloned with one machine ID), and the proof would then take a live
+  lock. Run at `987fb7c`: an unchanged live holder gave `running`, a dead holder with
+  `reclaim_dead=False` gave `dead` with the token-bound release call in the message, and
+  a lock directory holding a non-JSON record gave `invalid`. Run at `5cf6ea9` (review
+  D): a live holder whose record named an absent PID, as a snapshot clone sees a holder
+  alive on another clone, gave `dead` under `reclaim_dead=False`, and a retry with
+  reclaim switched on took the live lock in 3 ms (the holder’s release returned
+  `False`); a nested acquire in the holding process gave `running` on each of three
+  retries.
 - **Not interoperable with `lockfile.ts`:** the layouts differ, so the two must never
   share a lock path, and moving a path from one protocol to the other needs a
   stop-everything cutover.
@@ -800,8 +827,10 @@ live-executed).
   cost, fork, and two users) and review C’s (per-namespace `/run`, earlier-boot and
   time-namespace records, mixed lock calls, fork, a lock without reclaim, and a shared
   group), several of which were run again while addressing it (the strif runs at
-  `45d9e49`), and the instance-ID, boot-ID-form, `(none)` host, and `holder_state` runs
-  at `987fb7c`.
+  `45d9e49`), the instance-ID, boot-ID-form, `(none)` host, and `holder_state` runs at
+  `987fb7c`, and review D’s runs (pod containers, a dated pipeline ID, `dead` with
+  reclaim switched on, a nested acquire, unreadable machine IDs, and generic host
+  names), run again at `5cf6ea9`.
 - **Remaining gap:** Live NFSv3/NFSv4 (e.g., loopback `nfsd`), SMB, Windows NTFS kernel
   locks, VM-backed file sharing, and live `gcsfuse` mounts were not executed; all claims
   for those targets are derived from primary source code and official documentation and
@@ -857,7 +886,7 @@ live-executed).
 - **`jlevy/strif`:**
   - [`mkdir_lock/v1.0` reference and specification](https://github.com/jlevy/strif/blob/master/docs/mkdir-lock-reference.md)
     and [PR #17](https://github.com/jlevy/strif/pull/17) (`src/strif/dir_lock.py` at
-    `987fb7c`)
+    `5cf6ea9`)
   - [`src/strif/strif.py` at `v3.2.0`](https://github.com/jlevy/strif/blob/v3.2.0/src/strif/strif.py)
     (atomic writes)
 - **Other atomic-write libraries:**
