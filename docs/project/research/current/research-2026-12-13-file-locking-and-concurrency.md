@@ -19,14 +19,16 @@ hold; for that choice the guideline governs.
 
 **Pending strif 4.0.0:** as of 2026-12-20, strif 4.0.0 is not released (the latest
 release on PyPI is 3.2.0), and the specification URL above resolves only once strif PR
-#17 merges. Everything here about strif’s `mkdir_lock` describes PR #17 at `9ba82a6` and
+#17 merges. Everything here about strif’s `mkdir_lock` describes PR #17 at `1e8555e` and
 must be checked again against the `v4.0.0` tag before the guideline merges.
-From `987fb7c`, `9ba82a6` changes only documentation (the `dead` advice at `5cf6ea9`,
-and a warning that children inherit `STRIF_LOCK_INSTANCE_ID`), so runs at `987fb7c` and
-`5cf6ea9` still hold.
+From `987fb7c`, `1e8555e` changes only documentation (the `dead` advice at `5cf6ea9`, a
+warning that children inherit `STRIF_LOCK_INSTANCE_ID` at `9ba82a6`, and releasing with
+the token of the holder you checked at `3f0d189`) and the module’s name
+(`strif.dir_lock` became `strif.mkdir_locking` at `1e8555e`), so runs at `987fb7c`,
+`5cf6ea9`, and `9ba82a6` still hold.
 
 **Source baseline:** `jlevy/tbd` at `87b5521`, `jlevy/metaproc` at `b115dc2` (plus
-branch commit `90e0bb6`), `jlevy/strif` `v3.2.0` (atomic writes) and PR #17 at `9ba82a6`
+branch commit `90e0bb6`), `jlevy/strif` `v3.2.0` (atomic writes) and PR #17 at `1e8555e`
 (`mkdir_lock/v1.0`, to ship in strif 4.0.0), `fabiospampinato/atomically` (`2.1.1`),
 `Stebalien/tempfile`, `GoogleCloudPlatform/gcsfuse`, `jacobsa/fuse`, `git/git`
 `v2.56.0`, `torvalds/linux` `v7.3` (every kernel line number below is at this tag),
@@ -277,14 +279,14 @@ Review B of #387 measured it on Linux 6.18 ext4 with Python 3.13 against strif P
   release raised `PermissionError`, the lock stayed on disk after A exited, and B timed
   out (at `43fa7b4`, B failed at once with `EPERM` instead).
   Review C ran the same case at `4c49134`: B raised `PermissionError` at once, naming
-  the rule, and A released normally, which strif’s reference at `9ba82a6` specifies.
+  the rule, and A released normally, which strif’s reference at `1e8555e` specifies.
   In review C’s mode-`2775` setgid directory, B took over and reclaimed a dead holder’s
   lock with umask `002`, and failed at once with umask `022`. A `flock` on a mode-`0644`
   file in the same directory excluded both users and passed to B when A exited.
 - **Cost.** An uncontended acquire and release took 1.09 ms at the median on ext4 (p99
   1.73 ms; 0.55 ms on tmpfs) and 135 system calls, against 1.8 µs for `open`, `flock`,
   unlock, and `close`. Later commits flush the staged record before publishing it;
-  strif’s reference at `9ba82a6` counts 136 system calls per cycle and about 0.3 ms more
+  strif’s reference at `1e8555e` counts 136 system calls per cycle and about 0.3 ms more
   per cycle on a disk mounted `nobarrier`, and more on a disk that honors flushes.
   A portable lock also polls and has no shared mode.
 
@@ -382,8 +384,8 @@ so its rule of keeping mutable databases on host-local storage is the same preco
 
 ### Reference Protocol: strif `mkdir_lock/v1.0`
 
-strif PR #17 (`src/strif/dir_lock.py` at `9ba82a6`, to ship in strif 4.0.0) implements
-the staged-rename family and specifies it in Part 2 of
+strif PR #17 (`src/strif/mkdir_locking.py` at `1e8555e`, to ship in strif 4.0.0)
+implements the staged-rename family and specifies it in Part 2 of
 [`docs/mkdir-lock-reference.md`](https://github.com/jlevy/strif/blob/master/docs/mkdir-lock-reference.md),
 which defines the layout, record schemas, and step order this brief does not repeat.
 
@@ -895,8 +897,8 @@ live-executed).
     [#138](https://github.com/jlevy/metaproc/pull/138)
 - **`jlevy/strif`:**
   - [`mkdir_lock/v1.0` reference and specification](https://github.com/jlevy/strif/blob/master/docs/mkdir-lock-reference.md)
-    and [PR #17](https://github.com/jlevy/strif/pull/17) (`src/strif/dir_lock.py` at
-    `9ba82a6`)
+    and [PR #17](https://github.com/jlevy/strif/pull/17) (`src/strif/mkdir_locking.py`
+    at `1e8555e`)
   - [`src/strif/strif.py` at `v3.2.0`](https://github.com/jlevy/strif/blob/v3.2.0/src/strif/strif.py)
     (atomic writes)
 - **Other atomic-write libraries:**
