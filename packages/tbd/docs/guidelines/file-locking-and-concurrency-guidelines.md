@@ -331,8 +331,9 @@ stall. A lock that reclaims only proven-dead owners needs no stale threshold.
 - **Name the operator recovery path.** Timeout errors report the lock path, holder host,
   PID, token, and age, what the waiter found (see the next section), and the step to
   take once the holder is confirmed dead.
-  For a lock that reclaims automatically or has a release API, that step is a
-  token-bound release (`release_mkdir_lock(path, token=...)` in strif), never a bare
+  For a lock that reclaims automatically or has a release API, that step is a release
+  bound to the checked holder’s token (`release_mkdir_lock(path, token=...)` in strif),
+  never a token re-read at release time (it may name a successor) and never a bare
   instruction to delete the lock directory.
   For a simple `mkdir` lock without automatic reclaim, it is removing the directory once
   the holder is confirmed dead or every process that uses the lock is stopped.
