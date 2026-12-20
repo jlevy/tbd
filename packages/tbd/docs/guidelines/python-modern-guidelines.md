@@ -7,7 +7,8 @@ category: python
 # Python Modern Guidelines
 
 **Related**: `python-rules` (general Python coding rules), `python-cli-patterns` (for
-CLI tools).
+CLI tools), `file-locking-and-concurrency-guidelines` (multi-process and shared-mount
+locking).
 
 These are rules for a modern Python project using uv.
 
@@ -67,6 +68,38 @@ Strif moves the old destination to the backup before installing the new one, so 
 destination is briefly absent.
 Strif provides atomic visibility but does not promise that the replacement survives
 power loss; use a durability-specific implementation when that is part of the contract.
+
+## Use `strif.mkdir_lock` for Cross-Process Locks on Shared Paths
+
+When processes or hosts must take turns on files at a user-chosen or possibly shared
+location (a repository, a workspace, a home or data directory), use Strif’s `mkdir_lock`
+(Strif 4.0.0 or later) instead of `fcntl.flock`, `fcntl.lockf`, `filelock.FileLock`, or
+`portalocker`. Its exclusion does not depend on the mount’s lock support, it reclaims
+only a holder it can prove dead, and it needs every contender to run as the same user.
+Pair it with atomic writes for read-modify-write:
+
+```python
+import json
+from pathlib import Path
+
+from strif import atomic_write_text, mkdir_lock
+
+index_path = Path("state/index.json")
+with mkdir_lock("state/index.lock", timeout=15.0):
+    try:
+        data = json.loads(index_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        data = {"count": 0}
+    data["count"] += 1
+    atomic_write_text(index_path, json.dumps(data))
+```
+
+Accept an `instance_id` from the deployment and pass it through rather than inventing
+one, and on `LockTimeoutError` branch on `holder_state` rather than retrying in a loop
+or switching `reclaim_dead` on.
+A kernel lock remains sound only for state that only processes on this host can reach,
+on a lock file the tool creates in a host-local location it controls.
+See `file-locking-and-concurrency-guidelines` for the full decision.
 
 ## String Abbreviations, Plurals, and Date, Time, and Time Delta Formats
 

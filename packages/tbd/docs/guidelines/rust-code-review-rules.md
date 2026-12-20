@@ -27,7 +27,8 @@ Do not spend manual review time repeating work an effective passing gate already
 - `rust-lint-format-rules` (what the gate should already have caught)
 - `rust-project-setup`, `rust-cli-rules`, `rust-filesystem-rules`, `rust-testing-rules`,
   `rust-release-rules` (the topic rules a review loads by changed surface)
-- `backward-compatibility-rules`, `error-handling-rules`, `supply-chain-hardening`
+- `backward-compatibility-rules`, `error-handling-rules`,
+  `file-locking-and-concurrency-guidelines`, `supply-chain-hardening`
 - `tbd shortcut review-code-rust`
 
 ## Load the Rules That Own the Changed Surface
@@ -40,6 +41,7 @@ Load `rust-rules` for every Rust review, then add only what matches the diff:
 | Lint config, `clippy.toml`, rustfmt, or CI gates | `rust-lint-format-rules`, `ci-and-gates-rules` |
 | Arguments, streams, terminal behavior, subprocesses, or exits | `rust-cli-rules` |
 | Paths, traversal, mutation, metadata, links, or recovery | `filesystem-rules`, `rust-filesystem-rules` |
+| File locking, leases, multi-process or multi-host shared state | `file-locking-and-concurrency-guidelines` |
 | Test placement, fixtures, snapshots, matrices, or coverage | `rust-testing-rules` |
 | Artifacts, publishing authority, channels, or incidents | `release-engineering-rules`, `rust-release-rules` |
 | Dependencies added, upgraded, or newly executing at build time | `supply-chain-hardening` |
