@@ -75,9 +75,9 @@ When processes or hosts must take turns on files at a user-chosen or possibly sh
 location (a repository, a workspace, a home or data directory), use Strif’s `mkdir_lock`
 (Strif 4.0.0 or later) instead of `fcntl.flock`, `fcntl.lockf`, `filelock.FileLock`, or
 `portalocker`. Its exclusion does not depend on the mount’s lock support, it reclaims
-only a holder proven dead on this machine and in the same PID namespace, and it needs
-every contender to run as the same user.
-Pair it with atomic writes for read-modify-write:
+only a holder proven dead on this machine and in the same PID namespace (or an earlier
+run under the deployment’s instance ID), and it needs every contender to run as the same
+user. Pair it with atomic writes for read-modify-write:
 
 ```python
 import json
@@ -95,6 +95,8 @@ with mkdir_lock("state/index.lock", timeout=15.0):
     atomic_write_text(index_path, json.dumps(data))
 ```
 
+Accept an `instance_id` from the deployment and pass it through rather than inventing
+one, and on `LockTimeoutError` branch on `holder_state` rather than retrying in a loop.
 A kernel lock remains sound only for state that only processes on this host can reach,
 on a lock file the tool creates in a host-local location it controls.
 See `file-locking-and-concurrency-guidelines` for the full decision.

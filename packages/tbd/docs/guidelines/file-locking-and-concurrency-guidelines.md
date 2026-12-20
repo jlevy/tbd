@@ -1,6 +1,6 @@
 ---
 title: File Locking and Filesystem Concurrency Guidelines
-description: 'Language-neutral guidelines for coordinating concurrent writers across processes, hosts, and network filesystems: eliminating locks first, choosing a portable mkdir lock or an OS kernel lock (flock/fcntl/lockf/LockFileEx) by where the protected state lives and who can reach it, the properties a portable lock must have, proving death before reclaiming, lease fencing, and concurrency testing. Load when code adds a lock, a shared ledger, a staging sweeper, or multi-process file state.'
+description: 'Language-neutral guidelines for coordinating concurrent writers across processes, hosts, and network filesystems: eliminating locks first, choosing a portable mkdir lock or an OS kernel lock (flock/fcntl/lockf/LockFileEx) by where the protected state lives and who can reach it, the properties a portable lock must have, proving death before reclaiming, recovery across restarts with instance IDs, sizing and handling lock timeouts, lease fencing, and concurrency testing. Load when code adds a lock, a shared ledger, a staging sweeper, or multi-process file state.'
 author: Joshua Levy (github.com/jlevy) with LLM assistance
 category: general
 examples:
@@ -79,9 +79,10 @@ Choose in order:
 - **Crash recovery:** The kernel releases a kernel lock once every process holding its
   descriptor has exited, including on `SIGKILL` (an NFSv4 server, when a dead client’s
   lease expires). A portable lock infers death from its record, and automatically only
-  for an owner on this machine and in the same PID namespace (see Prove Death Before
-  Reclaiming); a holder that died on another host, in a restarted container, or in a
-  container across a reboot keeps the lock until an operator releases it.
+  for an owner on this machine and in the same PID namespace, or for an earlier run
+  under the deployment’s own instance ID (see Prove Death Before Reclaiming); otherwise
+  a holder that died on another host, in a restarted container, or in a container across
+  a reboot keeps the lock until an operator releases it, whatever timeout waiters pass.
 - **Mount independence:** A portable lock’s exclusion rests on atomic `mkdir` and
   `rename`, not on the mount’s lock support.
 - **Users:** A portable lock needs contenders that run as one user, or share a group
@@ -192,7 +193,7 @@ When reviewing or porting an implementation, check these properties:
    shutdown leaves no lock or a complete record.
 2. **A versioned record that fails closed:** The record names its format version, a
    unique token, and the owner’s host, machine identifier, PID, process start time, boot
-   ID, and (on Linux) PID and time namespaces.
+   ID, (on Linux) PID and time namespaces, and any instance ID the deployment set.
    An unknown major format, a missing format, or any other unexpected content is never
    reclaimed, released, or pruned.
 3. **Refusal of anything that is not the lock:** Without following links, refuse
@@ -298,12 +299,30 @@ stall. A lock that reclaims only proven-dead owners needs no stale threshold.
   with this machine’s host name and the same known machine identifier, but a different
   exact kernel boot ID, belongs to a process that died before a reboot, provided that
   host name and machine identifier together are unique among the machines that share the
-  directory, the host name is not generic (`localhost`), and on Linux both sides run in
-  the initial PID namespace.
-  A container reads its image’s machine ID and often has a fixed host name, so a
-  container never reclaims across a reboot; an operator releases its locks.
-  Regenerate a machine identifier baked into a cloned image, and disable automatic
+  directory, the host name is non-empty and not generic (`localhost`, or `(none)`, the
+  Linux default until one is set), and on Linux both sides run in the initial PID
+  namespace. A boot ID is exact only in the form the kernel reports it (on Linux, a
+  lower-case hyphenated UUID); the same boot written in another case or layout is
+  unknown, never proof.
+  A container reads its image’s machine ID and often has a fixed host name, so without
+  an instance ID a container never reclaims across a reboot; an operator releases its
+  locks. Regenerate a machine identifier baked into a cloned image, and disable automatic
   reclaim for snapshot-cloned VMs, which can share every scope field.
+- **Let the deployment name an instance ID; never invent one.** An instance ID names the
+  place or role a process runs as (such as a StatefulSet pod name) and stands in for
+  host and machine identifier, so the next run under that ID reclaims its own dead
+  holder from an earlier boot or PID namespace, on any host.
+  Setting one asserts that something other than this lock guarantees at most one live
+  run per ID at a time, each in one boot and PID namespace; if anything can start a
+  second run, that run takes a live lock.
+  A daily job named `pipeline-<date>` breaks this on a scheduler retry, a second cron
+  host, or a manual rerun.
+  Deployments that keep lock directories across restarts should set one from a source
+  the runtime keeps unique; libraries and tools pass it through or expose a setting
+  (strif: `instance_id=` or `STRIF_LOCK_INSTANCE_ID`), because only the deployment knows
+  what enforces one run.
+  Follow strif’s
+  [instance ID contract](https://github.com/jlevy/strif/blob/master/docs/mkdir-lock-reference.md#instance-ids).
 - **Confirm the probe is non-destructive.** POSIX `kill(pid, 0)` and Node.js
   `process.kill(pid, 0)` probe liveness.
   In Python on Windows, `os.kill(pid, 0)` sends `CTRL_C_EVENT` to a console process
@@ -318,12 +337,33 @@ stall. A lock that reclaims only proven-dead owners needs no stale threshold.
     check that a token or heartbeat counter stayed unchanged over a local monotonic
     interval.
 - **Name the operator recovery path.** Timeout errors report the lock path, holder host,
-  PID, token, and age, and the step to take once the holder is confirmed dead.
+  PID, token, and age, what the waiter found (see the next section), and the step to
+  take once the holder is confirmed dead.
   For a lock that reclaims automatically or has a release API, that step is a
   token-bound release (`release_mkdir_lock(path, token=...)` in strif), never a bare
   instruction to delete the lock directory.
   For a simple `mkdir` lock without automatic reclaim, it is removing the directory once
   the holder is confirmed dead or every process that uses the lock is stopped.
+
+## Size Timeouts for Waiting, Never for Recovery
+
+In a lock that never breaks by age, a timeout bounds one caller’s wait and never expires
+the lock. A holder that is dead but cannot be proven dead keeps the lock until an
+operator releases it (or the next run under its instance ID reclaims it), and a longer
+timeout only delays the error.
+
+- **Size the timeout to the longest legitimate critical section times the number of
+  processes that may wait at once, plus a margin.** A polling lock has no queue, so one
+  waiter can lose several rounds.
+  Use zero for a try-lock, a few seconds for interactive tools, about 30 seconds
+  (strif’s default) for short metadata updates, and minutes for batch steps; on NFS or
+  SMB, poll every 0.25 to 1 second.
+- **Act on what the timeout found; never retry silently in a loop.** Show the error, and
+  branch on the holder state it reports (strif: `LockTimeoutError.holder_state`): for
+  `running` or `contended`, retry later with backoff; for `unknown`, retry within the
+  budget for a busy lock, then escalate to an operator or an alert; for `dead`, a retry
+  with reclaim enabled takes the lock unless permission was denied, else escalate; for
+  `invalid`, escalate.
 
 ## Fence Timed Leases—Check-Then-Commit Is Still a Race
 
@@ -388,7 +428,7 @@ Every lock or coordination module needs six checks:
 | TypeScript | Lock-free readers over locked writers | [`data-sync-epoch.ts`](https://github.com/jlevy/tbd/blob/main/packages/tbd/src/file/data-sync-epoch.ts) and [`snapshot-consistency.ts`](https://github.com/jlevy/tbd/blob/main/packages/tbd/src/cli/web/snapshot-consistency.ts) | Persistent `active:<uuid>` / `quiescent:<uuid>` epoch written inside writer mutex; readers verify lock absence and matching quiescent epoch. |
 | TypeScript | Bounded reads and create-only commit | [`bounded-file.ts`](https://github.com/jlevy/tbd/blob/main/packages/tbd/src/file/bounded-file.ts) | Same-dir temp with `link(2)` no-replace commit and `onPhase` hooks. |
 | Python | Atomic file write | [`strif`](https://github.com/jlevy/strif) (`atomic_write_text`, `atomic_output_file`) | Visibility only (single `Path.replace`, no Windows retry or `fsync`); avoid `backup_suffix` when readers need uninterrupted visibility. |
-| Python | Portable `mkdir` lock | [`strif`](https://github.com/jlevy/strif) 4.0.0 or later (`mkdir_lock`, `acquire_mkdir_lock`, `release_mkdir_lock`) | Implements [`mkdir_lock/v1.0`](https://github.com/jlevy/strif/blob/master/docs/mkdir-lock-reference.md); reclaims only owners proven dead on this machine and in the same PID namespace (`reclaim_dead=False` for operator-only); same-user contenders; tested on Linux, macOS, and Windows, not on live NFS or SMB. Avoid helpers that reclaim by in-place `rmdir` (see [jlevy/metaproc#136](https://github.com/jlevy/metaproc/issues/136)). |
+| Python | Portable `mkdir` lock | [`strif`](https://github.com/jlevy/strif) 4.0.0 or later (`mkdir_lock`, `acquire_mkdir_lock`, `release_mkdir_lock`) | Implements [`mkdir_lock/v1.0`](https://github.com/jlevy/strif/blob/master/docs/mkdir-lock-reference.md); reclaims only owners proven dead on this machine and in the same PID namespace, or earlier runs under the deployment’s `instance_id` (`reclaim_dead=False` for operator-only); `LockTimeoutError.holder_state` says whether to retry or escalate; same-user contenders; tested on Linux, macOS, and Windows, not on live NFS or SMB. Avoid helpers that reclaim by in-place `rmdir` (see [jlevy/metaproc#136](https://github.com/jlevy/metaproc/issues/136)). |
 | Rust | Atomic file write (replace / no-replace) | [`tempfile`](https://docs.rs/tempfile/) (`NamedTempFile::new_in` → `persist` / `persist_noclobber`) | `persist` uses `MoveFileExW` on Windows (no retry while open); `persist_noclobber` uses `renameat2(RENAME_NOREPLACE)` on Linux / `renameatx_np(RENAME_EXCL)` on macOS and falls back to hard link plus unlink (residual link on crash). |
 
 ## Quick-Scan Review Checklist
@@ -414,6 +454,10 @@ Every lock or coordination module needs six checks:
   cross-host wall clocks, an earlier boot on machines that may share a host name and
   machine identifier, or Python `os.kill(pid, 0)` on Windows?
   Can a forked child release its parent’s lock?
+- Does library code invent an instance ID, or take one that replicas or overlapping runs
+  share, instead of passing through the deployment’s?
+- Is a lock timeout sized to the longest critical section and its waiters, and does an
+  unproven or invalid holder escalate instead of retrying silently in a loop?
 - Does a timed lease fence commits or abort the displaced holder on loss?
 - Does a read-modify-write treat anything broader than `ENOENT` as absent prior state?
 - Is mutable SQLite, hot ephemeral state, or active locking on NFS, SMB, or object-store
