@@ -311,7 +311,8 @@ stall. A lock that reclaims only proven-dead owners needs no stale threshold.
   scheduler, or a manual rerun can overlap a live run, and safe only when something
   outside the lock forbids overlap.
   Deployments whose lock directories outlive restarts should set one; libraries pass it
-  through or expose a setting.
+  through or expose a setting, but never hand it, even through the inherited
+  environment, to a child launched into a sandbox or another PID namespace.
   See strif’s
   [instance ID contract](https://github.com/jlevy/strif/blob/master/docs/mkdir-lock-reference.md#instance-ids).
 - **Confirm the probe is non-destructive.** POSIX `kill(pid, 0)` and Node.js
