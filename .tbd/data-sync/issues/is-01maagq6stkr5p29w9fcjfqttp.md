@@ -5,7 +5,7 @@ title: "Finalize, trim, and land PR #387 (file-locking guidelines & research) af
 kind: epic
 status: open
 priority: 1
-version: 5
+version: 6
 labels: []
 dependencies: []
 child_order_hints:
@@ -14,6 +14,6 @@ child_order_hints:
   - is-01maagq8214q3vnn2rhvwrrsrf
   - is-01maagq8f6br7rw48amr81mfm6
 created_at: 2026-12-20T20:01:35.545Z
-updated_at: 2026-12-20T20:01:37.253Z
+updated_at: 2026-12-20T20:53:24.872Z
 ---
-HOLD until jlevy/strif#17 + its stacked stabilization PR merge and strif v4.0.0 publishes to PyPI. Maps all post-audit cleanups required before un-drafting and squash-merging jlevy/tbd#387 (head 81f3120a). Related existing bead: tbd-rm6u.
+HOLD until jlevy/strif#17 + its stacked Layer 2 (docs/mkdir-lock-v1-spec) & Layer 3 (refactor/mkdir-lock-v1-impl) PRs merge and strif v4.0.0 publishes to PyPI. Maps all post-audit cleanups required before un-drafting and squash-merging jlevy/tbd#387 (head 81f3120a) to match the unified token-named owner-file mkdir_lock/v1.0 design (Audit A + Astra Review P). Related: tbd-rm6u.
