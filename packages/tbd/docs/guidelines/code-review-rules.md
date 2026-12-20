@@ -184,7 +184,7 @@ risk—severity follows from that consequence, not from the match.
 | success reported before all required work is verified | What does the exit status prove was completed? | High: downstream steps proceed on results that do not yet exist |
 | partial failure reported as success (batch exits zero after failures) | Does the caller distinguish “all done” from “some done”? | High: undetected partial results |
 | non-atomic write to a file another process reads | Can a reader observe the file mid-write, or after a crash? | High: truncated file read as valid data |
-| lock or liveness probe on a path that may be shared across hosts | What happens if this lock degrades to host-local or two processes enter together? | Blocker: concurrent writers corrupt shared state, or a sweeper deletes a live directory |
+| lock or liveness probe guarding state that may be shared across hosts | What happens if this lock degrades to host-local or two processes enter together? | Blocker: concurrent writers corrupt shared state, or a sweeper deletes a live directory |
 | blocking work on an async executor, or a lock held across I/O or await | How long, on which runtime, and what else shares that thread or lock? | Blocker: executor starvation blocks unrelated tasks on a shared runtime; Low in a one-shot CLI |
 | unexplained production `unwrap`/`!`/bare `catch {}` swallowing an error | Is the invariant established locally, or assumed from a caller? | High: a crash or a swallowed failure on real input |
 | new always-on dependency added without a stated reason | What does it replace, and what does it execute at install or build time? | High: unreviewed code in the build |

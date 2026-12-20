@@ -72,11 +72,11 @@ power loss; use a durability-specific implementation when that is part of the co
 ## Use `strif.mkdir_lock` for Cross-Process Locks on Shared Paths
 
 When processes or hosts must take turns on files at a user-chosen or possibly shared
-path (a repository, a workspace, a home or data directory), use Strif’s `mkdir_lock`
+location (a repository, a workspace, a home or data directory), use Strif’s `mkdir_lock`
 (Strif 4.0.0 or later) instead of `fcntl.flock`, `fcntl.lockf`, `filelock.FileLock`, or
 `portalocker`. Its exclusion does not depend on the mount’s lock support, it reclaims
-only a holder proven dead on the same host, boot, and PID namespace, and it needs every
-contender to run as the same user.
+only a holder proven dead on this machine and in the same PID namespace, and it needs
+every contender to run as the same user.
 Pair it with atomic writes for read-modify-write:
 
 ```python
@@ -95,9 +95,8 @@ with mkdir_lock("state/index.lock", timeout=15.0):
     atomic_write_text(index_path, json.dumps(data))
 ```
 
-A kernel lock remains a sound choice on a path the tool creates in a host-local location
-it controls. Like any new release, Strif 4.0.0 is subject to the dependency cool-off in
-`supply-chain-hardening`: wait it out or record a package-scoped exception.
+A kernel lock remains sound only for state that only processes on this host can reach,
+on a lock file the tool creates in a host-local location it controls.
 See `file-locking-and-concurrency-guidelines` for the full decision.
 
 ## String Abbreviations, Plurals, and Date, Time, and Time Delta Formats
