@@ -3,9 +3,9 @@ type: is
 id: is-01maqce2hs2mnn2k312x6asxp2
 title: "Address independent correctness review of guideline refresh in PR #390"
 kind: task
-status: in_progress
+status: closed
 priority: 1
-version: 35
+version: 36
 spec_path: docs/project/reviews/review-2026-12-25-engineering-guidelines-correctness-review.md
 delegate: codex@spud10.local
 labels: []
@@ -47,8 +47,13 @@ child_order_hints:
   - is-01maqdndty99dsmr0ae48savfx
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-25T19:56:49.589Z
-updated_at: 2026-12-25T20:18:19.100Z
+updated_at: 2026-12-25T21:17:11.548Z
 started_at: 2026-12-25T20:17:58.279Z
+closed_at: 2026-12-25T21:17:11.548Z
+close_reason: "Fixed in 0d3cf9b4. All 10 CI jobs and the external check passed. Dispositions: https://github.com/jlevy/tbd/pull/390#issuecomment-8076474144"
+resolution: null
+duplicate_of: null
 ---
 Resolve the independent correctness findings on https://github.com/jlevy/tbd/pull/390 at d9ad527248536120905eae71b85eea172500a2be. Keep fixes narrow and preserve concrete engineering guidance. Use the formal review for finding IDs and evidence.
