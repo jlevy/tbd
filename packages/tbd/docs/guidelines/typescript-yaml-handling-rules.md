@@ -7,7 +7,7 @@ category: typescript
 ---
 # TypeScript YAML Handling Rules
 
-**Last Updated**: 2026-08-12
+**Last Updated**: 2026-12-25
 
 **Tracks**: `yaml` 2.x. Follow the package-age rule before adopting a newer release.
 Zod 4.x is the recommended validation companion.
@@ -24,8 +24,11 @@ and lack of validation cause subtle bugs.
 
 ## Use the Right Package
 
-- **Use `yaml` (v2.x)**, not `js-yaml`. The `yaml` package has better TypeScript
-  support, more control over output formatting, and proper handling of edge cases.
+- **Use `yaml` (v2.x)**, not `js-yaml`. The `yaml` package implements YAML 1.2 (avoiding
+  YAML 1.1 surprises such as `yes`/`no`/`on`/`off` booleans and implicit `Date`
+  coercion), enforces `maxAliasCount` (default `100`) to guard against alias-expansion
+  bombs, avoids `js-yaml` prototype-pollution advisories (such as CVE-2025-64718), and
+  offers better TypeScript support and formatting control.
 
   ```ts
   // Good
@@ -70,10 +73,10 @@ and lack of validation cause subtle bugs.
 
   ```ts
   // utils/yaml-utils.ts
-  import { stringify } from 'yaml';
+  import { stringify, type ToStringOptions } from 'yaml';
   import { YAML_STRINGIFY_OPTIONS } from '../lib/settings.js';
 
-  export function stringifyYaml(data: unknown, options?: object): string {
+  export function stringifyYaml(data: unknown, options?: ToStringOptions): string {
     return stringify(data, { ...YAML_STRINGIFY_OPTIONS, ...options });
   }
   ```
@@ -96,7 +99,9 @@ Use `PLAIN` types to let YAML quote only when semantically required.
 ## Validate with Zod
 
 - **Always validate parsed YAML** with a Zod schema.
-  Raw `parse()` returns `unknown` and provides no guarantees about structure.
+  Raw `parse()` is typed to return `any` (not `unknown`) and provides no runtime
+  guarantees about structure; immediately narrow it to `unknown` or pass it directly to
+  Zod.
 
   ```ts
   // Good
@@ -108,7 +113,7 @@ Use `PLAIN` types to let YAML quote only when semantically required.
     version: z.string(),
   });
 
-  const rawData = parse(content);
+  const rawData: unknown = parse(content);
   const result = ConfigSchema.safeParse(rawData);
   if (!result.success) {
     throw new Error(`Invalid config: ${result.error.message}`);
@@ -123,16 +128,27 @@ Use `PLAIN` types to let YAML quote only when semantically required.
 
 - **Check for git merge conflict markers** before parsing user-editable files.
   Conflict markers cause cryptic YAML parse errors.
+  Match `<<<<<<< ` / `>>>>>>> ` markers (not standalone `/^=======/m`, which
+  false-positives on Markdown Setext headings and dividers inside YAML block scalars),
+  and return `unknown` or validate through a Zod schema instead of casting with `as T`.
 
   ```ts
-  export function parseYamlWithConflictDetection<T>(content: string, filePath?: string): T {
-    if (/^<<<<<<< /m.test(content) || /^=======/m.test(content) || /^>>>>>>> /m.test(content)) {
+  import { parse } from 'yaml';
+  import type { z } from 'zod';
+
+  export function parseYamlWithConflictDetection<T>(
+    content: string,
+    schema: z.ZodType<T>,
+    filePath?: string,
+  ): T {
+    if (/^<<<<<<< /m.test(content) || /^>>>>>>> /m.test(content)) {
       throw new MergeConflictError(
-        `File contains unresolved git merge conflict markers`,
-        filePath
+        'File contains unresolved git merge conflict markers',
+        filePath,
       );
     }
-    return parse(content) as T;
+    const raw: unknown = parse(content);
+    return schema.parse(raw);
   }
   ```
 
@@ -178,59 +194,111 @@ const config = ConfigSchema.parse(parse(content));
 // Bad: gray-matter.stringify() has limited formatting control
 import matter from 'gray-matter';
 const output = matter.stringify(body, frontmatter);
+```
 
+```ts
 // Good: Centralize gray-matter and route both parsing and serialization through yaml
 import matter from 'gray-matter';
-import { parse } from 'yaml';
+import { parse as parseYaml } from 'yaml';
 import { stringifyYaml } from './yaml-utils.js';
+
+const disabledEngine = (name: string) => ({
+  parse(): never {
+    throw new Error(`Unsupported front-matter language "${name}"; only YAML is accepted`);
+  },
+});
 
 const matterOptions = {
   engines: {
     yaml: {
-      parse: (input: string) => parse(input.replace(/\r\n?/g, '\n')),
-      stringify: stringifyYaml,
+      // gray-matter slices at the LF in a CRLF closing delimiter, leaving the
+      // preceding CR in the YAML block. Normalize the block, not the Markdown
+      // body, so the final plain scalar cannot acquire a trailing newline.
+      parse: (input: string): object => parseYaml(input.replace(/\r\n?/g, '\n')) as object,
+      stringify: (data: object): string => stringifyYaml(data),
     },
+    javascript: disabledEngine('javascript'),
+    js: disabledEngine('js'),
+    json: disabledEngine('json'),
+    coffee: disabledEngine('coffee'),
   },
 };
 
-function parseMarkdownMatter(input: string) {
-  if (matter.test(input, matterOptions)) {
-    const language = matter.language(input, matterOptions).name.toLowerCase();
-    if (language !== '' && language !== 'yaml' && language !== 'yml') {
-      throw new Error(`Unsupported front-matter language: ${language}`);
-    }
+const ALLOWED_FRONTMATTER_LANGUAGES = new Set(['yaml', 'yml']);
+
+function assertYamlLanguage(content: string): void {
+  // gray-matter strips a leading UTF-8 BOM before dispatching to engines, but
+  // matter.test() and matter.language() inspect the raw string. Strip the BOM
+  // first so a "\uFEFF---js" payload cannot bypass the language check.
+  const normalized = content.replace(/^\uFEFF/u, '');
+  if (!matter.test(normalized, matterOptions)) {
+    return;
   }
-  return matter(input, matterOptions);
+
+  const language = matter.language(normalized, matterOptions).name.toLowerCase();
+  if (language !== '' && !ALLOWED_FRONTMATTER_LANGUAGES.has(language)) {
+    throw new Error(`Unsupported front-matter language "${language}"; only YAML is accepted`);
+  }
 }
 
-const { data, content } = parseMarkdownMatter(input);
-const output = `---\n${stringifyYaml(data)}---\n\n${content}`;
+export function parseMarkdownMatter(content: string): matter.GrayMatterFile<string> {
+  assertYamlLanguage(content);
+  return matter(content, matterOptions);
+}
+
+export function normalizeMarkdownMatter(input: string): string {
+  const { data, content: rawBody } = parseMarkdownMatter(input);
+  const body = rawBody.replace(/^(?:\r?\n)+/, '');
+  return Object.keys(data).length > 0 ? `---\n${stringifyYaml(data)}---\n\n${body}` : body;
+}
 ```
 
-Keep this option object and the gray-matter call in one wrapper module.
-Direct calls silently fall back to gray-matter’s legacy `js-yaml` engine, which changes
-YAML semantics such as converting date-looking scalars to `Date` objects and can
+Keep this option object and the `gray-matter` call in one wrapper module.
+Direct calls silently fall back to `gray-matter`’s legacy `js-yaml` engine, which
+changes YAML semantics such as converting date-looking scalars to `Date` objects and can
 reintroduce advisories in that transitive parser.
-gray-matter also includes a JavaScript engine that evaluates explicit `---javascript`
-front matter; a YAML-only application must reject non-YAML language markers before
-calling gray-matter.
-A gray-matter closing delimiter on CRLF input can leave the preceding carriage return in
-the extracted YAML block.
+`gray-matter` also ships a built-in `javascript` engine that evaluates `---js` /
+`---javascript` blocks via `eval()`. Because `matter()` strips a leading UTF-8 BOM
+(`\uFEFF`) while `matter.test()` and `matter.language()` inspect the raw string, always
+strip `^\uFEFF` before validating the language marker AND explicitly disable
+`javascript`, `js`, `json`, and `coffee` in `matterOptions.engines` for defense in
+depth.
+
+If you do not need `gray-matter`’s extra features (excerpts, custom delimiters), a
+simpler YAML-only alternative is a small delimiter splitter that extracts the `---`
+block directly and passes it straight to `yaml.parse()`, eliminating `gray-matter` and
+its engine dispatch surface altogether.
+
+A `gray-matter` closing delimiter on CRLF input can leave the preceding carriage return
+in the extracted YAML block.
 Normalize line endings in the engine input, not the Markdown body, so final plain
 scalars stay exact without rewriting body bytes.
-A wrapper preserves gray-matter’s delimiter handling without allowing call sites to
+A wrapper preserves `gray-matter`’s delimiter handling without allowing call sites to
 select inconsistent YAML engines.
 
 ## Testing YAML Output
 
-- **Don’t rely on key order in tests** when using `sortMapEntries: true`. Keys are
-  sorted alphabetically.
+- **Test repeated CRLF blank lines.** Check the canonical separator on the first pass,
+  the body’s internal line endings, and the result of a second pass.
 
   ```ts
-  // Fragile: Depends on key order
+  const input = '---\r\nname: demo\r\n---\r\n\r\n\r\nfirst\r\nsecond\r\n';
+  const once = normalizeMarkdownMatter(input);
+  expect(once).toBe('---\nname: demo\n---\n\nfirst\r\nsecond\r\n');
+  expect(normalizeMarkdownMatter(once)).toBe(once);
+  ```
+
+- **Avoid rigid multi-line adjacency regexes in unit tests.** Although
+  `sortMapEntries: true` guarantees deterministic alphabetical key order, asserting two
+  keys are immediately adjacent breaks whenever an unrelated alphabetically intermediate
+  field is added. Assert the parsed structure (via `parse()`) or individual fields unless
+  you are explicitly running a full golden snapshot test.
+
+  ```ts
+  // Fragile: Breaks if a field like `notes:` is added between `name` and `version`
   expect(yaml).toMatch(/^---\nname: foo\nversion: 1/);
 
-  // Robust: Tests presence, not order
+  // Robust: Tests individual fields or parsed structure
   expect(yaml).toContain('name: foo');
   expect(yaml).toContain('version: 1');
   ```

@@ -95,12 +95,9 @@ Create a to-do list with the following items then perform all of them:
 
 4. **Load general guidelines:**
 
-   - Run `tbd guidelines code-review-rules` (severity vocabulary, risk ordering, and
-     what makes a finding actionable)
-   - Run `tbd guidelines general-coding-rules`
-   - Run `tbd guidelines general-comment-rules`
-   - Run `tbd guidelines error-handling-rules`
-   - If reviewing test code, also run `tbd guidelines general-testing-rules`
+   - Run `tbd guidelines general-eng-agent-principles code-review-rules`.
+   - Load the additional guidelines for the changed surfaces from the table in
+     `code-review-rules`.
 
 5. **Load language-specific rules based on files changed:**
 

@@ -6,7 +6,7 @@ category: general
 ---
 # Common Documentation Guidelines
 
-Version: v0.1 (last update 2026-05-11)\
+Version: v0.3 (last update 2026-06-12)\
 Joshua Levy (github.com/jlevy)
 
 ## Purpose
@@ -18,7 +18,7 @@ code, text files, and documentation.
 See the [Practical Prose](https://github.com/jlevy/practical-prose) repository for more
 extensive guidelines and context.
 
-## Organizing Documentation
+## 1. Organizing Documentation
 
 1. **Organize documents for rapid orientation**
 
@@ -65,7 +65,7 @@ extensive guidelines and context.
    - Documents should be organized in a way that is compatible with typical update
      processes.
 
-## Structuring Documents
+## 2. Structuring Documents
 
 1. **Explain motivations and background**
 
@@ -103,7 +103,7 @@ extensive guidelines and context.
      have to learn. When version control like Git is used, its history is the
      authoritative record of what was removed.
    - Agents are especially prone to retaining history notations that are no longer
-     relevant ( “this design was changed because of X,” “this function was previously
+     relevant (“this design was changed because of X,” “this function was previously
      named X”, “removed Z”). When in doubt, cut it.
    - Exceptions are allowed when the document’s purpose *includes* history: migration
      guides, postmortems, deprecation notices, decision records, changelogs,
@@ -112,7 +112,7 @@ extensive guidelines and context.
      the prior shape”). The test is whether the history serves the reader’s task or
      simply records the author’s path.
 
-## Writing Style
+## 3. Writing Style
 
 Stylistically, emphasize **clarity**, **depth**, **rigor**, and **warmth**.
 
@@ -145,10 +145,8 @@ Stylistically, emphasize **clarity**, **depth**, **rigor**, and **warmth**.
    - Avoid unnecessary coldness, blame, condescension, or opacity when writing for
      humans. For agent-facing documents, the equivalent is directness, explicit context,
      and absence of performative fluff.
-     `practical-prose-rubric.md` cites this as a Tone / Reader Respect contextual
-     modifier rather than a scored dimension.
 
-## Effective Communication
+## 4. Effective Communication
 
 1. **Respect the reader’s intelligence**
 
@@ -170,6 +168,9 @@ Stylistically, emphasize **clarity**, **depth**, **rigor**, and **warmth**.
      “unequivocally,” “massive,” “monumental,” “profound,” “transformational,”
      “seismic,” “paradigm-shifting,” “will revolutionize,” “structurally outmaneuvered,”
      “successfully executing,” or “crushing it.”
+     Practical Prose’s AI prose corrections extend this list with hollow, mechanical,
+     and marketing-register fingerprints of unedited LLM output (the *delve / leverage /
+     Furthermore / supercharge* registers); both lists apply.
 
 3. **Cut pompousness, meta-commentary, and unnecessary formality**
 
@@ -189,7 +190,7 @@ Stylistically, emphasize **clarity**, **depth**, **rigor**, and **warmth**.
    - Cut acronyms and jargon unless they serve a clear purpose.
    - When technical terms or jargon are used, define them or reference their definition.
 
-## Formatting
+## 5. Formatting
 
 > Block quotes like this should be used for meta-instructions, quotes, and epigraphs.
 
@@ -209,14 +210,22 @@ Stylistically, emphasize **clarity**, **depth**, **rigor**, and **warmth**.
 - **Conjunctions:** Write “and” rather than `+` or `&` in prose, list separators, and
   cross-references. Reserve `+` and `&` for code, identifiers, and proper names where
   they are part of the canonical form (for example, “Strunk & White”).
+- **Hyphens:** Follow the Chicago Manual of Style (CMOS 7.85 and its hyphenation table).
+  The cases most often handled wrong:
+  - Hyphenate a compound modifier before a noun (“open-source tool”) but not after it
+    (“the tool is open source”).
+  - Never hyphenate an “-ly” adverb plus adjective (“highly cited paper”).
+  - Leave familiar open compounds open even as modifiers (“high school student”, “real
+    estate broker”).
+  - Close up most prefixes (“nonprofit”, “preprocess”, “subset”); hyphenate only before
+    a proper noun (“non-Western”) or to avoid misreading (“re-cover” a chair vs.
+    “recover”).
+  - Do not stack hyphenated modifiers; if a sentence accumulates several, rewrite it.
 - **Section headings:** Use Title Case (Chicago Manual of Style rules) for H1 `#` and H2
   `##` headings (as in this document).
   For H3 `###` and H4 `####`, title case is optional but should be applied consistently.
 
 ### Auto-Formatting and Emojis
-
-> These two conventions are tbd extensions not yet in upstream practical-prose; see the
-> PR addendum proposing them upstream.
 
 - **Auto-formatting:** Always use auto-formatting on every file type that supports it.
   Defer to the language- or format-specific rules for exact style.
@@ -229,6 +238,28 @@ Stylistically, emphasize **clarity**, **depth**, **rigor**, and **warmth**.
   Apply whatever set you choose consistently.
   Do not put emojis in code comments, where they add distraction without systematic
   meaning.
+
+## 6. Guideline Footer
+
+Documents governed by these guidelines should include a footer that says “This document
+follows common-doc-guidelines.md.
+See github.com/jlevy/practical-prose and review guidelines before editing.”
+Rules:
+
+- Include this footer in every document, unless it is impractical (for example, in
+  auto-generated files).
+- Use the exact text above.
+  Do not paraphrase, shorten, or change the filename or repository link.
+  The filename alone is stable across moves and discoverable by search, and the
+  repository link points readers to the source.
+- In Markdown or HTML, wrap the footer in HTML comment markers (`<!-- ` and `-->`).
+- Place it at the **bottom** of the document, after all content.
+  Bottom placement keeps the marker out of the reader’s way and is compatible with any
+  document, including those that begin with YAML frontmatter (where a top-of-file HTML
+  comment would conflict).
+- Use exactly one footer per document.
+  When moving or splitting docs, make sure every resulting file ends with the footer and
+  no file has more than one.
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

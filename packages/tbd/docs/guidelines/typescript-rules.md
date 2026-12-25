@@ -9,11 +9,11 @@ examples:
 ---
 # TypeScript Rules
 
-**Last Updated**: 2026-05-21
+**Last Updated**: 2026-12-25
 
-**Tracks**: TypeScript `^6.0.3` (stable).
-TypeScript 7.0 Beta (`@typescript/native-preview`, binary `tsgo`) is available but **not
-yet production-ready**—do not adopt for shipped builds.
+**Tracks**: TypeScript 7.x (native Go compiler, GA July 2026). Stay on TypeScript 6.x
+only if your project depends on tooling or plugins that still require the legacy
+JavaScript Compiler API.
 
 **Related**:
 
@@ -42,7 +42,7 @@ yet production-ready**—do not adopt for shipped builds.
 ## Docstrings
 
 - All major functions and types should have a *concise* docstring explaining their
-  purpose. They should use `\**` … `*/` style comments.
+  purpose. They should use `/**` … `*/` style comments.
 
   - Focus on any rationale or purpose.
 
@@ -81,6 +81,7 @@ yet production-ready**—do not adopt for shipped builds.
   Reference the type documentation elsewhere using `@see TypeName.fieldName`.
 
   ```ts
+  // Illustrative example (e.g., a Convex validator mirroring a shared type):
   // GOOD: Documentation on type definition
   interface RunConfig {
     /** When true, logs full LLM request/response payloads for debugging. */
@@ -110,7 +111,7 @@ yet production-ready**—do not adopt for shipped builds.
 
 ## Type Annotations
 
-- Don’t use `any` to types unless absolutely necessary!
+- Don’t use `any` types unless absolutely necessary!
   Do not add `any` types to get type checking to pass.
   Use more precise types instead.
   Then make sure type checking passes.
@@ -119,6 +120,7 @@ yet production-ready**—do not adopt for shipped builds.
   Prefer overloads or precise types at boundaries.
 
   ```ts
+  // Illustrative example (e.g., typed IDs in a Convex app):
   // BAD: Silences type safety
   const logger = createAgentLogger(ctx, agentCtx as any);
 
@@ -236,9 +238,10 @@ yet production-ready**—do not adopt for shipped builds.
   misconfigured defaults!
 
   ```ts
+  // Illustrative example (e.g., an execution context factory with typed IDs):
   // GOOD: Explicit parameters with clear null semantics
   export function createAgentExecCtx(
-    ctx: any,
+    ctx: ActionCtx,
     params: {
       executionType: 'live' | 'experiment';
       experimentRunId: Id<'experimentRuns'> | null; // null for live, required for experiment
@@ -252,7 +255,7 @@ yet production-ready**—do not adopt for shipped builds.
 
   // BAD: Optional parameters that can lead to accidental omission
   export function createAgentExecCtx(
-    ctx: any,
+    ctx: ActionCtx,
     type: 'live' | 'experiment',
     options?: {
       agentId?: Id<'agents'>;
@@ -268,12 +271,12 @@ yet production-ready**—do not adopt for shipped builds.
 
   ```ts
   // BAD: Legacy unused parameter kept
-  export function doWork(_ctx: any, params: X): Y {
+  export function doWork(_ctx: ActionCtx, params: WorkParams): WorkResult {
     /* _ctx unused */
   }
 
   // GOOD: Remove unused param and update callers
-  export function doWork(params: X): Y {
+  export function doWork(params: WorkParams): WorkResult {
     /* ... */
   }
   ```
@@ -295,14 +298,14 @@ yet production-ready**—do not adopt for shipped builds.
 
 ## Imports and Exports
 
-- **Avoid dynamic imports!** Prefer static imports over dynamic imports.
-  Dynamic `import()` calls are not supported in many runtime environments and make code
-  less readable. ALWAYS use static imports at the top of the file unless dynamic imports
-  are explicitly required and known to be supported.
+- **Prefer static imports over dynamic imports!** Static imports enable tree-shaking,
+  static analysis, upfront module resolution, and clearer dependency graphs.
+  Use static imports at the top of the file by default, and reserve dynamic `import()`
+  for deliberate lazy-loading, code-splitting, or optional peer dependencies.
 
   ```ts
-  // BAD: Dynamic import (not supported in many runtimes)
-  export const myFunction = async (args) => {
+  // BAD: Unnecessary dynamic import that obscures the dependency graph
+  export const myFunction = async (args: HelperArgs): Promise<HelperResult> => {
     const { helper } = await import('./helpers.js');
     return helper(args);
   };
@@ -310,7 +313,7 @@ yet production-ready**—do not adopt for shipped builds.
   // GOOD: Static import at top of file
   import { helper } from './helpers.js';
 
-  export const myFunction = async (args) => {
+  export const myFunction = async (args: HelperArgs): Promise<HelperResult> => {
     return helper(args);
   };
   ```
@@ -395,14 +398,17 @@ yet production-ready**—do not adopt for shipped builds.
   }
   ```
 
-  Then decide which is best: (1) REMOVE them the block entirely or (2) wrap the
-  exception with better message and relevant context:
+  Then decide which is best: (1) REMOVE the block entirely or (2) wrap the exception
+  with a better message, relevant context, and `{ cause: error }`:
 
   ```ts
   try {
     // ...
   } catch (error) {
-    throw new Error(`Failed to do X because of Y: ${localVar.infoDetails}: ${error.message}`);
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`Failed to do X because of Y (${localVar.infoDetails}): ${detail}`, {
+      cause: error,
+    });
   }
   ```
 

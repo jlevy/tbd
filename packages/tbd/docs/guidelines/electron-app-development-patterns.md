@@ -6,7 +6,7 @@ category: desktop
 ---
 # Electron App Development Patterns
 
-**Last Updated:** 2026-11-08
+**Last Updated:** 2026-12-25
 
 ## Executive Summary
 
@@ -84,38 +84,38 @@ Recheck this document at least every two majors.
 
 ### Last Researched Versions
 
-Versions observed 2026-11-08 by querying the npm registry (`time` and `dist-tags`),
+Versions observed 2026-12-25 by querying the npm registry (`time` and `dist-tags`),
 [releases.electronjs.org](https://releases.electronjs.org/), and GitHub releases
 directly.
 A release is eligible under the 14-day cool-off when its UTC publish date is on
-or before 2026-10-25. Where the newest release is younger, the newest eligible version
+or before 2026-12-11. Where the newest release is younger, the newest eligible version
 is given as the pin, per [Supply-Chain Mitigation](#supply-chain-mitigation).
 
 | Tool / Package | Version | Check For Updates |
 | --- | --- | --- |
-| **Electron** | 45.2.3 (security exception; aged pin ^45.0.0) | [releases.electronjs.org](https://releases.electronjs.org/)—**45.2.3** (2026-11-04) is current stable: Chromium 156.0.8078.80, Node 24.22.2, V8 15.6. Its one code change is a batch of Chromium, V8, Skia, ANGLE, and other upstream fixes labeled `security` ([#55592](https://github.com/electron/electron/pull/55592)), so it qualifies for the cool-off exception; 45.0.0 (2026-10-21) is the newest stable past 14 days. Supported majors are **43, 44, 45**; **42 reached end of life 2026-10-20** and 43 ends 2027-01-05 (tentative), so 44 is the practical floor. **44 and later require macOS 13 Ventura** and dropped Windows ia32 and Linux armv7l. 46 (stable 2027-01-05, tentative) moves to Chromium 160 and Node 26.13.0. |
-| **Node.js (host toolchain)** | 24 or 26 (both LTS) | [nodejs.org/releases](https://nodejs.org/en/about/previous-releases)—Node 26 “Lithium” entered Active LTS 2026-10-28 (26.13.0); Node 24 “Krypton” moved to maintenance 2026-10-20 and is supported until 2028-04-30; Node 22 is in maintenance until 2027-04-30. The Node *inside* Electron is set by Electron, not by your host (45.2.3 embeds 24.22.2). |
-| **electron-vite** | ^6.0.0 | [electron-vite.org](https://electron-vite.org/)—6.0.0 (2026-10-14). Vite 8 support with both `rolldownOptions` and `rollupOptions`, while keeping Vite 6 and 7 working; single-session bytecode compilation; dev-mode signal forwarding to the Electron child. Node ^20.19 or ≥22.12. |
-| **vite-plugin-electron** | ^1.1.2 (1.2.0 too recent) | [github.com/electron-vite/vite-plugin-electron](https://github.com/electron-vite/vite-plugin-electron)—1.2.0 (2026-10-31) newest. Same org as electron-vite. Auto-selects `rolldownOptions` on Vite 8+ and `rollupOptions` below. Use when you want a plugin inside a standard Vite project rather than a separate CLI. |
-| **Vite** | ^8.3.5 (8.3.6 too recent) | [vite.dev](https://vite.dev/blog/announcing-vite8)—Vite 8 (2026-03-12) ships **Rolldown as its sole bundler**. `build.rollupOptions` is a deprecated alias of `build.rolldownOptions` ([build options](https://vite.dev/config/build-options)). Requires Node 20.19+ or 22.12+. |
-| **Rolldown** | ^1.2.15 (1.2.16 and 1.3.0 too recent) | [rolldown.rs](https://rolldown.rs/)—1.3.0 (2026-11-05) newest. Adopted Rollup’s plugin API, so most Vite plugins work unmodified. Maintained by VoidZero, **acquired by Cloudflare 2026-06-04**; tools remain MIT. |
+| **Electron** | 45.8.2 (security exception; aged pin ^45.7.0) | [releases.electronjs.org](https://releases.electronjs.org/)—**45.8.2** (2026-12-18) is current stable: Chromium 156.0.8078.159, Node 24.24.0, V8 15.6. It carries upstream Chromium security updates ([#56390](https://github.com/electron/electron/pull/56390), following 45.8.0/45.8.1 backports), so it qualifies for the cool-off exception; **45.7.0** (2026-12-09, Chromium 156.0.8078.129, Node 24.23.0) is the newest stable past 14 days. Supported majors are **43, 44, 45**; **42 reached end of life 2026-10-20** and 43 ends 2027-01-05 (tentative), so 44 is the practical floor. **44 and later require macOS 13 Ventura** and dropped Windows ia32 and Linux armv7l. 46 (stable 2027-01-05, tentative) moves to Chromium 160 and Node 26. |
+| **Node.js (host toolchain)** | 24 or 26 (both LTS) | [nodejs.org/releases](https://nodejs.org/en/about/previous-releases)—Node 26 “Lithium” entered Active LTS 2026-10-28; Node 24 “Krypton” moved to maintenance 2026-10-20 and is supported until 2028-04-30; Node 22 is in maintenance until 2027-04-30. The Node *inside* Electron is set by Electron, not by your host (45.8.2 embeds 24.24.0). |
+| **electron-vite** | ^6.0.0 | [electron-vite.org](https://electron-vite.org/)—6.0.0 (2026-10-14). Vite 8 support with both `rolldownOptions` and `rollupOptions`, while keeping Vite 6 and 7 working; `build.externalizeDeps` enabled by default (replacing deprecated `externalizeDepsPlugin()`); single-session bytecode compilation; dev-mode signal forwarding to the Electron child. Node ^20.19 or ≥22.12. |
+| **vite-plugin-electron** | ^1.2.0 | [github.com/electron-vite/vite-plugin-electron](https://github.com/electron-vite/vite-plugin-electron)—1.2.0 (2026-10-31). Same org as electron-vite. Auto-selects `rolldownOptions` on Vite 8+ and `rollupOptions` below. Use when you want a plugin inside a standard Vite project rather than a separate CLI. |
+| **Vite** | ^8.4.2 (8.4.3–8.4.6 too recent) | [vite.dev](https://vite.dev/blog/announcing-vite8)—8.4.6 (2026-12-24) newest; 8.4.2 (2026-12-08) newest aged. Vite 8 (2026-03-12) ships **Rolldown as its sole bundler**. `build.rollupOptions` is a deprecated alias of `build.rolldownOptions` ([build options](https://vite.dev/config/build-options)). Requires Node 20.19+ or 22.12+. |
+| **Rolldown** | ^1.5.0 (1.6.0 too recent) | [rolldown.rs](https://rolldown.rs/)—1.6.0 (2026-12-23) newest; 1.5.0 (2026-12-10) newest aged. Adopted Rollup’s plugin API, so most Vite plugins work unmodified. Maintained by VoidZero, **acquired by Cloudflare 2026-06-04**; tools remain MIT. |
 | **esbuild** | ^0.28.2 | [github.com/evanw/esbuild/releases](https://github.com/evanw/esbuild/releases)—0.28.2 (2026-08-08), still pre-1.0. No longer inside Vite’s production path, but still the simplest standalone choice for bundling a main process without adopting a framework. |
-| **electron-builder** | ^26.18.0 | [electron.build](https://www.electron.build/)—**The `latest` dist-tag is 26.18.0 (2026-10-20), while 26.18.1 (2026-10-26) is published under a separate `v26` tag**, so `latest` trails the newest v26 release. 26.x pins exact, older Electron tooling (`@electron/osx-sign` 1.3.3, `@electron/notarize` 2.5.0, `@electron/asar` 3.4.1). **Its default macOS entitlements grant `allow-jit`, `allow-unsigned-executable-memory`, and `disable-library-validation` to every binary; always supply your own** (see [Signing Nested Binaries](#signing-nested-binaries)). 27.0.0-alpha.14 (`next`, 2026-10-29) is still alpha: native ESM, Node 22.12+, an `allow-jit`-only default entitlements template, an embedded ASAR-integrity digest for Electron 41+, Ed25519-signed update manifests required by default, and a `migrate-schema` CLI ([what’s new in v27](https://www.electron.build/docs/migration/whats-new-v27/)). Rejecting plain-`http` update feeds (with an `allowInsecureFeed` opt-out) is on `main` as a pending changeset ([e9553386](https://github.com/electron-userland/electron-builder/commit/e9553386c9), 2026-11-05) and is not in alpha.14. |
-| **electron-updater** | ^6.8.11 | [npmjs.com/package/electron-updater](https://www.npmjs.com/package/electron-updater)—`latest` is 6.8.11 (2026-10-20); 6.8.12 (2026-10-26) is under the `v26` tag. In 6.x the `latest*.yml` manifest is unauthenticated: its SHA-512 for each download comes from the same host, so it guards transport, not the manifest’s author. The payload’s OS code signature is checked, though: on Windows, `verifyUpdateCodeSignature` matches the installer’s Authenticode signer against `publisherName` (falling open when PowerShell cannot run, which 7 closes), and on macOS Squirrel.Mac checks the app’s designated requirement. 7.0.0-alpha.13 (`next`) adds Ed25519-signed manifests (`updateManifestPublicKey`, with key lists for rotation) and a `verifyUpdateFile` hook; neither exists in 6.x. |
-| **Electron Forge** | ^8.0.1 | [electronforge.io](https://www.electronforge.io/)—8.0.1 (2026-09-29) is stable ([release notes](https://github.com/electron/forge/releases/tag/v8.0.1)): ESM-only on Node 22.17+, **the Vite plugin promoted to stable** and targeting Vite 8, main and preload emitted as `.cjs`, `publish` renamed `release`, DMGs moved to `out/make/dmg/<arch>/`, and far fewer dependencies. pnpm still needs hoisted `node_modules`; **Bun is not supported** ([forge#3906](https://github.com/electron/forge/issues/3906), open). |
-| **@electron/packager** | ^20.3.0 | [npmjs.com/package/@electron/packager](https://www.npmjs.com/package/@electron/packager)—20.3.0 (2026-08-11). The low-level bundler that Forge wraps; use directly only for a custom pipeline. |
+| **electron-builder** | ^26.18.1 | [electron.build](https://www.electron.build/)—**The `latest` dist-tag still points to 26.18.0 (2026-10-20), while 26.18.1 (2026-10-26, now past cool-off) is published under the `v26` tag**, so `latest` trails the newest v26 release. 26.x pins exact, older Electron tooling (`@electron/osx-sign` 1.3.3, `@electron/notarize` 2.5.0, `@electron/asar` 3.4.1). **Its default macOS entitlements grant `allow-jit`, `allow-unsigned-executable-memory`, and `disable-library-validation` to every binary; always supply your own** (see [Signing Nested Binaries](#signing-nested-binaries)). 27.0.0-alpha.18 (`next`, 2026-12-18) is still alpha: native ESM, Node 22.12+, an `allow-jit`-only default entitlements template, an embedded ASAR-integrity digest for Electron 41+, Ed25519-signed update manifests required by default, rejecting plain-`http` update feeds (with an `allowInsecureFeed` opt-out), and a `migrate-schema` CLI ([what’s new in v27](https://www.electron.build/docs/migration/whats-new-v27/)). Accepting base64-encoded `.p8` contents in `APPLE_API_KEY` ([#10344](https://github.com/electron-userland/electron-builder/pull/10344)) is queued on `master` for v27 and is not in v26. |
+| **electron-updater** | ^6.8.12 | [npmjs.com/package/electron-updater](https://www.npmjs.com/package/electron-updater)—`latest` is 6.8.11 (2026-10-20); 6.8.12 (2026-10-26) is under the `v26` tag. In 6.x the `latest*.yml` manifest is unauthenticated: its SHA-512 for each download comes from the same host, so it guards transport, not the manifest’s author. The payload’s OS code signature is checked, though: on Windows, `verifyUpdateCodeSignature` matches the installer’s Authenticode signer against `publisherName` (falling open when PowerShell cannot run, which 7 closes), and on macOS Squirrel.Mac checks the app’s designated requirement. 7.0.0-alpha.17 (`next`, 2026-12-18) adds Ed25519-signed manifests (`updateManifestPublicKey`, with key lists for rotation) and a `verifyUpdateFile` hook; neither exists in 6.x. |
+| **Electron Forge** | ^8.0.1 (8.1.x too recent) | [electronforge.io](https://www.electronforge.io/)—8.1.2 (2026-12-17) newest; 8.0.1 (2026-09-29) newest aged ([release notes](https://github.com/electron/forge/releases/tag/v8.0.1)): ESM-only on Node 22.17+, **the Vite plugin promoted to stable** and targeting Vite 8, main and preload emitted as `.cjs`, `publish` renamed `release`, DMGs moved to `out/make/dmg/<arch>/`, and far fewer dependencies. pnpm still needs hoisted `node_modules`; **Bun is not supported** ([forge#3906](https://github.com/electron/forge/issues/3906), open). |
+| **@electron/packager** | ^20.3.1 | [npmjs.com/package/@electron/packager](https://www.npmjs.com/package/@electron/packager)—20.3.1 (2026-11-27). The low-level bundler that Forge wraps; use directly only for a custom pipeline. |
 | **@electron/rebuild** | ^4.2.1 | [github.com/electron/rebuild](https://github.com/electron/rebuild)—4.2.1 (2026-10-06). Requires Node ≥22.12.0. |
 | **@electron/notarize** | ^3.1.2 | [github.com/electron/notarize](https://github.com/electron/notarize)—3.1.2 (2026-10-09). Wraps `xcrun notarytool`. |
-| **@electron/osx-sign** | ^2.7.2 | [github.com/electron/osx-sign](https://github.com/electron/osx-sign)—2.7.2 (2026-10-25). Signs every file under `Contents/` that `isbinaryfile` flags, inside out; see [Signing Nested Binaries](#signing-nested-binaries). |
+| **@electron/osx-sign** | ^2.7.2 (2.7.3 too recent) | [github.com/electron/osx-sign](https://github.com/electron/osx-sign)—2.7.3 (2026-12-23) newest; 2.7.2 (2026-10-25) newest aged. Signs every file under `Contents/` that `isbinaryfile` flags, inside out; see [Signing Nested Binaries](#signing-nested-binaries). |
 | **@electron/fuses** | ^2.1.3 | [github.com/electron/fuses](https://github.com/electron/fuses)—2.1.3 (2026-06-29). |
-| **@electron/asar** | ^4.3.1 | [github.com/electron/asar](https://github.com/electron/asar)—4.3.1 (2026-09-26). ASAR integrity needs ≥3.1.0; the macOS integrity digest added in Electron 41 needs ≥4.1.0. |
+| **@electron/asar** | ^4.3.4 | [github.com/electron/asar](https://github.com/electron/asar)—4.3.4 (2026-11-24). ASAR integrity needs ≥3.1.0; the macOS integrity digest added in Electron 41 needs ≥4.1.0. |
 | **@electron/universal** | ^3.0.6 | [github.com/electron/universal](https://github.com/electron/universal)—3.0.6 (2026-07-02). Merges x64 and arm64 macOS builds. |
 | **update-electron-app** | ^3.3.0 | [github.com/electron/update-electron-app](https://github.com/electron/update-electron-app)—3.3.0 (2026-06-28). |
-| **Playwright** | ^1.64.1 (1.65.0 too recent) | [playwright.dev](https://playwright.dev/docs/api/class-electron)—1.65.0 (2026-11-05) newest. `_electron` is still an experimental namespace but is the standard way to drive a packaged app in tests. |
-| **better-sqlite3** | ^13.0.3 | [npmjs.com/package/better-sqlite3](https://www.npmjs.com/package/better-sqlite3)—13.0.3 (2026-08-05). Needs `@electron/rebuild`. Consider `node:sqlite` first (see [Native Modules](#native-modules)). |
-| **pnpm** | ^12.15.0 (12.16+ too recent) | [github.com/pnpm/pnpm/releases](https://github.com/pnpm/pnpm/releases)—12.18.0 (2026-11-05) newest; pnpm 12.0.0 shipped 2026-08-26, and the 11 line still gets releases (11.28.8 is its newest aged one). The Electron-relevant settings are unchanged from 11: `nodeLinker` and `allowBuilds` live in `pnpm-workspace.yaml`, and `strictDepBuilds` defaults to `true`. pnpm 12 fails on unrecognized `pnpm-workspace.yaml` settings when the project pins a pnpm version it satisfies. |
-| **npm** | ^12.2.1 (12.2.2 too recent) | [npmjs.com/package/npm](https://www.npmjs.com/package/npm)—12.2.2 (2026-11-04) newest. npm 12 **disables dependency install scripts by default** (`allowScripts`); approve with `npm approve-scripts`. |
-| **Bun** | ^1.4.4 | [bun.com/blog](https://bun.com/blog)—1.4.4 (2026-10-22). Fine as a package manager and as a sidecar runtime; **not** a supported driver for Forge, and still unreliable through electron-builder’s script hooks. Use ≥1.4.1 for `--compile` on macOS (see [Bun Backends](#bun-backends)). |
+| **Playwright** | ^1.66.0 (1.66.1 too recent) | [playwright.dev](https://playwright.dev/docs/api/class-electron)—1.66.1 (2026-12-17) newest; 1.66.0 (2026-12-10) newest aged. `_electron` is still an experimental namespace but is the standard way to drive a packaged app in tests. |
+| **better-sqlite3** | ^13.2.0 | [npmjs.com/package/better-sqlite3](https://www.npmjs.com/package/better-sqlite3)—13.2.0 (2026-11-14). Needs `@electron/rebuild`. Consider `node:sqlite` first (see [Native Modules](#native-modules)). |
+| **pnpm** | ^12.29.0 (12.30.x too recent) | [github.com/pnpm/pnpm/releases](https://github.com/pnpm/pnpm/releases)—12.30.1 (2026-12-17) newest; 12.29.0 (2026-12-10) newest aged 12.x (the 11 line still gets releases; 11.29.1, 2026-12-10, is its newest aged one). The Electron-relevant settings are unchanged from 11: `nodeLinker`, `minimumReleaseAge`, and `allowBuilds` live in `pnpm-workspace.yaml`, and `strictDepBuilds` defaults to `true`. pnpm 12 fails on unrecognized `pnpm-workspace.yaml` settings when the project pins a pnpm version it satisfies. |
+| **npm** | ^12.2.3 | [npmjs.com/package/npm](https://www.npmjs.com/package/npm)—12.2.3 (2026-11-18). npm 12 **disables dependency install scripts by default** (`allowScripts`); approve with `npm approve-scripts`. |
+| **Bun** | ^1.4.5 (1.5.0 too recent) | [bun.com/blog](https://bun.com/blog)—1.5.0 (2026-12-18) newest; 1.4.5 (2026-11-19) newest aged. Fine as a package manager and as a sidecar runtime; **not** a supported driver for Forge, and still unreliable through electron-builder’s script hooks. Use ≥1.4.1 for `--compile` on macOS (see [Bun Backends](#bun-backends)). |
 
 ### Recent Platform Changes
 
@@ -129,13 +129,17 @@ and the API docs at each tag:
   `size`, and a mismatching download is discarded before it is unpacked.
   An entry may also carry a `delta` (`from_version`, `url`, `sha256`, `size`) made with
   Sparkle’s `BinaryDelta create`, which is tried first and falls back to the full zip
-  ([auto-updater.md](https://github.com/electron/electron/blob/v45.2.3/docs/api/auto-updater.md)).
+  ([auto-updater.md](https://github.com/electron/electron/blob/v45.8.2/docs/api/auto-updater.md)).
 - **Native window-state persistence (44, experimental).**
   `new BrowserWindow({ name: 'main', windowStatePersistence: true })` restores position,
   size, and display mode across launches; `BaseWindow.clearPersistedState(name)` resets
   it
-  ([base-window-options.md](https://github.com/electron/electron/blob/v45.2.3/docs/api/structures/base-window-options.md)).
+  ([base-window-options.md](https://github.com/electron/electron/blob/v45.8.2/docs/api/structures/base-window-options.md)).
   This replaces the `electron-window-state` package.
+- **Synchronous `safeStorage` API deprecated (45, removed in 46).** Move from
+  `isEncryptionAvailable` / `encryptString` / `decryptString` to the asynchronous
+  `isAsyncEncryptionAvailable` / `encryptStringAsync` / `decryptStringAsync` API
+  ([safeStorage](#safestorage-asynchronous-api)).
 - **Sandboxed preloads lost their Node shims (45).** `require` loads only `electron`,
   and the `events`, `timers`, and `url` shims and the `Buffer`, `setImmediate`, and
   `clearImmediate` globals are gone.
@@ -311,7 +315,7 @@ become unmaintainable.
 | --- | --- | --- |
 | **electron-vite** (recommended default) | You want one config covering all three targets, HMR for the renderer, and hot restart for main and preload, without adopting a full framework. | A separate CLI rather than plain `vite`. Release cadence is slower than `vite-plugin-electron`. |
 | **vite-plugin-electron** | You want to keep a stock Vite project and add Electron as a plugin. | You wire more of the three-target split yourself. |
-| **Electron Forge + `plugin-vite`** | You want build, package, make, and publish from one tool with official Electron backing. | The Vite plugin is still marked experimental; Forge is more opinionated about the whole pipeline. |
+| **Electron Forge + `plugin-vite`** | You want build, package, make, and publish from one tool with official Electron backing. | Forge is more opinionated about the whole pipeline; pnpm needs hoisted `node_modules` and Bun is not supported. |
 | **Hand-rolled esbuild + Vite** | You have unusual constraints and want no framework at all. | You own the dev loop, the watch/restart logic, and the sourcemap wiring. This is a real cost that is easy to underestimate. |
 
 Forge is the Electron team’s own tool and the only one with official support, so it is
@@ -376,11 +380,46 @@ if (process.env.ELECTRON_RENDERER_URL) {
 
 The security checklist prefers a custom protocol over `file://`, because `file://` pages
 carry extra privileges that a custom protocol does not.
-For a minimal app, `loadFile` is acceptable; for anything rendering untrusted content,
-register a custom protocol as standard and secure, and disable the
-`grantFileProtocolExtraPrivileges` fuse.
-This is what serious apps do—VS Code serves the workbench over `vscode-file://` and
-Element over `vector://`.
+For a minimal app, `loadFile` is acceptable—leave the `grantFileProtocolExtraPrivileges`
+fuse enabled when using `loadFile` with Vite’s ES module bundles, because disabling it
+blocks `file://` `<script type="module">` loads via CORS. For anything rendering
+untrusted content (or to disable `grantFileProtocolExtraPrivileges`), register a custom
+protocol as standard and secure before `app.whenReady()`, serve the built renderer
+directory through `protocol.handle` with a path-boundary check, and load
+`app://bundle/index.html`:
+
+```ts
+import { app, net, protocol } from 'electron';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+// Must run before app.whenReady().
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } },
+]);
+
+const rendererDir = path.resolve(__dirname, '../renderer');
+
+app.whenReady().then(() => {
+  protocol.handle('app', (request) => {
+    const url = new URL(request.url);
+    if (url.host !== 'bundle') return new Response('Forbidden', { status: 403 });
+    const relPath = decodeURIComponent(url.pathname).replace(/^\/+/, '') || 'index.html';
+    const filePath = path.resolve(rendererDir, relPath);
+    const relative = path.relative(rendererDir, filePath);
+    if (relative.startsWith('..') || path.isAbsolute(relative)) {
+      return new Response('Forbidden', { status: 403 });
+    }
+    return net.fetch(pathToFileURL(filePath).toString());
+  });
+});
+```
+
+Then load `await win.loadURL('app://bundle/index.html')` in production, update
+`isTrustedRenderer` to match `app://bundle`, and uncomment
+`grantFileProtocolExtraPrivileges: false` in `electron-builder.yml`. This is what
+serious apps do—VS Code serves the workbench over `vscode-file://` and Element over
+`vector://`.
 
 ### Typed IPC Across the Context Bridge
 
@@ -540,7 +579,10 @@ The shell’s half:
 
 ```js
 // @ts-check
-// main.js: the whole shell for a product that is already a local web server.
+// main.js: the whole macOS/POSIX shell for a product that is already a local web server.
+// On Windows, replace bin/python with Scripts/python.exe, replace detached + process.kill(-pid)
+// with a Job Object (JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE), pass Windows SystemRoot/PATH in
+// allowlistedEnv(), and handle single-instance argv without macOS open-file/open-url/dock APIs.
 'use strict';
 const { app, autoUpdater, BrowserWindow, Menu, session, shell } = require('electron');
 const { spawn } = require('node:child_process');
@@ -556,105 +598,24 @@ let quitting = false;
 /** @type {string | undefined} */
 let pendingTarget;
 
-if (!app.requestSingleInstanceLock()) {
-  app.exit(0);
-  return; // CommonJS entry point: do not spawn a second backend
-}
-
-// Launch-time opens arrive before 'ready', so register these first.
-app.on('open-file', (event, filePath) => { event.preventDefault(); openTarget(filePath); });
-app.on('open-url', (event, url) => { event.preventDefault(); openTarget(url); });
-app.on('second-instance', (_event, argv) => openTarget(argv.at(-1)));
-
-// Spawn before 'ready' so the backend and Chromium start in parallel. This example
-// assumes provisioning already published a tested generation (see Appendix E).
-const data = app.getPath('userData');
-const runtime = path.join(data, 'python-runtime');
-let python;
-try {
-  const { active } = JSON.parse(readFileSync(path.join(runtime, 'state.json'), 'utf8'));
-  if (typeof active !== 'string' || !/^envs\/[a-zA-Z0-9_-]+$/.test(active)) {
-    throw new Error('Invalid Python environment pointer');
+/** @param {string} url @param {boolean} [allowWs] */
+function isAppUrl(url, allowWs = false) {
+  try {
+    if (!appOrigin) return false;
+    const parsed = new URL(url);
+    const expected = new URL(appOrigin);
+    const protocolOk = parsed.protocol === expected.protocol ||
+      (allowWs && expected.protocol === 'http:' && parsed.protocol === 'ws:');
+    return protocolOk && parsed.host === expected.host;
+  } catch {
+    return false;
   }
-  python = path.join(runtime, active, 'bin', 'python');
-} catch (error) {
-  void app.whenReady().then(() => showBackendError(new Error('Python environment is not ready', { cause: error })));
-  return;
-}
-const backend = spawn(python,
-  ['-m', 'myapp.server'], {
-    cwd: data,
-    env: allowlistedEnv(),
-    stdio: ['pipe', 'pipe', 'inherit'], // stdin carries the secret, then stays open as the lifeline
-    detached: true, // own process group, so quitting can signal grandchildren
-  });
-/** @type {Promise<string>} */
-const ready = new Promise((resolve, reject) => {
-  const lines = readline.createInterface({ input: backend.stdout });
-  let announced = false;
-  const timeout = setTimeout(() => fail(new Error('Backend startup timed out')), 30_000);
-  /** @param {Error} error */
-  function fail(error) {
-    clearTimeout(timeout);
-    reject(error);
-  }
-  backend.once('error', fail);
-  backend.once('exit', (code, signal) => {
-    if (!announced) fail(new Error(`Backend exited before readiness: ${code ?? signal}`));
-    else {
-      appOrigin = ''; // stop requests before another process can claim the old port
-      if (!quitting) showBackendError(new Error(`Backend exited: ${code ?? signal}`));
-    }
-  });
-  backend.stdin.on('error', fail); // a child that exits before reading can cause EPIPE
-  lines.once('close', () => {
-    if (!announced) fail(new Error('Backend closed stdout before readiness'));
-  });
-  lines.on('line', (line) => {
-    if (announced) return; // keep draining stdout; send log lines to a file in production
-    try {
-      const msg = JSON.parse(line);
-      if (msg.event !== 'ready' || msg.protocol !== 1) throw new Error('Invalid ready event');
-      if (!Number.isInteger(msg.port) || msg.port < 1 || msg.port > 65535 ||
-          msg.url !== `http://127.0.0.1:${msg.port}/`) {
-        throw new Error('Invalid backend address');
-      }
-      announced = true;
-      clearTimeout(timeout);
-      resolve(new URL(msg.url).origin);
-    } catch {
-      fail(new Error('Backend sent an invalid readiness line'));
-    }
-  });
-  backend.stdin.write(`${BEARER}\n`); // keep the pipe open as the parent lifeline
-});
-
-/** @param {string} url */
-function isAppUrl(url) {
-  try { return appOrigin !== '' && new URL(url).origin === appOrigin; } catch { return false; }
 }
 
 /** @param {string} url */
 function openExternal(url) {
   if (/^https?:\/\//.test(url)) void shell.openExternal(url).catch(showBackendError);
 }
-
-// Every webContents, including windows the page opens, stays on the app origin.
-app.on('web-contents-created', (_event, contents) => {
-  contents.on('will-frame-navigate', (event) => {
-    if (isAppUrl(event.url)) return;
-    event.preventDefault();
-    if (event.isMainFrame) openExternal(event.url);
-  });
-  contents.on('will-redirect', (event) => {
-    if (!isAppUrl(event.url)) event.preventDefault();
-  });
-  contents.setWindowOpenHandler(({ url }) => {
-    if (isAppUrl(url)) void createWindow(url).catch(showBackendError);
-    else openExternal(url);
-    return { action: 'deny' };
-  });
-});
 
 /** @param {string} [url] */
 async function createWindow(url) {
@@ -677,39 +638,6 @@ function openTarget(target) {
   if (!appOrigin) { pendingTarget = target; return; }
   void createWindow(`${appOrigin}/open?target=${encodeURIComponent(target)}`).catch(showBackendError);
 }
-
-Promise.all([app.whenReady(), ready]).then(async ([, origin]) => {
-  const ses = session.fromPartition('local-app');
-  ses.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] },
-    (details, callback) => callback({ cancel: !isAppUrl(details.url) }));
-  await ses.cookies.set({ url: origin, name: `session_${new URL(origin).port}`, value: BEARER,
-                          path: '/', httpOnly: true, sameSite: 'strict' });
-  if (backend.exitCode !== null || backend.signalCode !== null) {
-    throw new Error('Backend stopped while opening the session');
-  }
-  appOrigin = origin;
-  ses.setPermissionRequestHandler((_wc, permission, callback, details) =>
-    callback(ALLOWED_PERMISSIONS.has(permission) && isAppUrl(details.requestingUrl)));
-  ses.setPermissionCheckHandler((_wc, permission, requestingOrigin) =>
-    ALLOWED_PERMISSIONS.has(permission) && isAppUrl(requestingOrigin));
-  app.dock?.setMenu(Menu.buildFromTemplate([{ label: 'New Window', click: () => void createWindow().catch(showBackendError) }]));
-  if (pendingTarget) openTarget(pendingTarget); else await createWindow();
-  if (app.isPackaged) startUpdates();
-}).catch((error) => {
-  backend.stdin.destroy(); // EOF also covers a timed-out startup
-  showBackendError(error);
-});
-
-app.on('activate', () => {
-  if (appOrigin && BrowserWindow.getAllWindows().length === 0) {
-    void createWindow().catch(showBackendError);
-  }
-});
-app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
-app.on('before-quit', () => {
-  quitting = true;
-  try { if (backend.pid) process.kill(-backend.pid, 'SIGTERM'); } catch { /* already gone */ }
-});
 
 function startUpdates() {
   // Built-in Squirrel.Mac, no npm dependency. On 44.7+ and 45 the entry's sha256 and size
@@ -735,6 +663,134 @@ function allowlistedEnv() {
 
 /** @param {Error} error */
 function showBackendError(error) { /* native error UI with Restart and Reveal Logs; omitted */ }
+
+function main() {
+  if (!app.requestSingleInstanceLock()) {
+    app.exit(0);
+    return; // do not spawn a second backend
+  }
+
+  // Launch-time opens arrive before 'ready', so register these first.
+  app.on('open-file', (event, filePath) => { event.preventDefault(); openTarget(filePath); });
+  app.on('open-url', (event, url) => { event.preventDefault(); openTarget(url); });
+  app.on('second-instance', (_event, argv) => openTarget(argv.at(-1)));
+
+  // Spawn before 'ready' so the backend and Chromium start in parallel. This example
+  // assumes provisioning already published a tested generation (see Appendix E).
+  const data = app.getPath('userData');
+  const runtime = path.join(data, 'python-runtime');
+  /** @type {string} */
+  let python;
+  try {
+    const { active } = JSON.parse(readFileSync(path.join(runtime, 'state.json'), 'utf8'));
+    if (typeof active !== 'string' || !/^envs\/[a-zA-Z0-9_-]+$/.test(active)) {
+      throw new Error('Invalid Python environment pointer');
+    }
+    python = path.join(runtime, active, 'bin', 'python');
+  } catch (error) {
+    void app.whenReady().then(() => showBackendError(new Error('Python environment is not ready', { cause: error })));
+    return;
+  }
+  const backend = spawn(python,
+    ['-m', 'myapp.server'], {
+      cwd: data,
+      env: allowlistedEnv(),
+      stdio: ['pipe', 'pipe', 'inherit'], // stdin carries the secret, then stays open as the lifeline
+      detached: true, // POSIX process group, so quitting can signal grandchildren
+    });
+  /** @type {Promise<string>} */
+  const ready = new Promise((resolve, reject) => {
+    const lines = readline.createInterface({ input: backend.stdout });
+    let announced = false;
+    const timeout = setTimeout(() => fail(new Error('Backend startup timed out')), 30_000);
+    /** @param {Error} error */
+    function fail(error) {
+      clearTimeout(timeout);
+      reject(error);
+    }
+    backend.once('error', fail);
+    backend.once('exit', (code, signal) => {
+      if (!announced) fail(new Error(`Backend exited before readiness: ${code ?? signal}`));
+      else {
+        appOrigin = ''; // stop requests before another process can claim the old port
+        if (!quitting) showBackendError(new Error(`Backend exited: ${code ?? signal}`));
+      }
+    });
+    backend.stdin.on('error', fail); // a child that exits before reading can cause EPIPE
+    lines.once('close', () => {
+      if (!announced) fail(new Error('Backend closed stdout before readiness'));
+    });
+    lines.on('line', (line) => {
+      if (announced) return; // keep draining stdout; send log lines to a file in production
+      try {
+        const msg = JSON.parse(line);
+        if (msg.event !== 'ready' || msg.protocol !== 1) throw new Error('Invalid ready event');
+        if (!Number.isInteger(msg.port) || msg.port < 1 || msg.port > 65535 ||
+            msg.url !== `http://127.0.0.1:${msg.port}/`) {
+          throw new Error('Invalid backend address');
+        }
+        announced = true;
+        clearTimeout(timeout);
+        resolve(new URL(msg.url).origin);
+      } catch {
+        fail(new Error('Backend sent an invalid readiness line'));
+      }
+    });
+    backend.stdin.write(`${BEARER}\n`); // keep the pipe open as the parent lifeline
+  });
+
+  // Every webContents, including windows the page opens, stays on the app origin.
+  app.on('web-contents-created', (_event, contents) => {
+    contents.on('will-frame-navigate', (event) => {
+      if (isAppUrl(event.url)) return;
+      event.preventDefault();
+      if (event.isMainFrame) openExternal(event.url);
+    });
+    contents.on('will-redirect', (event) => {
+      if (!isAppUrl(event.url)) event.preventDefault();
+    });
+    contents.setWindowOpenHandler(({ url }) => {
+      if (isAppUrl(url)) void createWindow(url).catch(showBackendError);
+      else openExternal(url);
+      return { action: 'deny' };
+    });
+  });
+
+  Promise.all([app.whenReady(), ready]).then(async ([, origin]) => {
+    const ses = session.fromPartition('local-app');
+    ses.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] },
+      (details, callback) => callback({ cancel: !isAppUrl(details.url, true) }));
+    await ses.cookies.set({ url: origin, name: `session_${new URL(origin).port}`, value: BEARER,
+                            path: '/', httpOnly: true, sameSite: 'strict' });
+    if (backend.exitCode !== null || backend.signalCode !== null) {
+      throw new Error('Backend stopped while opening the session');
+    }
+    appOrigin = origin;
+    ses.setPermissionRequestHandler((_wc, permission, callback, details) =>
+      callback(ALLOWED_PERMISSIONS.has(permission) && isAppUrl(details.requestingUrl)));
+    ses.setPermissionCheckHandler((_wc, permission, requestingOrigin) =>
+      ALLOWED_PERMISSIONS.has(permission) && isAppUrl(requestingOrigin));
+    app.dock?.setMenu(Menu.buildFromTemplate([{ label: 'New Window', click: () => void createWindow().catch(showBackendError) }]));
+    if (pendingTarget) openTarget(pendingTarget); else await createWindow();
+    if (app.isPackaged) startUpdates();
+  }).catch((error) => {
+    backend.stdin.destroy(); // EOF also covers a timed-out startup
+    showBackendError(error);
+  });
+
+  app.on('activate', () => {
+    if (appOrigin && BrowserWindow.getAllWindows().length === 0) {
+      void createWindow().catch(showBackendError);
+    }
+  });
+  app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+  app.on('before-quit', () => {
+    quitting = true;
+    try { if (backend.pid) process.kill(-backend.pid, 'SIGTERM'); } catch { /* already gone */ }
+  });
+}
+
+main();
 ```
 
 The matching `package.json` and the packaging that differs from
@@ -748,7 +804,7 @@ The matching `package.json` and the packaging that differs from
   "private": true,
   "main": "main.js",
   "scripts": { "start": "electron .", "dist": "electron-builder --mac --arm64" },
-  "devDependencies": { "electron": "45.2.3", "electron-builder": "26.18.0" }
+  "devDependencies": { "electron": "45.8.2", "electron-builder": "26.18.1" }
 }
 ```
 
@@ -771,7 +827,7 @@ mac:
         LSItemContentTypes: [public.folder]
 ```
 
-`45.2.3` takes the security exception; `45.0.0` is the strictly aged pin.
+`45.8.2` takes the security exception; `45.7.0` is the strictly aged pin.
 Built-in `autoUpdater` feeds are a static `RELEASES.json`; Forge’s `maker-zip` writes
 one from `macUpdateManifestBaseUrl` but does not add `sha256` or `size`, so a short
 post-build step must.
@@ -1264,9 +1320,13 @@ contents.on('will-redirect', (event) => {
   if (!isTrustedRenderer(event.url)) event.preventDefault();
 });
 
-// 3. Permissions: deny everything you have not deliberately enabled.
+// 3. Permissions: deny everything you have not deliberately enabled, for both
+// asynchronous requests and synchronous checks.
 session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
   callback(ALLOWED_PERMISSIONS.has(permission));
+});
+session.defaultSession.setPermissionCheckHandler((_wc, permission) => {
+  return ALLOWED_PERMISSIONS.has(permission);
 });
 ```
 
@@ -1303,6 +1363,34 @@ Electron 41 added a digest so the integrity data is itself tamper-evident.
 Note that integrity validation and `onlyLoadAppFromAsar` together are what make code
 signing meaningful: without them, a signed app will happily load modified application
 code.
+
+### `safeStorage` (Asynchronous API)
+
+When storing tokens or credentials locally, use Electron’s `safeStorage` module in the
+main process rather than plaintext files.
+In Electron 45, the synchronous methods (`isEncryptionAvailable`, `encryptString`,
+`decryptString`) are **deprecated and scheduled for removal in Electron 46**. Use the
+asynchronous API instead—it does not block the main thread, supports key rotation, and
+on Linux integrates with `org.freedesktop.portal.Secret` (preferred for Flatpak and
+other sandboxed environments) as well as the freedesktop Secret Service API:
+
+```ts
+import { safeStorage } from 'electron';
+
+if (await safeStorage.isAsyncEncryptionAvailable()) {
+  const encrypted = await safeStorage.encryptStringAsync(secret);
+  const { result, shouldReEncrypt } = await safeStorage.decryptStringAsync(encrypted);
+  if (shouldReEncrypt) {
+    // Re-encrypt and persist the updated ciphertext when the key provider rotates keys.
+    const refreshed = await safeStorage.encryptStringAsync(result);
+    saveCiphertext(refreshed);
+  }
+}
+```
+
+Ciphertext created with the old synchronous `encryptString` can still be decrypted with
+`decryptStringAsync`. On macOS, sign your app consistently with your Developer ID so
+Keychain recognizes updates as the same application and does not re-prompt the user.
 
 ### Keeping Current
 
@@ -1418,7 +1506,7 @@ Two facts overturn most older guidance:
 
 | Option | Cost | Notes |
 | --- | --- | --- |
-| **Azure Artifact Signing** (formerly Trusted Signing) | ~$10/month basic, ~$100/month premium | Cloud signing via Entra ID, no hardware token, integrates with CI. Renamed 2026-01-28. **The 3-year business-history requirement was dropped**, so individuals can now qualify. Availability: organizations in US, Canada, EU, UK; individuals in US and Canada. |
+| **Azure Artifact Signing** (formerly Trusted Signing) | ~$10/month basic, ~$100/month premium | Cloud signing via Entra ID, no hardware token, integrates with CI. Renamed 2026-01-28. Individual developers in the US and Canada can qualify through Entra Verified ID without a 3-year business history; organizations in the US, Canada, EU, and UK undergo registry and entity validation (very new organizations without established public records may face additional vetting). |
 | **Traditional OV/EV certificate** | Varies | Requires an HSM or token. Workable in CI only through a cloud HSM such as DigiCert KeyLocker, which is what the Electron project itself uses. |
 | **SignPath Foundation** | Free | OV-level signing for qualifying open-source projects. |
 
@@ -1488,8 +1576,8 @@ Since Electron 42, the npm package no longer downloads its binary in a `postinst
 script; it downloads on first run of its `bin` script, explicitly to remove a
 supply-chain attack surface.
 `ELECTRON_SKIP_BINARY_DOWNLOAD` was removed as a result, and
-`npm install electron --ignore-scripts` now works, with `npx install-electron` available
-to fetch on demand.
+`npm install electron --ignore-scripts` now works, with `pnpm exec install-electron` (or
+`npx --no install-electron`) available to fetch on demand from the installed package.
 
 So the build-script configuration below matters **only if you are on Electron 41 or
 older**. On current Electron you can leave dependency scripts blocked, which is the
@@ -1497,9 +1585,9 @@ safer posture anyway.
 
 | Manager | Version | Electron status |
 | --- | --- | --- |
-| **npm** | 12.2.1 | Full support. npm 12 disables install scripts by default (`allowScripts`); approve with `npm approve-scripts electron` if you are on Electron ≤41. |
-| **pnpm** | 12.15.0 | Full support, with configuration. See below. VS Code’s repository pins pnpm 12 (`packageManager: pnpm@12.16.0` on 2026-11-08). |
-| **Bun** | 1.4.4 | Fine for `bun install` (Electron is in Bun’s default trusted-dependency allowlist). **Not supported by Electron Forge** ([forge#3906](https://github.com/electron/forge/issues/3906), open). electron-builder’s script hooks remain unreliable under Bun ([bun#9895](https://github.com/oven-sh/bun/issues/9895), open since April 2024). |
+| **npm** | 12.2.3 | Full support. npm 12 disables install scripts by default (`allowScripts`); approve with `npm approve-scripts electron` if you are on Electron ≤41. |
+| **pnpm** | 12.29.0 | Full support, with configuration. See below. |
+| **Bun** | 1.4.5 | Fine for `bun install` (Electron is in Bun’s default trusted-dependency allowlist). **Not supported by Electron Forge** ([forge#3906](https://github.com/electron/forge/issues/3906), open). electron-builder’s script hooks remain unreliable under Bun ([bun#9895](https://github.com/oven-sh/bun/issues/9895), open since April 2024). |
 
 **pnpm configuration.** Since pnpm 11, and unchanged in 12, these settings live in
 `pnpm-workspace.yaml`; `.npmrc` is read only for auth, registry, TLS, and proxy settings
@@ -1508,6 +1596,7 @@ putting `node-linker` in `.npmrc`; on pnpm 11 and later use the workspace file:
 
 ```yaml
 # pnpm-workspace.yaml
+minimumReleaseAge: 20160 # 14 days in minutes (per supply-chain-hardening)
 nodeLinker: hoisted # electron-builder and Forge crawl node_modules and do not follow symlinks
 allowBuilds:
   electron: true # only needed on Electron <= 41
@@ -1561,7 +1650,7 @@ Specific things that bite:
   default-branch pushes.
   It is the largest single cost in a cold build.
   Keep release artifact builds cache-free, following
-  [`ci-and-gates-rules`](ci-and-gates-rules.md#make-caches-performance-only).
+  [`ci-and-gates-rules`](https://github.com/jlevy/tbd/blob/main/packages/tbd/docs/guidelines/ci-and-gates-rules.md#make-caches-performance-only).
 - **Know which macOS you build on.** On GitHub Actions `macos-latest` and `macos-26` are
   macOS 26 on arm64, `macos-15` is also available, and the macOS 14 images were retired
   on 2026-11-02 ([runner images](https://github.com/actions/runner-images)).
@@ -1794,15 +1883,16 @@ from Safari rather than living in the window.
 - [ ] `sandbox`, `contextIsolation`, and `nodeIntegration` left at their defaults.
 - [ ] CSP set via response header, with no `unsafe-inline` or `unsafe-eval`.
 - [ ] `setWindowOpenHandler` denies by default.
-- [ ] `will-navigate` blocks navigation outside the URLs the app itself loads.
+- [ ] `will-frame-navigate` and `will-redirect` block navigation and redirects outside
+  the URLs the app itself loads.
 - [ ] Permission request and check handlers deny by default.
 - [ ] `shell.openExternal` allowlists the scheme.
 - [ ] A loopback server binds `127.0.0.1` on port 0, validates `Host`, and requires a
   per-launch token delivered on stdin and carried as an `HttpOnly`, `SameSite=Strict`
   cookie.
-- [ ] Fuses flipped: `runAsNode`, `nodeCliInspect`, `nodeOptions`, and
-  `grantFileProtocolExtraPrivileges` disabled; ASAR integrity and `onlyLoadAppFromAsar`
-  enabled.
+- [ ] Fuses flipped: `runAsNode`, `nodeCliInspect`, and `nodeOptions` disabled (plus
+  `grantFileProtocolExtraPrivileges` disabled when serving the renderer over a custom
+  protocol instead of `file://`); ASAR integrity and `onlyLoadAppFromAsar` enabled.
 - [ ] Electron version inside the three-major support window.
 
 **Build and release**
@@ -1827,7 +1917,7 @@ from Safari rather than living in the window.
 ## Open Research Questions
 
 1. **Will electron-builder 27 ship, and on what timeline?** It has been in alpha since
-   June 2026 (27.0.0-alpha.14 on 2026-10-29). Its signed update manifests,
+   June 2026 (27.0.0-alpha.18 on 2026-12-18). Its signed update manifests,
    `allow-jit`-only default entitlements, and current `@electron/osx-sign` and
    `@electron/notarize` are worth adopting, but not before it is stable.
 
@@ -1929,8 +2019,9 @@ Ship separate arm64 and x64 macOS artifacts.
 - [ASAR Integrity](https://www.electronjs.org/docs/latest/tutorial/asar-integrity)
 - [Code Signing](https://www.electronjs.org/docs/latest/tutorial/code-signing)
 - [Updating Applications](https://www.electronjs.org/docs/latest/tutorial/updates)
-- [autoUpdater API (v45.2.3)](https://github.com/electron/electron/blob/v45.2.3/docs/api/auto-updater.md)
-- [BaseWindow options, including `windowStatePersistence`](https://github.com/electron/electron/blob/v45.2.3/docs/api/structures/base-window-options.md)
+- [autoUpdater API (v45.8.2)](https://github.com/electron/electron/blob/v45.8.2/docs/api/auto-updater.md)
+- [BaseWindow options, including `windowStatePersistence`](https://github.com/electron/electron/blob/v45.8.2/docs/api/structures/base-window-options.md)
+- [`safeStorage` API (v45.8.2)](https://github.com/electron/electron/blob/v45.8.2/docs/api/safe-storage.md)
 - [Breaking Changes](https://www.electronjs.org/docs/latest/breaking-changes)
 - [Electron release schedule](https://releases.electronjs.org/schedule)
 - [Electron Release Timelines](https://www.electronjs.org/docs/latest/tutorial/electron-timelines)
@@ -2034,20 +2125,18 @@ Read directly from their build configuration for
 ### Appendix A: electron.vite.config.ts
 
 ```ts
-import { defineConfig, externalizeDepsPlugin } from 'electron-vite';
+import { defineConfig } from 'electron-vite';
 import { resolve } from 'node:path';
 import react from '@vitejs/plugin-react';
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin()],
     build: {
       lib: { entry: resolve(__dirname, 'src/main/index.ts'), formats: ['cjs'] },
       sourcemap: true,
     },
   },
   preload: {
-    plugins: [externalizeDepsPlugin()],
     build: {
       // Sandboxed preloads cannot be ESM and cannot be code-split. One CJS file.
       lib: { entry: resolve(__dirname, 'src/preload/index.ts'), formats: ['cjs'] },
@@ -2070,9 +2159,13 @@ export default defineConfig({
 Notes on why this is short:
 
 - electron-vite already externalizes `electron` and every Node built-in, so you do not
-  list them. `externalizeDepsPlugin()` additionally keeps everything in `dependencies`
-  out of the main and preload bundles, which is what you want for native modules.
-  Anything that should be bundled belongs in `devDependencies`.
+  list them. In electron-vite 6, built-in `build.externalizeDeps` is **enabled by
+  default** for `main` and `preload` (replacing the deprecated
+  `externalizeDepsPlugin()`), keeping `dependencies` externalized (which is what you
+  want for native modules) while bundling `devDependencies`. If a sandboxed preload
+  imports a pure-JS runtime package listed in `dependencies`, set
+  `build.externalizeDeps: { exclude: ['pkg'] }` or `build.externalizeDeps: false` so it
+  is bundled into the single CJS preload file.
 - `build.lib.formats: ['cjs']` is the supported way to pin the output format; the
   default is CJS or ESM depending on your `package.json` `type`, and being explicit
   avoids a surprise if that changes.
@@ -2111,7 +2204,10 @@ electronFuses:
   runAsNode: false
   enableNodeOptionsEnvironmentVariable: false
   enableNodeCliInspectArguments: false
-  grantFileProtocolExtraPrivileges: false # only with a custom protocol instead of file://
+  # Leave enabled when Appendix C loads Vite ES modules via win.loadFile() (`file://`).
+  # Uncomment after switching to a custom protocol (protocol.registerSchemesAsPrivileged +
+  # protocol.handle; see Section 2).
+  # grantFileProtocolExtraPrivileges: false
   enableEmbeddedAsarIntegrityValidation: true
   onlyLoadAppFromAsar: true
 
@@ -2144,8 +2240,10 @@ linux:
   target:
     - target: deb
       arch: [x64, arm64]
-    - target: flatpak
-      arch: [x64]
+    # Uncomment to build Flatpak after installing flatpak, flatpak-builder, and the
+    # Freedesktop/Electron BaseApp on the Linux CI runner (see Appendix F).
+    # - target: flatpak
+    #   arch: [x64]
 
 publish:
   provider: github
@@ -2199,17 +2297,29 @@ function isTrustedRenderer(rawUrl: string): boolean {
 }
 
 function applySecurityPolicy(ses: Electron.Session): void {
+  // Enforce the strict CSP in packaged builds. In unpackaged Vite dev mode,
+  // @vitejs/plugin-react injects an inline React Refresh preamble and connects over
+  // HMR WebSockets (ws:), plus Vite injects dev <style> tags; relax only for devRenderer.
+  const csp = devRenderer
+    ? `default-src 'self' ${rendererEntry.origin}; ` +
+      `script-src 'self' ${rendererEntry.origin} 'unsafe-inline'; ` +
+      `style-src 'self' ${rendererEntry.origin} 'unsafe-inline'; ` +
+      `img-src 'self' ${rendererEntry.origin} data:; ` +
+      `connect-src 'self' ${rendererEntry.origin} ws://${rendererEntry.host}; ` +
+      `object-src 'none'; base-uri 'none'; frame-ancestors 'none'`
+    : "default-src 'self'; script-src 'self'; style-src 'self'; " +
+      "img-src 'self' data:; connect-src 'self'; object-src 'none'; " +
+      "base-uri 'none'; frame-ancestors 'none'";
+
   ses.webRequest.onHeadersReceived((details, callback) => {
-    callback({
-      responseHeaders: {
-        ...details.responseHeaders,
-        'Content-Security-Policy': [
-          "default-src 'self'; script-src 'self'; style-src 'self'; " +
-            "img-src 'self' data:; connect-src 'self'; object-src 'none'; " +
-            "base-uri 'none'; frame-ancestors 'none'",
-        ],
-      },
-    });
+    const responseHeaders: Record<string, string[]> = {};
+    for (const [key, value] of Object.entries(details.responseHeaders ?? {})) {
+      if (key.toLowerCase() !== 'content-security-policy') {
+        responseHeaders[key] = value;
+      }
+    }
+    responseHeaders['Content-Security-Policy'] = [csp];
+    callback({ responseHeaders });
   });
 
   // Deny every permission that has not been deliberately enabled, for both
@@ -2245,8 +2355,12 @@ function createWindow(): BrowserWindow {
 
   // Open external links in the real browser; never in an app window.
   win.webContents.setWindowOpenHandler(({ url }) => {
-    const { protocol } = new URL(url);
-    if (protocol === 'https:') void shell.openExternal(url);
+    try {
+      const { protocol } = new URL(url);
+      if (protocol === 'https:') void shell.openExternal(url);
+    } catch {
+      // Ignore malformed URLs.
+    }
     return { action: 'deny' };
   });
 
@@ -2363,15 +2477,16 @@ and
 [4. Pinning Exactly What Was Tested](https://github.com/jlevy/tbd/blob/main/packages/tbd/docs/guidelines/desktop-python-runtime-patterns.md#4-pinning-exactly-what-was-tested).
 Call its uv commands from one function in the main process, never from the renderer.
 
-**1. Bundle `uv` and the lock.** Put the executable in `Contents/Helpers` with
-`extraFiles` and the data in `Contents/Resources` with `extraResources`, and restore
-`+x` on `uv` in `afterPack`, before signing (a translocated bundle is read-only at
+**1. Bundle `uv` and the lock.** Put the executable in `Contents/Helpers` on macOS (or
+`Helpers/uv.exe` under the install root on Windows) with `extraFiles` and the data in
+`Contents/Resources` (`resources/` elsewhere) with `extraResources`, and restore `+x` on
+POSIX `uv` in `afterPack`, before signing (a translocated macOS bundle is read-only at
 runtime):
 
 ```yaml
 extraFiles:
-  - from: vendor/uv/${arch}/uv # >= 0.12.12 is Developer ID-signed upstream; re-signed with yours
-    to: Helpers/uv # Contents/Helpers, an Apple code location
+  - from: vendor/uv/${platform}/${arch} # holds uv (macOS/Linux) or uv.exe (Windows); >= 0.12.12 is Developer ID-signed on macOS
+    to: Helpers # Contents/Helpers on macOS (an Apple code location); Helpers/ under install root elsewhere
 extraResources:
   - from: build/py # the app's uv.toml and the release-time lock: data, covered by the seal
     to: py
@@ -2380,10 +2495,11 @@ extraResources:
 **2. Resolve the paths in the main process:**
 
 ```ts
-const data = app.getPath('userData'); // ~/Library/Application Support/<App>
+const data = app.getPath('userData'); // ~/Library/Application Support/<App> on macOS
+const uvName = process.platform === 'win32' ? 'uv.exe' : 'uv';
 const uv = app.isPackaged
-  ? path.join(process.resourcesPath, '..', 'Helpers', 'uv')
-  : path.join(__dirname, '../../vendor/uv', process.arch, 'uv');
+  ? path.join(process.resourcesPath, '..', 'Helpers', uvName)
+  : path.join(__dirname, '../../vendor/uv', process.platform, process.arch, uvName);
 const py = path.join(process.resourcesPath, 'py'); // uv.toml and the lock
 const runtime = path.join(data, 'python-runtime');
 const env = readActiveEnvironment(runtime); // validate state.json and resolve envs/<generation>
@@ -2449,8 +2565,10 @@ packages installed after signing, through a custom `mac.sign` function rather th
 ### Appendix F: GitHub Actions Release Workflow
 
 Keep GitHub Actions caches disabled for every release job.
-Follow [`release-engineering-rules`](release-engineering-rules.md) to separate normal
-validation and artifact production from publication authority in a production pipeline.
+Follow
+[`release-engineering-rules`](https://github.com/jlevy/tbd/blob/main/packages/tbd/docs/guidelines/release-engineering-rules.md)
+to separate normal validation and artifact production from publication authority in a
+production pipeline.
 
 ```yaml
 name: Release
@@ -2476,6 +2594,9 @@ jobs:
     steps:
       # Actions pinned by commit SHA (a tag is mutable); the comment names the release.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Reads the pinned pnpm version from package.json's "packageManager" field
+      # (e.g. "packageManager": "pnpm@12.29.0"). If packageManager is not set, pass
+      # `with: { version: 12.29.0 }` explicitly.
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -2485,13 +2606,19 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
 
-      # electron-builder's notarization wants APPLE_API_KEY as a file path.
+      # electron-builder 26 notarization wants APPLE_API_KEY as a file path with strict permissions.
       - name: Write Apple API key
         if: runner.os == 'macOS'
-        run: printf '%s' "$APPLE_API_KEY_P8" > "$RUNNER_TEMP/apple_api_key.p8"
+        run: |
+          umask 077
+          printf '%s' "$APPLE_API_KEY_P8" > "$RUNNER_TEMP/apple_api_key.p8"
+          chmod 600 "$RUNNER_TEMP/apple_api_key.p8"
         env:
           APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
 
+      # Note: if you enable the optional `flatpak` target in electron-builder.yml, add a
+      # Linux setup step installing `flatpak`, `flatpak-builder`, and the Freedesktop /
+      # Electron BaseApp before running electron-builder.
       - name: Build and publish
         run: pnpm exec electron-builder --publish always
         env:
@@ -2520,8 +2647,11 @@ jobs:
 
 Environment variables that do not apply to a given OS are ignored, so one shared step
 works across the matrix.
-electron-builder 26 needs `APPLE_API_KEY` as a path to the `.p8` file, hence the step
-that writes it; v27 also accepts the key’s base64 contents.
+electron-builder 26 requires `APPLE_API_KEY` to be a path to the `.p8` file, hence the
+`chmod 600` step that writes it; accepting base64-encoded `.p8` contents directly in
+`APPLE_API_KEY`
+([#10344](https://github.com/electron-userland/electron-builder/pull/10344)) is queued
+for v27 (`master`) and is not supported in v26.
 
 Notarize on tags only.
 Pull request builds should package without signing, which is fast and needs no secrets.

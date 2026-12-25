@@ -1,6 +1,7 @@
 ---
 title: Release Notes Guidelines
 description: Rules for release notes that describe the published delta and exclude defects introduced and corrected before release from separate Fixes entries
+author: Joshua Levy (github.com/jlevy) with LLM assistance
 category: general
 ---
 # Release Notes Guidelines
@@ -15,8 +16,14 @@ Use these sections in order (omit empty sections):
 ```markdown
 ## What's Changed
 
+### Breaking Changes
+- Incompatible changes and required migration steps (omit if none)
+
 ### Features
 - New capabilities users can now do
+
+### Security
+- Security fixes, advisories, or hardening changes (omit if none)
 
 ### Fixes
 - Bug fixes and corrections
@@ -30,7 +37,7 @@ Use these sections in order (omit empty sections):
 ### Documentation
 - Doc improvements (only notable ones)
 
-**Full commit history**: [link to compare]
+**Full commit history**: [vX.Y.Z...vA.B.C](https://github.com/org/repo/compare/vX.Y.Z...vA.B.C)
 ```
 
 **Releases are not code-only.** If the project ships content—bundled guidelines, skills,
@@ -81,7 +88,7 @@ The same rule applies when a refactor creates the defect.
 If the regression and its repair both occur before release, neither is a shipped fix;
 describe only the user-visible aggregate change.
 
-A useful cross-check: run `git log $PREV..HEAD` and, for each `fix:` commit, find the
+A useful cross-check: run `git log "$PREV..HEAD"` and, for each `fix:` commit, find the
 published version that carried the bug.
 If you cannot name one, cut the entry.
 
@@ -93,6 +100,8 @@ Group sub-features, fixes, and improvements with their parent feature rather tha
 listing them separately.
 If a bug fix is for a feature added in the same release, incorporate it into the feature
 description.
+
+*(Illustrative examples below use `tbd` commands.)*
 
 **Bad:**
 
@@ -129,8 +138,8 @@ Include the user-facing impact, not just the implementation detail.
 
 **Good:**
 
-> Git maxBuffer overflow: Increased buffer from 1MB to 50MB to prevent sync failures on
-> large repos
+> **Git maxBuffer overflow**: Increased buffer from 1MB to 50MB to prevent sync failures
+> on large repos
 
 ### 4. Use Consistent Formatting
 
@@ -150,13 +159,15 @@ Don’t include:
 
 Do **not** treat shipped content as internal.
 Changes to guidelines, skills, shortcuts, or templates that users invoke are product
-changes—include them under `Guidelines and content` (see Structure).
+changes—include them under `### Guidelines and content` (see Structure).
 
 ## Review Checklist
 
 Before finalizing release notes:
 
 - [ ] Does each item describe the aggregate delta from the previous release?
+- [ ] Are any breaking changes or security fixes called out in `### Breaking Changes` or
+  `### Security`?
 - [ ] Does every item under Fixes correct behavior broken in the previous release?
 - [ ] Are related changes (features and their fixes) consolidated under one heading?
 - [ ] Would a user understand what’s different after upgrading?
@@ -166,6 +177,8 @@ Before finalizing release notes:
   not just code commits, and give them a section?
 
 ## Example
+
+*(Illustrative example using `tbd`.)*
 
 ```markdown
 ## What's Changed
@@ -184,7 +197,7 @@ Before finalizing release notes:
 - **Git maxBuffer overflow**: Increased buffer from 1MB to 50MB to prevent sync
   failures on large repos
 
-**Full commit history**: https://github.com/org/repo/compare/v0.1.12...v0.1.13
+**Full commit history**: [v0.1.12...v0.1.13](https://github.com/org/repo/compare/v0.1.12...v0.1.13)
 ```
 
 <!-- This document follows common-doc-guidelines.md.

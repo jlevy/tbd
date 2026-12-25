@@ -55,7 +55,7 @@ pipeline:
 ```bash
 uptime                                   # load average against core count
 sysctl vm.swapusage 2>/dev/null || free  # swap in use
-ps -Ao pcpu,comm | sort -rn | head -20   # top consumers, including other sessions
+ps -Ao pcpu=,comm= | sort -rn | head -20 # top consumers, including other sessions
 ```
 
 In one incident a bookkeeping step that normally takes under a second took 45 to 124
@@ -152,7 +152,9 @@ Include in every worktree agent’s brief:
 - Report the branch, commit SHAs, tests run, and evidence paths.
 
 Give concurrent agents disjoint file ownership where possible.
-Resume an interrupted agent with its transcript rather than starting a fresh one.
+Where the platform supports resuming a sub-agent (or preserving its transcript), resume
+an interrupted agent rather than starting fresh; otherwise pass its committed work and
+remaining scope into a fresh brief.
 
 This list is the interruption part of a delegated agent’s brief.
 For authorization, model tiers, the rest of the brief, and verifying what the agent

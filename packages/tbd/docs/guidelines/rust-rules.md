@@ -41,8 +41,12 @@ guidelines.
   suite before changing an existing package’s edition.
 
 Edition 2024 changes worth checking during review include the reserved `gen` keyword,
-explicit unsafe operations inside `unsafe fn`, return-position `impl Trait` lifetime
-capture, shorter tail-expression temporary lifetimes, and resolver version 3.
+explicit unsafe operations inside `unsafe fn`, `unsafe extern` blocks (and `safe fn`
+declarations inside them), unsafe attributes (`#[unsafe(no_mangle)]`,
+`#[unsafe(export_name = ...)]`, `#[unsafe(link_section = ...)]`),
+`std::env::set_var`/`remove_var` becoming `unsafe`, `static_mut_refs` (references to
+`static mut` denied by default), return-position `impl Trait` lifetime capture, shorter
+tail-expression temporary lifetimes, and resolver version 3.
 
 ## Ownership and Borrowing
 

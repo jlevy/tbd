@@ -14,7 +14,7 @@ can be acted on. Read it first; it applies in every language.
 This document owns what is specific to Rust: routing by changed surface, and the unsafe
 and FFI review that has no equivalent elsewhere.
 
-Inspect `cargo fmt --check`, clippy, test, and documentation results first.
+Inspect `cargo fmt --all -- --check`, clippy, test, and documentation results first.
 A missing or failed required gate is a finding, but continue reviewing independent
 soundness, data-loss, FFI, concurrency, and API risks.
 Do not spend manual review time repeating work an effective passing gate already owns;
@@ -61,6 +61,14 @@ Review it first, and review it even when the diff is small.
 - [ ] **Blocker: safe inputs cannot trigger undefined behavior.** Length, alignment,
   aliasing, initialization, provenance, and lifetime requirements are enforced, not
   assumed.
+- [ ] **Blocker: every `unsafe extern` block and `safe fn` inside it is verified against
+  the foreign contract.** In Edition 2024, `extern` blocks require `unsafe extern`;
+  marking a foreign symbol `safe fn` asserts that no safe call can trigger undefined
+  behavior for any arguments or program state.
+- [ ] **Blocker: unsafe attributes carry a `// SAFETY:` justification.** Edition 2024
+  marks `#[unsafe(no_mangle)]`, `#[unsafe(export_name = ...)]`,
+  `#[unsafe(link_section = ...)]`, and similar attributes unsafe because symbol
+  collisions, ABI mismatches, or invalid linker sections cause undefined behavior.
 - [ ] **Blocker: manual `Send` or `Sync` implementations are sound**, considering every
   contained field and every mutation path—including interior mutability reached through
   a raw pointer.
