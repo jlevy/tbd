@@ -188,13 +188,15 @@ Use a `run` function that returns a result and one top-level boundary that maps 
 outcome to user-visible diagnostics and an exit code.
 
 ```rust
+use std::io::{self, Write};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("error: {error:#}");
+            // Avoid `eprintln!`, which panics if stderr is a closed pipe.
+            let _ = writeln!(io::stderr(), "error: {error:#}");
             ExitCode::FAILURE
         }
     }

@@ -4,6 +4,8 @@ description: Common issues and solutions for tbd sync and workspace operations
 author: Joshua Levy (github.com/jlevy) with LLM assistance
 category: general
 ---
+# tbd Sync and Workspace Troubleshooting
+
 ## Common Sync Issues
 
 ### Push Fails with HTTP 403
@@ -16,20 +18,19 @@ category: general
 - Branch restrictions (e.g., Claude Code session branch requirements)
 - Push permissions not granted for tbd-sync branch
 
-**Automatic Recovery (Default):** tbd now automatically saves to outbox on permanent
+**Automatic Recovery (Default):** tbd automatically saves to the outbox on permanent
 failures like HTTP 403:
 ```bash
 tbd sync
-# ⚠️  Push failed: HTTP 403
+# ✗ Push failed: HTTP 403
 # ✓ Saved 2 issue(s) to outbox (automatic backup)
 ```
 
 **Solutions:**
-1. ~~Save unsynced work: `tbd save --outbox`~~ (now automatic)
-2. Commit outbox to working branch:
+1. Commit the automatically saved outbox to your working branch:
    `git add .tbd/workspaces && git commit -m "tbd: save outbox"`
-3. Push working branch (which typically succeeds)
-4. Import happens automatically when you later run `tbd sync` in an environment that can
+2. Push your working branch (which typically succeeds)
+3. Import happens automatically when you later run `tbd sync` in an environment that can
    push
 
 ### Push Fails Because Histories Are Unrelated
@@ -50,7 +51,7 @@ tbd sync
    This is non-destructive: a backup branch is created first.
 2. Run `tbd sync` again to confirm the push succeeds.
 
-### “Already in sync” but data not on remote
+### “Already in Sync” but Data Not on Remote
 
 **Symptoms:**
 - `tbd sync` says “Already in sync”
@@ -89,27 +90,21 @@ auto-saving, since the issue is likely temporary.
 - `git diff` shows only `updated_at` and `version` changes, no real content changes
 - Sync commit shows thousands of files changed
 
-**Causes (fixed in v0.1.21+):**
-- The merge algorithm previously bumped `version` and `updated_at` on every merged
-  issue, even when the merge produced no substantive content change
-- The outbox save compared issues using full equality (including version/timestamp),
-  treating all merged issues as “modified”
-- When network was down, the outbox fallback saved ALL issues instead of using cached
-  remote state
+**Causes (older tbd versions):**
+- Older versions bumped `version` and `updated_at` on no-op merges, compared issues
+  including those metadata fields when saving to the outbox, and fell back to saving
+  every issue when a fetch failed.
 
-**What tbd now does:**
-- `mergeIssues()` detects no-op merges and skips the version/timestamp bump
-- `getUpdatedIssues()` ignores `version` and `updated_at` when filtering—only issues
-  with actual content changes (title, status, labels, description, etc.)
-  are saved
-- When fetch fails, the cached `origin/tbd-sync` ref is used for comparison instead of
-  falling back to saving all issues
+**Current behavior:**
+- `mergeIssues()` skips `version`/`updated_at` bumps on no-op merges,
+  `getUpdatedIssues()` filters only substantive content changes, and failed fetches
+  compare against the cached `origin/tbd-sync` ref.
 
 **If you encounter this with an older version:**
-1. Update tbd:
+1. Upgrade tbd:
    `npm install -g --ignore-scripts --before="$(node -p 'new Date(Date.now() - 14 * 86400000).toISOString()')" get-tbd`
-2. If you already have a large outbox, you can safely import it—the import will merge
-   using field-level LWW and the trivial changes will be harmless
+2. If you already have a large outbox, import it safely—field-level LWW merge ignores
+   the trivial changes
 3. Run `tbd sync` to clear the outbox
 
 ### Missing ID Mappings After Branch Merge
@@ -126,11 +121,11 @@ auto-saving, since the issue is likely temporary.
 - This causes issues to exist without corresponding short ID mappings
 - See [#99](https://github.com/jlevy/tbd/issues/99) for full details
 
-**Prevention (v0.1.22+):**
+**Prevention:**
 - `tbd setup` creates `.tbd/.gitattributes` with `merge=union` for all `ids.yml` files,
-  which prevents git from ever deleting rows during merge
-- The sync code includes `reconcileMappings()` which detects and repairs missing
-  mappings after merge, recovering original short IDs from git history when possible
+  which prevents git from deleting rows during merge
+- Sync runs `reconcileMappings()` to detect and repair missing mappings after merge,
+  recovering original short IDs from git history when possible
 
 **If you encounter this:**
 1. Run `tbd doctor --fix` to detect and repair missing mappings
@@ -141,7 +136,7 @@ auto-saving, since the issue is likely temporary.
 
 ## Workspace Issues
 
-### Don’t gitignore .tbd/workspaces/
+### Don’t Gitignore `.tbd/workspaces/`
 
 When `tbd sync` fails and auto-saves to `.tbd/workspaces/outbox/`, a new untracked
 directory appears. Do not add it to `.gitignore`—the outbox must be committed to your
@@ -158,7 +153,7 @@ If `.tbd/workspaces/` is gitignored, unsynced issues are silently discarded on c
 and permanently lost.
 The `.tbd/.gitignore` file contains a `!workspaces/` negation pattern to prevent this.
 
-### Workspace not showing in status
+### Workspace Not Showing in Status
 
 **Symptoms:**
 - `tbd status` doesn’t show expected workspaces
@@ -173,7 +168,7 @@ The `.tbd/.gitignore` file contains a `!workspaces/` negation pattern to prevent
 2. Ensure workspace was created: `tbd save --workspace=test`
 3. Verify workspace structure: `ls .tbd/workspaces/test/`
 
-### Import conflicts
+### Import Conflicts
 
 **Symptoms:**
 - `tbd import` reports conflicts
@@ -184,7 +179,10 @@ The `.tbd/.gitignore` file contains a `!workspaces/` negation pattern to prevent
 - Conflicting changes at field level
 
 **Solutions:**
-1. List what was discarded: `tbd attic list` (add an issue ID to narrow it)
+1. List what was discarded: `tbd attic list` (add an issue ID to narrow it).
+   Plain `tbd attic list` prints relative times (such as `2h ago`); pass `--json`
+   (`tbd attic list --json` or `tbd attic list <id> --json`) to read the exact ISO
+   `<timestamp>` required by `show` and `restore`
 2. Read an entry: `tbd attic show <id> <timestamp>`
 3. Put a discarded `title`, `description` or `notes` back:
    `tbd attic restore <id> <timestamp>` — it archives the value it replaces first, so
@@ -200,7 +198,7 @@ clone rather than only the machine that merged.
 To see the files directly:
 `ls "$(git rev-parse --path-format=absolute --git-common-dir)/tbd/data-sync-worktree/.tbd/data-sync/attic/"`
 
-### Workspace not committed
+### Workspace Not Committed
 
 **Symptoms:**
 - Workspace data lost after checkout
@@ -260,15 +258,16 @@ git rev-parse --path-format=absolute --git-common-dir
   sub-agent’s clone until exchanged via `tbd sync` (or committed `.tbd/workspaces/`
   outbox) before the workspace is removed.
 
-### Worktree corrupted
+### Worktree Corrupted
 
 **Symptoms:**
 - `tbd doctor` reports worktree problems
 - Commands fail with worktree errors
 
 **Solutions:**
-1. Run `tbd doctor --fix` to auto-repair, or `tbd sync --fix` to repair the worktree as
-   part of a sync
+1. Run `tbd doctor --fix` to repair a corrupted or unhealthy worktree.
+   (Plain `tbd sync` already auto-recreates `missing` or `prunable` worktrees, and
+   directs other invalid states to `tbd doctor --fix`.)
 2. If that fails, manually repair:
    ```bash
    rm -rf "$(git rev-parse --path-format=absolute --git-common-dir)/tbd/data-sync-worktree"
@@ -277,7 +276,7 @@ git rev-parse --path-format=absolute --git-common-dir
    ```
 3. Save work to workspace before repair if needed
 
-### Worktree shows “detached HEAD”
+### Worktree Shows “Detached HEAD”
 
 **Symptoms:**
 - `git -C "$(git rev-parse --path-format=absolute --git-common-dir)/tbd/data-sync-worktree" status`
@@ -318,7 +317,7 @@ When sync fails with a permanent error (HTTP 403, permission denied, etc.):
 ```bash
 # 1. Run sync - auto-saves to outbox on permanent failure
 tbd sync
-# ⚠️  Push failed: HTTP 403
+# ✗ Push failed: HTTP 403
 # ✓ Saved 2 issue(s) to outbox (automatic backup)
 
 # 2. Commit outbox to working branch
@@ -333,7 +332,6 @@ tbd sync
 **CLI Options:**
 - `--no-auto-save`: Skip automatic save to outbox on failure
 - `--no-outbox`: Skip automatic import from outbox on success
-- `--fix`: Repair an unhealthy worktree before syncing
 - `--status`: Show sync status without syncing
 
 See `tbd shortcut sync-failure-recovery` for the full workflow.

@@ -31,8 +31,9 @@ This document owns what is specific to Rust: the types, the crates, and the enfo
 - Use `join`, `strip_prefix`, `parent`, `file_name`, and `with_extension`. Do not parse
   path separators with string operations.
 - Remember that `with_extension` replaces the *final* extension: it turns
-  `archive.tar.gz` into `archive.tar.old`, not `archive.tar.gz.old`. Append through
-  `OsString` when the whole name must be preserved.
+  `archive.tar.gz` into `archive.tar.old`, not `archive.tar.gz.old`. On Rust 1.91+, use
+  `Path::with_added_extension` when appending an extension; append through `OsString`
+  when targeting an older MSRV or appending a non-extension suffix.
 - Define whether relative paths resolve against the process directory, a workspace root,
   or an explicit base.
   Do not leave it to whatever the caller happened to have.
@@ -126,8 +127,9 @@ fn write_atomic(path: &Path, contents: &[u8]) -> anyhow::Result<()> {
 
 This example promises atomic visibility, not crash durability or metadata preservation.
 If the operation promises those properties, sync the staged file before `persist`, sync
-the parent directory afterward where supported, and copy each promised metadata field
-before the replacement as specified in `filesystem-rules`.
+the parent directory afterward on Unix (`File::open(directory)?.sync_all()?`—Windows
+does not support opening a directory with `File::open` for `sync_all()`), and copy each
+promised metadata field before the replacement as specified in `filesystem-rules`.
 
 Rust-specific traps in this sequence:
 
@@ -137,21 +139,25 @@ Rust-specific traps in this sequence:
   `into_inner` is the call that both drains the buffer and reports failure.
   Then `sync_all` is a further step again: flushing hands bytes to the kernel, and only
   a sync gets them onto the device.
-- **`persist` replaces; `persist_noclobber` refuses.** `NamedTempFile::persist`
-  atomically replaces an existing destination on every platform—that is what makes it
-  the atomic-replace primitive—while `persist_noclobber` is the variant that fails when
-  the destination exists.
-  Pick by the collision policy the operation promises, per `filesystem-rules`; do not
-  assume either one from the other’s name.
+- **`persist` replaces; `persist_noclobber` refuses.** On Unix, `NamedTempFile::persist`
+  calls `rename(2)`, which atomically replaces an existing destination even while
+  readers hold it open; `persist_noclobber` is the variant that fails when the
+  destination exists. Pick by the collision policy the operation promises, per
+  `filesystem-rules`; do not assume either one from the other’s name.
   `tempfile` does not guarantee that the entire `persist_noclobber` operation is atomic
   on every platform: its fallback may create the final hard link atomically and then
   leave the staging link behind if cleanup fails.
   The destination is never overwritten, but a contract that also forbids residual
   staging links needs a platform-specific commit or explicit recovery.
-  On Windows, `persist` can still fail with a permission error when the destination is
-  open, because there is no POSIX-style replace-while-open.
-  Treat that as a real failure path in a program that replaces files other processes may
-  hold.
+  On Windows, `NamedTempFile::persist` clears `FILE_ATTRIBUTE_TEMPORARY` and calls
+  `MoveFileExW(..., MOVEFILE_REPLACE_EXISTING)`—it does not provide POSIX-style
+  replace-while-open, and replacement fails with a sharing or permission error whenever
+  another process (including antivirus or search indexers) holds the destination open
+  without delete-sharing.
+  (Windows 10+ `SetFileInformationByHandle` with `FileRenameInfoEx` and
+  `FILE_RENAME_FLAG_POSIX_SEMANTICS` offers closer-to-POSIX semantics if required,
+  though `tempfile` uses `MoveFileExW`.) Treat Windows sharing/permission errors as a
+  real failure path in any program that replaces files other processes may hold.
 
 A temp file also starts with the temp file’s permissions, not the destination’s. Copy
 the mode across explicitly when the operation promises to preserve it.
@@ -202,8 +208,9 @@ counterparts. Two consequences:
   A “preserve permissions” contract means different things per platform and needs to say
   which.
 
-Detect cross-device moves by error code (`ErrorKind::CrossesDevices`, or `EXDEV` through
-`raw_os_error()`), never by comparing path prefixes.
+Detect cross-device moves by error code (`ErrorKind::CrossesDevices` on Rust 1.85+, or
+`EXDEV` on Unix / `ERROR_NOT_SAME_DEVICE` [17] on Windows through `raw_os_error()` on
+older MSRVs), never by comparing path prefixes.
 Mount points do not appear in paths.
 
 ## Test in Isolated Roots

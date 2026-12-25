@@ -9,7 +9,7 @@ examples:
 ---
 # TypeScript and JavaScript Lint and Format Rules
 
-**Last Updated**: 2026-07-30
+**Last Updated**: 2026-12-25
 
 Every TypeScript or JavaScript project enforces the same quality floor, whatever its
 shape. The floor is defined once here; the toolchain profiles below implement it.
@@ -107,7 +107,7 @@ A project may add rules; it may not drop these.
 | Floor rule | ESLint | Biome |
 | --- | --- | --- |
 | Mandatory braces | `curly: ['error', 'all']` | `style.useBlockStatements: "error"` |
-| Unused code (underscore escape for args) | `@typescript-eslint/no-unused-vars` with `argsIgnorePattern: '^_'` | `correctness.noUnusedVariables`, `correctness.noUnusedImports` |
+| Unused code (underscore escape for args) | `@typescript-eslint/no-unused-vars` with `argsIgnorePattern: '^_'` | `correctness.noUnusedVariables`, `correctness.noUnusedFunctionParameters`, `correctness.noUnusedImports` |
 | Unhandled promises | `@typescript-eslint/no-floating-promises`, `no-misused-promises`, `await-thenable` (in the strict preset) | nursery type-domain rules for TypeScript, explicitly enabled (see Profile B); checked JS needs the ESLint overlay |
 | Type-only imports | `@typescript-eslint/consistent-type-imports` | `style.useImportType` |
 | Import ordering | (plugin or manual) | `assist.actions.source.organizeImports: "on"` |
@@ -211,12 +211,15 @@ promise and type-import rules then enforce on JavaScript.
 A floor scoped to `*.ts`/`*.tsx` only does not lint the JavaScript at all.
 
 The strict presets are opinionated; tune by exception, not by downgrade.
-Two adjustments have proven broadly reasonable, and both stay within the floor:
-`restrict-template-expressions` with `allowNumber`/`allowBoolean` (numbers and booleans
-interpolate unambiguously), and disabling `no-non-null-assertion` when
-`noUncheckedIndexedAccess` is on (a postfix `!` after a bounds-checked index is the
-sanctioned idiom). Anything else a strict preset flags in existing code goes through the
-legacy ratchet with a tracked issue.
+Allowing `restrict-template-expressions` with `allowNumber`/`allowBoolean` is broadly
+reasonable and stays within the floor (numbers and booleans interpolate unambiguously).
+Keep `@typescript-eslint/no-non-null-assertion` enabled by default—prefer explicit
+narrowing (`const item = arr[i]; if (item === undefined) { ... }`) over postfix `!` even
+when `noUncheckedIndexedAccess` is on; when a bounds check makes `!` unavoidable, use a
+localized inline suppression with a reason comment (or a narrow per-file override for
+test files) rather than disabling the rule globally.
+Anything else a strict preset flags in existing code goes through the legacy ratchet
+with a tracked issue.
 
 ### The eslint-config-prettier Trap
 
@@ -257,6 +260,7 @@ recommended preset:
       },
       "correctness": {
         "noUnusedVariables": "error",
+        "noUnusedFunctionParameters": "error",
         "noUnusedImports": "error"
       },
       "nursery": {
@@ -276,12 +280,12 @@ recommended preset:
 - `useBlockStatements` is the braces floor; the recommended preset does not enable it.
   Its auto-fix is classed unsafe, so local fixing uses `biome check --write --unsafe`
   (hooks) while CI stays verify-only.
-- The promise rules are **nursery**: Biome’s type-domain analysis is newer than
-  typescript-eslint’s, the rules must be enabled explicitly, and `noFloatingPromises` is
-  documented for TypeScript/TSX. Pin the Biome version and re-verify the smoke tests on
-  upgrade. `tsc` does not diagnose floating promises and tests are not a static
-  guarantee, so these rules (or the ESLint overlay below) are the only real promise
-  floor.
+- The promise rules are **nursery**: Biome’s type-domain analysis (extended by the
+  `types` domain in Biome 2.4+) is newer than typescript-eslint’s, the rules must be
+  enabled explicitly, and `noFloatingPromises` is documented for TypeScript/TSX. Pin the
+  Biome version and re-verify the smoke tests on upgrade.
+  `tsc` does not diagnose floating promises and tests are not a static guarantee, so
+  these rules (or the ESLint overlay below) are the only real promise floor.
 - Scope exceptions with `overrides` entries that name exact files, matching floor rule
   7\.
 
@@ -297,11 +301,18 @@ that enforces only the promise floor on JavaScript:
 import tseslint from 'typescript-eslint';
 
 export default [
+  // Ignore build outputs and eslint.config.js itself so projectService does not
+  // fail trying to resolve an unconfigured config file (alternatively, pass
+  // projectService: { allowDefaultProject: ['eslint.config.js'] }).
+  { ignores: ['dist/**', 'coverage/**', 'eslint.config.js'] },
   {
     files: ['**/*.{js,jsx,mjs,cjs}'],
     languageOptions: {
       parser: tseslint.parser,
-      parserOptions: { projectService: true },
+      parserOptions: {
+        projectService: true,
+        tsconfigRootDir: import.meta.dirname,
+      },
     },
     plugins: { '@typescript-eslint': tseslint.plugin },
     rules: {
@@ -313,10 +324,10 @@ export default [
 ];
 ```
 
-The overlay runs as `pnpm exec eslint . --max-warnings 0` (or `bun run eslint`) next to
-`biome ci --error-on-warnings .` in the same gate.
-If a project deliberately declines the overlay, it must document that it runs a lower
-floor without static promise safety; it may not claim this floor.
+The overlay runs as `pnpm exec eslint . --max-warnings 0` (or
+`bun run eslint . --max-warnings 0`) next to `biome ci --error-on-warnings .` in the
+same gate. If a project deliberately declines the overlay, it must document that it runs
+a lower floor without static promise safety; it may not claim this floor.
 
 ## Hooks and Gates Reference
 
@@ -332,7 +343,7 @@ pre-commit:
   parallel: false # stage_fixed jobs contend on .git/index.lock if parallel
   commands:
     format: # prettier --write, or biome check --write --unsafe
-      glob: "*.{ts,tsx,js,json,css}"
+      glob: "*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,json,css}"
       run: <formatter/fixer> {staged_files}
       stage_fixed: true
       priority: 1
@@ -354,6 +365,7 @@ Pre-push and CI run the identical full verify gate (floor rule 6):
 
 ```yaml
 pre-push:
+  piped: true # run strictly in priority order and abort on first failure
   commands:
     quality: # formatter check + markdown check + zero-warning lint + types
       run: <pkg-manager> run ci:quality

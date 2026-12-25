@@ -215,17 +215,17 @@ Rules shared by both policies:
 ```text
 value    := "standard" | "none" | "standard" ( "+" addition )+
 addition := "security" | "performance" | "correctness" | rounds
-rounds   := integer " rounds"          (integer >= 2, decimal digits)
+rounds   := integer " rounds"          (integer 2 to 99, decimal digits)
 ```
 
 - A kind (`security`, `performance`, or `correctness`) makes that dedicated review pass
   required for every PR, not only for a PR that is sensitive in that area.
   Under `standard` alone, the pass runs only when the PR is sensitive in that area, and
   the coordinator asks when that is unclear.
-- `N rounds` requires N review rounds for every PR, each a review and an addressing
-  pass, run without asking between rounds.
+- `N rounds` requires N review rounds for every PR (with N from `2` to `99`), each a
+  review and an addressing pass, run without asking between rounds.
   `standard` alone is one round, with a question before any further round.
-  `1 rounds` is unknown, since it restates `standard`.
+  `1 rounds` (restating `standard`) and values above `99` are unknown.
 - `none` takes no additions.
 - Canonical order: `security`, `performance`, `correctness`, then rounds.
 
@@ -314,12 +314,16 @@ opt-in, asked separately, and recorded as `autonomous` only when the user says y
   who can commit to the default branch can already change the code and the instructions
   agents follow.
 - **Visibility:** `tbd prime` prints the effective grants and names unanswered policies,
-  which reaches Claude Code through the SessionStart hook.
+  which reaches hooked harnesses (Claude Code, Codex, Antigravity, and Gemini CLI)
+  through their `SessionStart` hooks.
   Check grants before a GitHub mutation, a merge, a delegation, decision approval, or a
   Linear sync; because not every agent loads `AGENTS.md`, `tbd policy show` is the
   reliable check.
-- **Validation:** `tbd doctor` reports a malformed block, unknown values, and a working
-  tree block that differs from the default branch.
+- **Validation:** `tbd doctor` reports a malformed block, an unsupported block version
+  (`unknown-version`), stale or missing generated policy guidance, unknown policy
+  values, inert grant combinations (such as `pr-delivery: autonomous` without
+  `github-editing: granted`), an unresolved default branch, and a working-tree block
+  that differs from the default branch.
 - **Permissions:** a grant never bypasses a tool permission or sandbox.
   If a permission layer blocks a granted action, ask for that specific permission.
 
@@ -424,19 +428,27 @@ Line by line:
   and asks for an upgrade.
 - **Heading:** `### Agent Policy Grants`, nested under the tbd block’s `## tbd`.
 - **Prose:** the fixed paragraph shown above.
-  When reading, tbd ignores every line between the markers that is not a grant line.
+  When reading, `parsePolicyBlock()` enforces a strict Markdown AST allow-list between
+  the markers: only headings, plain paragraphs (including the `Recorded YYYY-MM-DD.`
+  line), blank lines, and at most one unordered list whose every item is a valid grant
+  line. Any other Markdown construct inside the markers (a non-grant bullet, an ordered
+  list, a second list, a code block, a blockquote, a table, or raw HTML) fails closed as
+  malformed, as does raw HTML anywhere inside the tbd block or unclosed/unsupported raw
+  HTML above the tbd block.
   When writing, `tbd policy grant`, `revoke`, and `set` regenerate the whole interior,
   so text added by hand between the markers does not survive them; `tbd policy refresh`
   rewrites only this generated prose (see Recording Grants).
-- **Grant lines:** one per policy: a list marker (`-`, `*`, or `+`), the policy name in
-  backticks, a colon, a space, and the value to the end of the line, with surrounding
-  whitespace trimmed. A policy name matches `[a-z][a-z0-9-]*`. tbd writes the known
-  policies in the order of the table above, then any names it does not recognize in the
-  order found. A policy added in a release goes last in the table, so an older tbd, which
-  writes it as a name it does not recognize, writes the same order.
-  A list item that looks like a grant (text starting with a backtick, or a backticked
-  known policy name followed by a colon, including a bold-wrapped name) is a candidate:
-  it either parses or is reported malformed with the line quoted, rather than ignored.
+- **Grant lines:** one per policy, in a single unordered list: a list marker (`-`, `*`,
+  or `+`), an ASCII space or tab, the policy name in backticks, a colon, an ASCII space
+  or tab, and the value to the end of the line, with surrounding whitespace trimmed.
+  A policy name matches `[a-z][a-z0-9-]*`. tbd writes the known policies in the order of
+  the table above, then any names it does not recognize in the order found.
+  A policy added in a release goes last in the table, so an older tbd, which writes it
+  as a name it does not recognize, writes the same order.
+  Every item in that list — and every bullet-shaped line inside the markers — must be a
+  valid grant line (with no lone-word lazy continuation line that could read as part of
+  the value); any non-conforming bullet fails closed as malformed with the offending
+  entry quoted, rather than being ignored.
 - **Recorded line:** `Recorded YYYY-MM-DD.`, the date the block was last written.
   tbd rewrites it on every write; update it when editing by hand.
 
@@ -446,12 +458,20 @@ The form of a grant line, with `<policy>` and `<value>` as placeholders:
 - `<policy>`: <value>
 ```
 
-A block is **malformed** when a marker is missing or the version is unknown, a grant
-line does not match the form above, a list item that looks like a grant is not that
-form, a policy is listed twice, the block sits outside the tbd block, or `AGENTS.md`
-holds more than one block.
-`tbd doctor` reports it; until it is fixed, agents treat every policy as unanswered and
-tell the user.
+Two distinct parse failures cause agents to treat every policy as unanswered and tell
+the user:
+
+- **`unknown-version`:** the begin marker carries a version other than `v=1`. tbd
+  neither reads nor rewrites the block and asks for an upgrade.
+- **`malformed`:** a marker is missing or out of order, a grant line or bullet inside
+  the markers does not match the form above, a policy is listed twice, the block
+  interior uses anything outside the allow-list (more than one list, an ordered list, a
+  code block, a blockquote, a table, or raw HTML), raw HTML sits inside the tbd block or
+  unclosed/unsupported raw HTML precedes it, the block sits outside the tbd block, or
+  `AGENTS.md` holds more than one block.
+
+`tbd doctor` reports both statuses; until the block is fixed or tbd is upgraded, agents
+treat every policy as unanswered and tell the user.
 
 **Persistence.** `tbd setup` reads the existing block before regenerating the tbd block
 and writes it back unchanged, including policy names it does not recognize, which may

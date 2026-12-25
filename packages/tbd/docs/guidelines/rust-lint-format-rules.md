@@ -110,6 +110,10 @@ It may drop one only under a departure condition stated at the end of this secti
     Add a required cross-target lint pass.
     CI must fail when a declared target is unavailable; a local discovery command may
     report an optional target as skipped, but that command is not a gate.
+    Where a workspace member depends on `cc`, `*-sys`, or `pyo3` native `build.rs`
+    scripts that require a target C toolchain, SDK, or sysroot, cross-target Clippy on a
+    foreign host will fail in `build.rs`; scope cross-target Clippy to pure-Rust members
+    and lint native-build members on native CI runners instead.
     See `ci-and-gates-rules`, “Single-platform blindness”.
 
 **Departures by project shape.** These are the known boundaries, each with the reason it
@@ -139,9 +143,10 @@ Declare lints once at the workspace root:
 pedantic = { level = "deny", priority = -1 }
 # Pedantic lints allowed back, each because it fires on correct code, not because it
 # was noisy. Keep this list short and justify additions in review.
+# (Note: `module_name_repetitions` moved out of `pedantic` into `restriction` in
+# Rust 1.84, so it only needs an allow-back on MSRVs below 1.84.)
 missing_errors_doc = "allow"
 missing_panics_doc = "allow"
-module_name_repetitions = "allow"
 must_use_candidate = "allow"
 too_many_lines = "allow"
 # Not in pedantic; added deliberately.
@@ -188,7 +193,7 @@ releases, so an unpinned channel means a rule set that changes under you:
 ```toml
 # rust-toolchain.toml
 [toolchain]
-channel = "1.97.1"
+channel = "1.100.1" # Example pin; update deliberately to a current stable release
 components = ["clippy", "rustfmt"]
 profile = "minimal"
 ```
@@ -237,11 +242,12 @@ The numbers are from [fdu](https://github.com/jlevy/fdu) at `d42d970`: 35,081 li
 Rust across a library, a CLI, and a PyO3 extension module, already at the floor above,
 measured with `allow-*-in-tests` enabled.
 Method, reproducer, and the full 415-row diagnostic mapping are in
-`docs/project/research/current/evidence-2026-08-23-rust-lint-cost.md`.
+[evidence-2026-08-23-rust-lint-cost.md](https://github.com/jlevy/tbd/blob/main/docs/project/research/current/evidence-2026-08-23-rust-lint-cost.md)
+in the `tbd` repository.
 
 | Candidate lint | Ships | Build scripts | Tests/examples | Verdict |
 | --- | ---: | ---: | ---: | --- |
-| `clippy::let_underscore_future` | 0 | 0 | 0 | **Adopt.** Free, and inert in a crate with no async. |
+| `clippy::let_underscore_future` | 0 | 0 | 0 | **Already active.** Warn-by-default in `clippy::suspicious` (`clippy::default`), so denied automatically under `warnings = "deny"` / `-D warnings`; no extra manifest entry is needed. |
 | `clippy::panic` | 2 | 2 | 35 | **Adopt** in library code. Half the non-test cost is `build.rs`, which panics legitimately and needs its own allow. |
 | `clippy::wildcard_enum_match_arm` | 12 | 0 | 9 | **Adopt.** Small, and it is what makes adding an enum variant a compile error instead of a silent `_ =>`. |
 | `clippy::disallowed_methods` (filesystem writes) | 0 | 1 | 82 | **Do not adopt as a global filesystem policy.** A method ban cannot distinguish a final output from the private staging write used to publish it atomically. |
@@ -304,7 +310,8 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps
 cargo deny --locked check                 # advisories, licenses, sources, bans
-cargo +$MSRV check --locked --workspace && cargo +$MSRV test --locked --workspace
+RUSTFLAGS="--cap-lints warn" cargo +$MSRV check --locked --workspace \
+  && RUSTFLAGS="--cap-lints warn" cargo +$MSRV test --locked --workspace
 ```
 
 Add clippy and test invocations for every other supported feature combination.
@@ -316,7 +323,13 @@ If members declare different `rust-version` values, replace it with explicit pac
 release-unit jobs at each promised floor; do not fall back to Cargo’s default-member
 selection, which can leave published members unchecked.
 
-Set `RUSTFLAGS: "-D warnings"` and `CARGO_INCREMENTAL: 0` in the CI environment.
+Set `RUSTFLAGS: "-D warnings"` and `CARGO_INCREMENTAL: 0` on the pinned-toolchain CI
+jobs. Do **not** pass `-D warnings` to the MSRV job—override it with
+`RUSTFLAGS="--cap-lints warn"` instead.
+Because `[workspace.lints.rust] warnings = "deny"` is in the manifest, an older MSRV
+compiler otherwise fails on `unknown_lints` or lint-set skew whenever the manifest names
+a lint added after the MSRV. Keep strict lint enforcement on the pinned toolchain job
+and let the MSRV job prove compatibility and test behavior.
 Keep fix mode (`cargo clippy --fix`, `cargo fmt --all`) in a separate `fix` target that
 CI never invokes.
 
@@ -334,11 +347,15 @@ After setting up or changing any lint configuration, prove it holds:
 1. **Confirm every member has a lint policy.** This is the failure that looks exactly
    like success, so check for the `[lints]` table itself, over the manifests cargo says
    are in the workspace.
-   Use a tested helper in the project’s pinned language; tbd’s Node reference
-   implementation is:
+   Use a tested helper in the project’s pinned language.
+   `tbd setup` syncs the Node reference implementation to
+   `.tbd/docs/guidelines/scripts/check-rust-gate.mjs`, which is gitignored; copy and
+   commit it into your repository (for example, `scripts/check-rust-gate.mjs`) so clean
+   CI checkouts and local runs execute the same committed file:
 
    ```bash
-   node .tbd/docs/guidelines/scripts/check-rust-gate.mjs lint-policy \
+   cp .tbd/docs/guidelines/scripts/check-rust-gate.mjs scripts/check-rust-gate.mjs
+   node scripts/check-rust-gate.mjs lint-policy \
      --manifest-path Cargo.toml
    ```
 
@@ -377,11 +394,11 @@ After setting up or changing any lint configuration, prove it holds:
    Without it a passing clippy run says nothing about test code.
 
 4. **Confirm platform-gated modules are linted.** Run the cross-target lint pass in
-   strict mode in CI; if a required target is missing, the gate must fail rather than
-   report a successful skip:
+   strict mode in CI using your committed copy of the helper; if a required target is
+   missing, the gate must fail rather than report a successful skip:
 
    ```bash
-   node .tbd/docs/guidelines/scripts/check-rust-gate.mjs cross-targets \
+   node scripts/check-rust-gate.mjs cross-targets \
      --mode strict \
      --manifest-path Cargo.toml \
      --target x86_64-unknown-linux-gnu \
@@ -392,6 +409,9 @@ After setting up or changing any lint configuration, prove it holds:
    The helper defaults to Cargo’s default features and accepts `--all-features`,
    `--no-default-features`, and `--features <csv>` explicitly; repeat the invocation
    when the supported feature matrix has more than one valid combination.
+   If a member depends on `cc`, `*-sys`, or `pyo3` native `build.rs` scripts that cannot
+   compile on a foreign host without a cross-SDK, run cross-target Clippy on the
+   pure-Rust members and validate native-build members on native CI runners.
 
 5. **Confirm CI runs verify mode**, not `--fix`, and that the docs and MSRV gates are
    present and actually executed rather than skipped on a missing toolchain.

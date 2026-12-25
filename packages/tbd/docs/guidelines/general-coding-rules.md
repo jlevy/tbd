@@ -8,8 +8,11 @@ category: general
 
 ## Constants and Magic Numbers
 
-- NEVER hardcode numeric values directly in code.
+- NEVER hardcode domain magic numbers (limits, thresholds, timeouts, retry counts,
+  buffer sizes) directly in code.
   Always use descriptive named constants.
+  Trivial structural literals whose meaning is obvious in context (such as `0`, `1`, or
+  `-1` for loop bounds, counts, or indices) do not need named constants.
 
 - All numeric constants must have clear, descriptive names and docstrings explaining
   their purpose.
@@ -28,9 +31,9 @@ category: general
    * These control the "X+" display thresholds and query performance.
    */
   export const EXECUTION_STATS_LIMITS = {
-    /** Maximum trades to count before showing "50+" */
+    /** Maximum trades to count before displaying a truncated "X+" cap */
     maxTradeCount: 50,
-    /** Maximum conversation turns to count before showing "100+" */
+    /** Maximum conversation turns to count before displaying a truncated "X+" cap */
     maxConversationTurnCount: 100,
   } as const;
 
@@ -58,8 +61,11 @@ catches, remove it.
     downloaded artifact against a checksum pinned in your repo (see
     `supply-chain-hardening`).
 
-  - A hash table or content-addressed store that must resist adversarial collisions (an
-    ordinary hash table needs only a fast non-cryptographic hash).
+  - A content-addressed store that must resist adversarial collisions (use an unkeyed
+    collision-resistant cryptographic hash such as SHA-256 or BLAKE3), or a hash table
+    exposed to untrusted keys that must resist hash-flooding DoS (use a keyed hash such
+    as SipHash; an internal hash table over trusted keys needs only a fast
+    non-cryptographic hash).
 
   - Integrity manifests for many files persisted long-term, when external verification
     is genuinely needed later.
@@ -67,8 +73,12 @@ catches, remove it.
 - **Ceremony**:
 
   - Hashing both sides of your own save-then-read-back round trip: the comparison
-    verifies nothing. If disk corruption or truncation is a real risk, write files
-    atomically (temp file, then rename) instead of adding checks.
+    verifies nothing. To prevent readers from observing a partial or truncated write,
+    publish files atomically (write to a temp file in the same directory, then rename).
+    When crash durability is required, flush file data and the parent directory with
+    `fsync` (or platform equivalent) around the rename—see `filesystem-rules`. Silent
+    storage media bit-rot is a separate concern handled by checksummed filesystems or
+    long-term integrity manifests, not same-process read-back hashes.
 
   - Content-hashing a reference to an external resource, such as a file in a GitHub
     repository, when an exact release or Git revision is the clearer, maintainable pin.

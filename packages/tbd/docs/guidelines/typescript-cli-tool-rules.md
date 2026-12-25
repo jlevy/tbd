@@ -8,11 +8,11 @@ examples:
 ---
 # CLI Tool Development Rules
 
-**Last Updated**: 2026-05-21
+**Last Updated**: 2026-12-25
 
 **Tracks**: Commander.js `^15.0.0` (ESM-only, requires Node v22.12.0+), picocolors
-`^1.1.1` (stable; no recent changes), Node.js 24 LTS / Node 26 Current.
-Commander 14 moves to security-only maintenance until May 2027.
+`^1.1.1` (stable; no recent changes), Node.js 24 LTS / Node 26 Active LTS. Commander 14
+moves to security-only maintenance until May 2027.
 
 **Related**:
 
@@ -94,17 +94,31 @@ generic and reusable across projects.
   }
   ```
 
-- **Respect `NO_COLOR`, `FORCE_COLOR`, and `--color` option:** Support a
+- **Respect `NO_COLOR`, `FORCE_COLOR`, `TERM=dumb`, and `--color` option:** Support a
   `--color <when>` option with values `auto`, `always`, `never`, and define a clear
   precedence order:
-  1. explicit `--color` flag, 2) `NO_COLOR`, 3) `FORCE_COLOR`, 4) TTY auto-detection.
+  1. explicit `--color` flag, 2) `NO_COLOR`, 3) `FORCE_COLOR` (handling `0` and `false`
+     explicitly so they disable color even on a TTY), 4) `TERM=dumb` and TTY
+     auto-detection.
 
   ```ts
   export function shouldColorize(colorOption: ColorOption): boolean {
-    if (colorOption === 'always') return true;
-    if (colorOption === 'never') return false;
-    if (process.env.NO_COLOR) return false;
-    if (process.env.FORCE_COLOR && process.env.FORCE_COLOR !== '0') return true;
+    if (colorOption === 'always') {
+      return true;
+    }
+    if (colorOption === 'never') {
+      return false;
+    }
+    if (process.env.NO_COLOR) {
+      return false;
+    }
+    const forceColor = process.env.FORCE_COLOR;
+    if (forceColor !== undefined && forceColor !== '') {
+      return forceColor !== '0' && forceColor.toLowerCase() !== 'false';
+    }
+    if (process.env.TERM === 'dumb') {
+      return false;
+    }
     return process.stdout.isTTY === true;
   }
   ```
@@ -116,8 +130,10 @@ generic and reusable across projects.
   **Target Commander 15+ (ESM-only, requires Node v22.12.0+).** Commander 14 is
   security-maintenance only until May 2027; do not start new projects on it.
 
-- **Apply colored help globally, not per-command:** Use Commander v14+ `configureHelp()`
-  with style functions, applied recursively to all commands at program initialization.
+- **Apply colored help globally, not per-command:** Use Commander v13+ `configureHelp()`
+  with style functions, pre-parsing `--color` from `process.argv` so `--help` honors
+  `--color=never`/`--color=always`, and propagate the config to subcommands with
+  `copyInheritedSettings()`.
 
   ```ts
   // cli/lib/output.ts
@@ -132,10 +148,35 @@ generic and reusable across projects.
     };
   }
 
-  // cli/cli.ts - apply once at startup
-  configureColoredHelp(program);
-  // After all commands added:
-  applyColoredHelpToAllCommands(program);
+  // cli/cli.ts - pre-parse --color before Commander renders --help
+  function preParseColorArg(argv: readonly string[]): ColorOption {
+    for (let i = 2; i < argv.length; i++) {
+      const arg = argv[i];
+      if (arg === '--color' && i + 1 < argv.length) {
+        const value = argv[i + 1];
+        if (value === 'always' || value === 'never' || value === 'auto') {
+          return value;
+        }
+      }
+      if (arg?.startsWith('--color=')) {
+        const value = arg.slice('--color='.length);
+        if (value === 'always' || value === 'never' || value === 'auto') {
+          return value;
+        }
+      }
+    }
+    return 'auto';
+  }
+
+  program.configureHelp(createColoredHelpConfig(preParseColorArg(process.argv)));
+  // After all commands are registered, inherit program help configuration recursively:
+  function applyHelpSettings(parent: Command): void {
+    for (const sub of parent.commands) {
+      sub.copyInheritedSettings(parent);
+      applyHelpSettings(sub);
+    }
+  }
+  applyHelpSettings(program);
   ```
 
 - **Define global options at the program level:** Common global options include
@@ -241,13 +282,11 @@ context, output, and error handling.
         return await action();
       } catch (error) {
         if (error instanceof CLIError) {
-          this.output.error(error.message);
+          // Let runCli() log once so stderr (and --json output) is never duplicated.
           throw error;
         }
         // Wrap with cause chain for debugging
-        const wrapped = new CLIError(errorMessage);
-        wrapped.cause = error instanceof Error ? error : undefined;
-        throw wrapped;
+        throw new CLIError(errorMessage, { cause: error });
       }
     }
 
@@ -278,7 +317,9 @@ context, output, and error handling.
 
   class MyHandler extends BaseCommand {
     async run(options: MyOptions): Promise<void> {
-      if (this.checkDryRun('Would perform action')) return;
+      if (this.checkDryRun('Would perform action')) {
+        return;
+      }
       // Implementation using this.output and this.ctx
     }
   }
@@ -441,10 +482,14 @@ Strict separation of data and diagnostics enables pipeline composability.
 - **Use structured error classes with exit codes:**
 
   ```ts
-  class CLIError extends Error { exitCode = 1; }
-  class ValidationError extends CLIError { exitCode = 2; }  // Usage/argument issues
-  class NotFoundError extends CLIError { }                    // Entity not found
-  class ExternalCommandError extends CLIError { }             // git/docker/etc failures
+  class CLIError extends Error {
+    exitCode = 1;
+  }
+  class ValidationError extends CLIError {
+    override exitCode = 2; // Usage/argument issues
+  }
+  class NotFoundError extends CLIError {} // Entity not found
+  class ExternalCommandError extends CLIError {} // git/docker/etc failures
   ```
 
 - **`BaseCommand.execute()` wraps errors with cause chains:** Preserves the original
@@ -504,25 +549,29 @@ A three-tier entry point optimizes startup time and error handling:
 ## Script Structure
 
 - **Use TypeScript for CLI scripts:** Write scripts as `.ts` files with proper types.
-  For executable TS scripts, use a shebang compatible with your runtime setup (for
-  example `#!/usr/bin/env npx tsx`). For compiled `.mjs` entry points, use
-  `#!/usr/bin/env node`.
+  On Node 24+, standard erasable TypeScript runs natively with `#!/usr/bin/env node` (no
+  extra runner needed), and compiled `.mjs`/`.js` entry points use the same shebang.
+  When a script requires `tsx` or Bun, invoke the project-pinned binary explicitly via
+  `pnpm exec tsx script.ts` or `bun run script.ts` (or `#!/usr/bin/env -S pnpm exec tsx`
+  / `#!/usr/bin/env bun` if a shebang is needed).
+  Never use `#!/usr/bin/env npx tsx`: Linux passes `"npx tsx"` as a single argument
+  without `-S`, and bare `npx` violates `supply-chain-hardening` by downloading an
+  unpinned package when absent.
 
   ```ts
-  #!/usr/bin/env npx tsx
+  #!/usr/bin/env node
 
   /**
    * Script description here.
    */
 
-  import { execSync } from 'node:child_process';
-
-  async function main() {
+  async function main(): Promise<void> {
     // Implementation
   }
 
-  main().catch((err) => {
-    console.error(`Script failed: ${err.message || err}`);
+  main().catch((err: unknown) => {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error(`Script failed: ${message}`);
     process.exitCode = 1;
   });
   ```
@@ -588,13 +637,16 @@ When supporting environment variables, especially those used by SDK libraries (l
 `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, etc.), also support `.env` loading so CLIs work
 seamlessly in local dev and in remote environments.
 
-- **Prefer Node.js native `--env-file` for Node ≥20.6**: Production-ready on Node 24
-  LTS. Pass `--env-file=.env.local --env-file=.env` on the CLI invocation; later files
-  do not override earlier ones, so list higher-priority first.
+- **Prefer Node.js native `--env-file-if-exists` for Node ≥22.9**: Production-ready on
+  Node 24 LTS and Node 26 Active LTS. Pass `--env-file-if-exists=.env` first and
+  `--env-file-if-exists=.env.local` second: in Node.js, **later flags override earlier
+  ones**, while existing OS environment variables always win over all env files.
+  Using `--env-file-if-exists` (instead of `--env-file`) avoids crashing with exit code
+  9 when an optional `.env.local` file is absent.
   No dependency required:
 
   ```bash
-  node --env-file=.env.local --env-file=.env ./dist/bin.js
+  node --env-file-if-exists=.env --env-file-if-exists=.env.local ./dist/bin.js
   ```
 
   Make this the default for new projects.

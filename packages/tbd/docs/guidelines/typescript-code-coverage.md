@@ -6,10 +6,10 @@ category: typescript
 ---
 # Code Coverage Best Practices for TypeScript with Vitest
 
-**Last Updated**: 2026-05-21
+**Last Updated**: 2026-12-25
 
-**Tracks**: Vitest `^4.1.7`, `@vitest/coverage-v8` `^4.1.7`. Vitest 5.0 is in beta—do
-not adopt yet.
+**Tracks**: Vitest 5.x (5.0 GA Sep 2026, 5.1 Nov 2026) and Vitest 4.x, with matching
+`@vitest/coverage-v8`. Always pin both packages to the exact same version.
 
 **Related**:
 
@@ -44,7 +44,7 @@ Branch coverage is especially important in TypeScript due to:
 
 - Union types (`string | null`)
 - Optional chaining (`obj?.prop`)
-- Conditional types
+- Conditional (ternary) expressions (`cond ? a : b`)
 - Type guards
 - Nullish coalescing (`??`)
 
@@ -85,15 +85,17 @@ Low branch coverage often indicates untested error paths and edge cases.
 ### Installation
 
 ```bash
-# Pin to a specific minor to stay on a stable line; align both packages.
-pnpm add -D vitest@^4.1 @vitest/coverage-v8@^4.1
+# Pin to an exact version (or ~minor line) and align both packages.
+pnpm add -D --save-exact vitest@5.1.x @vitest/coverage-v8@5.1.x
+# Or on the 4.1 maintenance line:
+pnpm add -D vitest@~4.1.x @vitest/coverage-v8@~4.1.x
 ```
 
 Follow the
 [14-day package-age rule](./pnpm-monorepo-patterns.md#supply-chain-mitigation) on every
 upgrade: use `ncu --cooldown 14` or `pnpm install --frozen-lockfile`.
 
-### Vitest 4.x changes that affect coverage
+### Vitest 4+ changes that affect coverage
 
 - **`coverage.all` was removed** in Vitest 4. Use `coverage.include` and
   `coverage.exclude` to define exactly which files are reported.
@@ -131,8 +133,8 @@ export default defineConfig({
         branches: 65,
         functions: 70,
         lines: 70,
+        perFile: true,
       },
-      perFile: true,
     },
   },
 });
@@ -152,6 +154,10 @@ export default defineConfig({
 }
 ```
 
+Note: `open` is macOS-specific; on Linux use `xdg-open`, on Windows use `start`, or
+invoke a small cross-platform helper script if contributors use multiple operating
+systems.
+
 ## CI/CD Integration
 
 ### GitHub Actions Example
@@ -161,7 +167,8 @@ export default defineConfig({
   run: pnpm run test:coverage
 
 - name: Upload coverage to Codecov
-  uses: codecov/codecov-action@v5
+  # Pin GitHub Actions to a full 40-character commit SHA (see supply-chain-hardening)
+  uses: codecov/codecov-action@<40-hex-sha> # v6
   with:
     files: ./coverage/lcov.info
     fail_ci_if_error: true

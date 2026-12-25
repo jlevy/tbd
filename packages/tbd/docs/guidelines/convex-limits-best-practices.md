@@ -4,98 +4,37 @@ description: Comprehensive reference for Convex platform limits, workarounds, an
 author: Joshua Levy (github.com/jlevy) with LLM assistance
 category: convex
 ---
-# Research Brief: Convex Database Limits, Best Practices, and Workarounds
+# Convex Limits and Best Practices
 
-> **Source**: This document was originally written by [jlevy](https://github.com/jlevy)
-> and is maintained at
-> [convex-backend](https://github.com/jlevy/convex-backend/blob/main/docs/general/research/current/research-convex-limits-best-practices.md).
+**Last Updated**: 2026-12-25
 
-**Last Updated**: 2026-01-20
-
-**Status**: Complete (reviewed January 2026; updated 2026-01-20 with source code
-verification, cross-references, and pricing verification)
-
-**Legend**:
-
-| Symbol | Meaning |
-| --- | --- |
-| ✅ | **Verified** - Confirmed against official Convex documentation |
-| ⚠️ | **Unverified** - Not confirmed in recent documentation review; may need manual check |
-| 📝 | **Anecdotal** - From production experience; not explicitly documented |
-| 🔒 | **Hard Limit** - Cannot be changed regardless of plan |
-| 🔄 | **Soft Limit** - Can be increased for Professional plan customers (contact support) |
-| ❌ | **Not Allowed** - Operation is prohibited or not supported |
-| 🔍 | **Undocumented/Discrepancy** - Not in official Convex docs, or source code differs from docs |
-| 🛠️ | **Configurable** - Can be changed via environment variable for self-hosted deployments |
-
-**Notation**: Combinations like “✅ 🔒” mean “Verified Hard Limit”
-
-> Note: Backend limits implementation details (source code verification, self-hosted
-> configuration) have been integrated into this document.
+For Convex function syntax, validators, explicit 2-argument `ctx.db.*` calls, schema
+conventions, crons, and ID type safety, see `convex-rules`. Before installing or running
+Convex CLI tools or packages, follow `supply-chain-hardening` (prefer
+`pnpm exec convex dev` or `bun run convex dev` over bare `npx`).
 
 * * *
 
 ## Executive Summary
 
-Convex enforces a comprehensive set of platform-level limits designed to protect service
-stability and ensure predictable performance.
-Understanding these limits and their implications is critical for building scalable
-applications that avoid runtime errors, performance degradation, and cost overruns.
+Convex enforces platform-level limits to keep transactions predictable, reactive
+subscriptions fast, and multi-tenant workloads isolated.
+Understanding these limits prevents runtime errors, OCC retry storms, and unexpected
+billing spikes.
 
-A complete reference of Convex’s limits (as of January 2026): it explains the technical
-constraints behind them, and documents proven workarounds and best practices.
-Key topics include: transaction read/write limits (8 MiB cap), document size constraints
-(1 MiB max), concurrency quotas, indexing strategies, pagination patterns, optimistic
-concurrency control (OCC), and the official Aggregate Component for maintaining
-statistics at scale.
+Key thresholds covered in this reference:
 
-**Key Takeaway**: Applications can scale to substantial workloads within Convex by
-combining official best practices—selective indexes, pagination, aggregate components,
-bounded queries, proper namespacing, and scheduled jobs—with proactive monitoring of
-storage and bandwidth quotas.
-
-* * *
-
-## Research Methodology
-
-### Approach
-
-This research synthesizes information from:
-
-1. **Official Documentation Review**: Convex Developer Hub “Limits” page (updated
-   October 2025), covering database, function, transaction, and search quotas
-
-2. **Community Best Practices**: Stack Convex articles including “Queries that Scale”
-   (February 2024) for practical pagination and indexing guidance
-
-3. **Component Documentation**: Convex Aggregate Component README (November 2025 update)
-   detailing interaction with transaction limits and OCC behavior
-
-4. **Real-World Application**: Analysis of common patterns, pitfalls, and production
-   scenarios encountered when building scalable applications
-
-### Primary Sources
-
-- [Convex Production Limits](https://docs.convex.dev/production/state/limits)—Official
-  limits documentation
-
-- [Convex Best Practices](https://docs.convex.dev/understanding/best-practices)—Official
-  best practices guide
-
-- [Indexes and Query Performance](https://docs.convex.dev/database/reading-data/indexes)—Index
-  optimization guide
-
-- [Pagination Guide](https://docs.convex.dev/database/pagination)—Official pagination
-  patterns
-
-- [Queries that Scale](https://stack.convex.dev/queries-that-scale)—Community best
-  practices
-
-- [Convex Aggregate Component](https://github.com/get-convex/aggregate)—Official
-  aggregation library
-
-- [Convex Helpers](https://github.com/get-convex/convex-helpers)—Additional utilities
-  for pagination and queries
+- **Per-transaction database limits**: 16 MiB read / 32,000 documents scanned; 16 MiB
+  written / 16,000 documents written; 4,096 index ranges.
+- **Document & value limits**: 1 MiB max document size; 8,192 max array elements; 16
+  nesting levels for documents (64 for Convex values).
+- **Execution & runtime limits**: 1-second JS timeout for queries/mutations; 30-minute
+  timeout for Convex Runtime (V8) actions vs.
+  10-minute timeout for Node.js actions; configurable Node.js memory (`512` or `2048`
+  MiB via `convex.json`).
+- **Scaling primitives**: composite indexes, bounded `.take()` / cursor pagination,
+  explicit 2-argument `ctx.db.*` signatures, `@convex-dev/aggregate` (`TableAggregate` /
+  `DirectAggregate`), namespacing, and scheduled batch work.
 
 * * *
 
@@ -103,34 +42,19 @@ This research synthesizes information from:
 
 ### 1. Transaction Read/Write Limits
 
-**Hard Limits (per function invocation)** ✅ 🔒:
+**Hard limits per query or mutation invocation:**
 
-| Limit Type | Documented Value | Source Code Default | Status |
-| --- | --- | --- | --- |
-| **Maximum data read** | 8 MiB per query/mutation | 16 MiB | ✅ 🔒 🔍 🛠️ |
-| **Maximum documents scanned** | 16,384 documents per query/mutation | 32,000 | ✅ 🔒 🔍 🛠️ |
-| **Maximum data written** | 8 MiB per mutation | 16 MiB | ✅ 🔒 🔍 🛠️ |
-| **Maximum documents written** | 8,192 documents per mutation | 16,000 | ✅ 🔒 🔍 🛠️ |
-| **Maximum db.get/db.query calls** | 4,096 per transaction | 4,096 | ✅ 🔒 🛠️ |
+| Limit Type | Value | Notes |
+| --- | --- | --- |
+| **Maximum data read** | 16 MiB per query/mutation | Includes all scanned document bytes, not just returned rows |
+| **Maximum documents scanned** | 32,000 documents per query/mutation | Hard limit |
+| **Maximum data written** | 16 MiB per mutation | Hard limit |
+| **Maximum documents written** | 16,000 documents per mutation | Hard limit |
+| **Maximum index ranges (`db.get`/`db.query`)** | 4,096 per transaction | Hard limit |
 
-**🔍 Source Code vs Documentation Discrepancy**:
+**Self-hosted configuration:**
 
-The source code defaults in `crates/common/src/knobs.rs` are **2x more permissive** than
-documented limits:
-
-- `TRANSACTION_MAX_READ_SIZE_BYTES`: 16 MiB (line 355-357)
-- `TRANSACTION_MAX_READ_SIZE_ROWS`: 32,000 (line 351-352)
-- `TRANSACTION_MAX_USER_WRITE_SIZE_BYTES`: 16 MiB (line 212-214)
-- `TRANSACTION_MAX_NUM_USER_WRITES`: 16,000 (line 208-209)
-- `TRANSACTION_MAX_READ_SET_INTERVALS`: 4,096 (line 360-361)
-
-**Why the discrepancy?** Convex Cloud likely enforces stricter limits for free/starter
-plans while the codebase supports higher values for professional/enterprise customers
-and self-hosted deployments.
-
-**🛠️ Self-Hosted Configuration**:
-
-For self-hosted deployments, these limits can be adjusted via environment variables:
+For self-hosted deployments, these defaults can be overridden via environment variables:
 
 ```bash
 export TRANSACTION_MAX_READ_SIZE_BYTES=33554432  # 32 MiB
@@ -139,118 +63,89 @@ export TRANSACTION_MAX_NUM_USER_WRITES=32000
 export TRANSACTION_MAX_USER_WRITE_SIZE_BYTES=33554432  # 32 MiB
 ```
 
-**Key Constraint**: The read limit includes **all scanned document bytes**, not just
+**Key constraint:** The read limit counts **all scanned document bytes**, not just
 returned results.
 Convex does not support field projection—reading any document reads the
 entire document.
 
-**Error Manifestation**: `"transaction exceeded resource limits"` runtime error
+**Error manifestation:** `"transaction exceeded resource limits"` runtime error.
 
-**Common Causes**:
+**Common causes:**
 
-- Using `.collect()` on large result sets without pagination
+- Using `.collect()` on unbounded result sets without pagination.
+- Scanning tables with large documents (approaching the 1 MiB limit).
+- Counting operations that scan large documents (even with `.take(limit)`).
+- Post-index filtering with `.filter()` instead of composite indexes.
 
-- Scanning tables with large document sizes (e.g., documents approaching the 1 MiB
-  limit)
-
-- Counting operations that scan many large documents (even with `.take(limit)`)
-
-- Post-index filtering with `.filter()` instead of using composite indexes
-
-**Sources**:
-
-- [Convex Limits - Database](https://docs.convex.dev/production/state/limits)
-- Source: `crates/common/src/knobs.rs:208-214, 351-361`
+**Source:** [Convex Production Limits](https://docs.convex.dev/production/state/limits)
 
 ### 2. Document Size and Structure Limits
 
-**Hard Limits (per document)** ✅ 🔒:
+**Hard limits per document or Convex value:**
 
-| Limit | Value | Source Location | Status |
-| --- | --- | --- | --- |
-| **Maximum document size** | 1 MiB (1,048,576 bytes) | `crates/common/src/document.rs:101` | ✅ 🔒 |
-| **Maximum fields per document** | 1,024 fields | `crates/value/src/object.rs:30` | ✅ 🔒 |
-| **Maximum nesting depth (user)** | 16 levels | `crates/common/src/document.rs:102` | ✅ 🔒 |
-| **Maximum nesting depth (system)** | 64 levels | `crates/value/src/size.rs:8` | ✅ 🔒 |
-| **Maximum array elements** | 8,192 elements per array | `crates/value/src/array.rs:27` | ✅ 🔒 |
-| **Maximum field name length** | 1,024 characters | `crates/convex/sync_types/src/identifier.rs:124` | ✅ 🔒 🔍 |
-| **Maximum identifier length** | 64 characters | `crates/convex/sync_types/src/identifier.rs:10` | ✅ 🔒 |
+| Limit | Value | Scope |
+| --- | --- | --- |
+| **Maximum document size** | 1 MiB (1,048,576 bytes) | Table documents |
+| **Maximum fields per object/document** | 1,024 fields | Objects and documents |
+| **Maximum nesting depth (documents)** | 16 levels | Stored table documents |
+| **Maximum nesting depth (values)** | 64 levels | Function arguments and return values |
+| **Maximum array elements** | 8,192 elements per array | Document fields and returned query arrays |
+| **Maximum top-level field name / identifier length** | 64 characters | Top-level document field names, table names, index names |
+| **Maximum nested field name length** | 1,024 characters | Nested object property names |
 
-**🔍 Note on Field Name vs Identifier Length**:
-
-The docs say 64 characters for field names, but source code shows **1,024 characters**
-for field names (`MAX_FIELD_NAME_LENGTH`) vs **64 characters** for identifiers like
-table names (`MAX_IDENTIFIER_LEN`). These are different limits.
-
-**Key Constraints**:
+**Key constraints:**
 
 - Field names must be nonempty and cannot start with `$` or `_` (reserved for system
-  fields)
+  fields).
+- Only plain old JavaScript objects are supported (no custom prototypes).
+- Strings are stored as UTF-8 and must be valid Unicode sequences.
+- System fields (`_id`, `_creationTime`) are automatically added and count toward
+  limits.
+- These limits are hard-coded in the value serialization layer and cannot be changed via
+  plan upgrades or environment variables.
 
-- Only “plain old JavaScript objects” are supported (no custom prototypes)
+**Note on the 8,192 array element limit:** This cap applies to both:
 
-- Strings are stored as UTF-8 and must be valid Unicode sequences
+1. Arrays stored **within** documents (e.g., `tags: string[]`).
+2. Arrays **returned** by query functions (the result set itself—queries returning more
+   than 8,192 documents fail even if total data size is under 16 MiB).
 
-- System fields (`_id`, `_creationTime`) are automatically added and count toward limits
-
-- **These limits are hard-coded** and cannot be changed via configuration—modifying them
-  requires code changes to the value serialization layer
-
-**Common Causes of Issues**:
-
-- Storing large text fields (e.g., LLM conversation content, full API responses) in
-  documents used for listing/counting
-
-- Deeply nested object structures from external APIs
-
-- Large arrays of embedded objects
-
-- **Returning large query result arrays** - Queries that return >8,192 documents will
-  fail even if total data size is under 8 MiB
-
-**Note on 8,192 Array Element Limit**: This limit applies to:
-
-1. Arrays **within** documents (e.g., `tags: string[]`)
-
-2. Arrays **returned** by query functions (the result set itself)
-
-For query results, set explicit limits <8,000 to account for overhead:
+For bounded query results, leave headroom under 8,192:
 
 ```typescript
 // SAFE: Explicit limit under 8,192 with margin
 const events = await ctx.db.query('events').take(8000);
 
-// DANGEROUS: Could return >8,192 results
+// DANGEROUS: Could exceed 8,192 elements or 16 MiB read limit
 const events = await ctx.db.query('events').collect();
 ```
 
-**Sources**:
+**Source:** [Convex Production Limits](https://docs.convex.dev/production/state/limits)
 
-- [Convex Limits - Document Size](https://docs.convex.dev/production/state/limits)
+### 3. Deployment Classes, Concurrency, and Execution Limits
 
-### 3. Concurrency and Execution Limits
+Convex Cloud organizes deployments into four classes (**S16**, **S256**, **D1024**, and
+**D2048**), where **S** denotes serverless (shared infrastructure) and **D** denotes
+dedicated database hardware.
+The number indicates concurrent query capacity.
 
-**Concurrent Execution Limits** ✅ 🔄 🛠️:
+**Deployment classes and concurrent execution limits:**
 
-| Resource Type | Default (Code) | Source Location | Status |
-| --- | --- | --- | --- |
-| **Queries** | 16 concurrent | `crates/common/src/knobs.rs:768-773` | ✅ 🔄 🛠️ |
-| **Mutations** | 16 concurrent | `crates/common/src/knobs.rs:781-786` | ✅ 🔄 🛠️ |
-| **V8 Actions** | 16 concurrent | `crates/common/src/knobs.rs:802-807` | ✅ 🔄 🛠️ |
-| **Node Actions** | 16 concurrent | `crates/common/src/knobs.rs:818-823` | ✅ 🔄 🛠️ |
-| **HTTP Actions** | 16 concurrent | `crates/common/src/knobs.rs:832-841` | ✅ 🔄 🛠️ |
-| **Scheduled Job Parallelism** | 10 concurrent | `crates/common/src/knobs.rs:281-282` | ✅ 🔄 🛠️ |
+| Capability / Limit | S16 | S256 | D1024 | D2048 |
+| --- | --- | --- | --- | --- |
+| **Plan availability** | Free, Starter, Business, Enterprise | Professional, Business, Enterprise | Business, Enterprise | Business, Enterprise |
+| **Concurrent queries** | 16 | 256 | 1,024 | 2,048 |
+| **Concurrent mutations** | 16 | 256 | 512 | 1,024 |
+| **Concurrent Convex Runtime & HTTP actions** | 64 | 512 | 1,024 | 2,048 |
+| **Concurrent Node.js actions** | 64 | 256 | 1,024 | 2,048 |
+| **Concurrent scheduled jobs** | 8 | 256 | 512 | 1,024 |
+| **Concurrent client sessions** | 1,000 | 10,000 | 100,000 | 200,000 |
+| **Max dataset size** | 1 TB | 1 TB | 4 TB | 8 TB |
 
-**🔍 Note on Concurrency Defaults**:
+*Limits on dedicated classes (`D1024`/`D2048`) can be increased on a case-by-case basis
+for Business and Enterprise customers.*
 
-The source code base constant `DEFAULT_APPLICATION_MAX_FUNCTION_CONCURRENCY` is **16**
-for all function types.
-Convex Cloud overrides these via a “big brain” service for Professional plan customers.
-Current Pro limits (verified January 2026): 256+ queries/mutations, 256+ V8/Node
-actions, 128+ HTTP actions.
-Starter plan uses code defaults (16 except 64 for actions).
-
-**🛠️ Self-Hosted Configuration**:
+**Self-hosted concurrency configuration:**
 
 ```bash
 export APPLICATION_MAX_CONCURRENT_QUERIES=64
@@ -261,946 +156,643 @@ export APPLICATION_MAX_CONCURRENT_HTTP_ACTIONS=64
 export SCHEDULED_JOB_EXECUTION_PARALLELISM=20
 ```
 
-*Note: Professional plan limits (256, 1000, etc.)
-are enforced by Convex Cloud’s “big brain” service, not by these code defaults.*
+**Execution time limits (hard limits):**
 
-**Execution Time Limits** ✅ 🔒 🛠️:
+| Function Type | Timeout | Notes |
+| --- | --- | --- |
+| **Query / Mutation (JS execution)** | 1 second | Hard user execution timeout |
+| **Convex Runtime (V8) Action** | 30 minutes | Default runtime (no `"use node";`) |
+| **Node.js Runtime Action** | 10 minutes (600 s) | Files with `"use node";` directive |
+| **HTTP Action upload POST** | 2 minutes | File upload POST requests |
 
-| Limit | Value | Source Location | Status |
-| --- | --- | --- | --- |
-| **Query/Mutation user timeout** | 1 second | `crates/common/src/knobs.rs:692-693` | ✅ 🔒 🛠️ |
-| **Query/Mutation system timeout** | 15 seconds | `crates/common/src/knobs.rs:703-704` | ✅ 🔒 🛠️ |
-| **Action timeout** | 10 minutes (600s) | `crates/common/src/knobs.rs:119-120` | ✅ 🔒 🛠️ |
-| **V8 action system timeout** | 5 minutes (300s) | `crates/common/src/knobs.rs:745-746` | ✅ 🔒 🛠️ |
+**HTTP action limits:**
 
-**Scheduled Functions** ✅ 🔒 🛠️:
+| Limit | Value | Notes |
+| --- | --- | --- |
+| **Request body size** | 20 MiB | Hard limit |
+| **Response body size** | 100 MiB | Streaming supported |
+| **Concurrent I/O operations** | 1,000 | e.g., concurrent `fetch()` calls per action |
+| **Upload POST timeout** | 2 minutes | File upload endpoints |
 
-| Limit | Value | Source Location | Status |
-| --- | --- | --- | --- |
-| **Max scheduled per mutation** | 1,000 | `crates/common/src/knobs.rs:254-255` | ✅ 🔒 🛠️ |
-| **Total scheduled args** | 16 MiB | `crates/common/src/knobs.rs:269-275` | ✅ 🔒 🛠️ 🔍 |
+**Scheduled functions (hard limits):**
 
-**🔍 Note**: The source code default for scheduled args is **16 MiB**, not 8 MiB as
-sometimes documented.
-Variable: `TRANSACTION_MAX_SCHEDULED_TOTAL_ARGUMENT_SIZE_BYTES`
+| Limit | Value | Notes |
+| --- | --- | --- |
+| **Max scheduled per mutation** | 1,000 | Functions scheduled in a single mutation |
+| **Max argument size per scheduled function** | 4 MiB | Per individual scheduled call |
+| **Total scheduled argument size per mutation** | 16 MiB | Combined across all scheduled calls in one mutation |
+| **Max outstanding scheduled functions** | 1,000,000 | Pending scheduled jobs per deployment |
 
-**Key Constraints**:
+**Handling long-running action work:**
 
-- Professional customers can request higher Node action concurrency (>1,000) if needed
+For batch jobs that may exceed the 10-minute Node.js timeout (or 30-minute Convex
+Runtime timeout):
 
-- Concurrency limits are per-deployment
+1. **Resumable checkpoint pattern:** Persist a cursor in a database table
+   (`{ operation, lastCursor, completed }`), process one batch per action invocation,
+   and schedule the next batch via `ctx.scheduler.runAfter(0, ...)`.
+2. **Sampling strategy:** For statistical audits or smoke validations, process a bounded
+   subset and label the result as sampled.
+3. **Reduce round-trips:** Batch reads and writes inside each query/mutation instead of
+   issuing per-item `ctx.runQuery` / `ctx.runMutation` calls.
 
-- Execution time limits cannot be increased
-
-**Common Issues**:
-
-- Dashboard queries that scan large datasets monopolizing query slots
-
-- Long-running data processing in queries/mutations instead of actions
-
-- Recursive scheduling hitting the 1,000 function limit
-
-**Sources**:
-
-- [Convex Limits - Concurrency](https://docs.convex.dev/production/state/limits)
-
-**Important Notes on Action Timeouts**:
-
-Actions have a hard 10-minute (600-second) timeout that cannot be extended.
-For operations that may exceed this limit:
-
-1. **Sampling Strategy**: Process a representative subset of data instead of the entire
-   dataset
-
-   - Example: Validate first 100,000 records instead of all records
-
-   - Mark results as “sampled” to indicate incomplete coverage
-
-2. **Resumable Pattern**: Store progress in a database table and resume from last
-   checkpoint
-
-   - Use a state table to track:
-     `{ operation: string, lastCursor: string, completed: boolean }`
-
-   - Each action invocation processes a batch and updates the state
-
-   - Trigger next batch via scheduled function or manual invocation
-
-3. **Scheduled Functions**: Break large operations into smaller cron jobs
-
-   - Schedule multiple functions to run sequentially
-
-   - Each function processes a manageable chunk within timeout
-
-4. **Optimize Efficiency**: Reduce round-trips and increase batch sizes
-
-   - Use larger `numItems` in pagination (up to database limits)
-
-   - Batch multiple operations within single queries/mutations
-
-   - Minimize logging and console output
+**Source:** [Convex Production Limits](https://docs.convex.dev/production/state/limits)
 
 ### 3.1 Logging Limits
 
-**Limit** ✅ 🔒 🔍: 256 log lines per function execution
+**Limit:** 256 log lines per function execution (applies to queries, mutations, actions,
+and HTTP actions). Excess log lines are silently truncated with no error thrown.
 
-**Source Code Verification**: `MAX_LOG_LINES: usize = 256` in
-`crates/isolate/src/environment/helpers/mod.rs:29`
+**Workarounds:**
 
-This limit is not documented in official Convex docs but is verified in source code.
-
-**Applies To**: All function types (queries, mutations, actions, HTTP actions)
-
-**Error Manifestation**: Logs are silently truncated after 256 lines; no error is thrown
-
-**Common Causes**:
-
-- Verbose progress logging in long-running operations (e.g., logging every page during
-  pagination)
-
-- Debug logging in loops that process many items
-
-- Excessive error logging when retrying operations
-
-**Workarounds**:
-
-1. **Log Strategically**: Only log major milestones, not every iteration
-   ```typescript
-   // Bad: Logs 1000+ times for large datasets
-   for (let i = 0; i < items.length; i++) {
-     console.log(`Processing item ${i}`);
-   }
-
-   // Good: Logs ~10 times for same dataset
-   for (let i = 0; i < items.length; i++) {
-     if (i % 100 === 0) {
-       console.log(`Progress: ${i}/${items.length} items processed`);
-     }
-   }
-   ```
-
-2. **Use Log Levels**: Reserve `console.log` for important milestones, use structured
-   logging for details
-
-3. **External Logging**: For detailed trace logging, send events to external logging
-   services (Datadog, Sentry, etc.)
-
-4. **Return Data Instead**: For validation/analysis, return results in function return
-   value instead of logging
-
-**Best Practice for Long-Running Actions**:
-
-- Log start, completion, and every N iterations (where N × iterations < 256)
-
-- Example: For 1000+ pages, log every 100 pages = ~10 logs total
-
-- Always log final summary with totals
-
-**Sources**:
-
-- Production experience and testing (limit not explicitly documented in official docs)
-
-### 3.2 Action Memory Limits
-
-**Limits (per action invocation)** ✅ 🔄 🛠️:
-
-| Runtime | Memory Limit | Source Location | Cold Start | Status |
-| --- | --- | --- | --- | --- |
-| **Convex Runtime** (default) | 64 MB | `crates/common/src/knobs.rs:849-850` | Faster (no cold start) | ✅ 🔄 🛠️ |
-| **Node.js Runtime (static)** | 512 MB | `crates/common/src/knobs.rs:1119-1120` | Slower (cold start possible) | ✅ 🔄 🛠️ |
-| **Node.js Runtime (dynamic)** | 4,096 MB | `crates/common/src/knobs.rs:1130-1131` | Build/analyze only | ✅ 🔄 🛠️ |
-
-**🛠️ Self-Hosted Configuration**:
-
-For self-hosted deployments, memory limits can be adjusted via environment variables:
-
-```bash
-export ISOLATE_MAX_USER_HEAP_SIZE=134217728        # 128 MB for V8 (default 64 MB)
-export ISOLATE_MAX_HEAP_EXTRA_SIZE=67108864        # 64 MB extra (default 32 MB)
-export AWS_STATIC_LAMBDA_MEMORY_LIMIT_MB=1024     # 1 GB for Node.js (default 512 MB)
-```
-
-**Key Constraints**:
-
-- **Default runtime is Convex Runtime** with 64 MB limit—actions without `"use node";`
-  directive run here
-
-- **Node.js runtime requires explicit opt-in** via `"use node";` directive at file top
-
-- **Node.js actions have lower argument size limit**: 5 MiB instead of 8 MiB
-
-- **Node.js versions supported**: 20 and 22 (configurable in `convex.json`)
-
-- **File-level directive**: The `"use node";` directive applies to the entire file—you
-  cannot mix runtimes in a single file
-
-- **No queries/mutations in Node.js files**: Files with `"use node";` can only contain
-  actions, not queries or mutations
-
-**Error Manifestation**:
-`"JavaScript execution ran out of memory (maximum memory usage: 64 MB)"` for Convex
-runtime, similar for Node.js at 512 MB
-
-**Common Causes**:
-
-- Processing large API responses or JSON payloads in memory
-
-- Building large data structures for LLM context
-
-- Parsing or transforming large documents
-
-- Memory leaks from accumulating data in loops
-
-**Workaround**: Add `"use node";` directive to switch from 64 MB to 512 MB limit:
+- Log start, completion, and periodic milestones (e.g., every 100 items or pages) rather
+  than every loop iteration.
+- Return summary metrics in the function’s return value instead of logging every record.
+- Use Convex log streaming (Professional+) or an external telemetry sink for high-volume
+  traces.
 
 ```typescript
-"use node";
+// BAD: Logs 1,000+ times and silently truncates after line 256
+for (let i = 0; i < items.length; i++) {
+  console.log(`Processing item ${i}`);
+}
 
-import { internalAction } from "./_generated/server";
+// GOOD: Logs ~10 milestone lines for 1,000 items
+for (let i = 0; i < items.length; i++) {
+  if (i % 100 === 0) {
+    console.log(`Progress: ${i}/${items.length} items processed`);
+  }
+}
+```
+
+### 3.2 Action Runtimes and Memory Limits
+
+**Runtime comparison:**
+
+| Aspect | Convex Runtime (default) | Node.js Runtime (`"use node";`) |
+| --- | --- | --- |
+| **Memory limit** | 64 MiB | 512 MiB default; configurable to 2,048 MiB |
+| **Execution timeout** | 30 minutes | 10 minutes (600 s) |
+| **Max argument size** | 16 MiB | 5 MiB |
+| **Max return value size** | 16 MiB | 16 MiB |
+| **Cold starts** | None (V8 isolate) | Possible |
+| **Supported Node.js versions** | N/A | Node.js 22, 24 (default), and 26 |
+| **NPM packages** | Web-standard / `fetch`-based | Full Node.js ecosystem |
+
+**Configuring Node.js version and memory in `convex.json`:**
+
+```json
+{
+  "node": {
+    "nodeVersion": "24",
+    "defaultMemoryMb": 2048
+  }
+}
+```
+
+*Note: `node.defaultMemoryMb` accepts `512` (default) or `2048` (Beta); Node.js actions
+bill at the configured memory size.*
+
+**Self-hosted memory configuration:**
+
+```bash
+export ISOLATE_MAX_USER_HEAP_SIZE=134217728      # 128 MiB for V8 (default 64 MiB)
+export ISOLATE_MAX_HEAP_EXTRA_SIZE=67108864      # 64 MiB extra
+export AWS_STATIC_LAMBDA_MEMORY_LIMIT_MB=1024    # 1 GiB for Node.js (default 512 MiB)
+```
+
+**Key constraints:**
+
+- The `"use node";` directive applies to the **entire file**—you cannot mix runtimes in
+  one file, and `"use node";` files may only contain actions (no queries or mutations).
+- Start with the default Convex Runtime (faster startup, 30-minute timeout, 16 MiB
+  args). Switch to `"use node";` only when you need >64 MiB memory or Node.js-only
+  packages/APIs.
+
+```typescript
+'use node';
+
+import { v } from 'convex/values';
+import { internalAction } from './_generated/server';
 
 export const memoryIntensiveAction = internalAction({
-  handler: async (ctx, args) => {
-    // Now has 512 MB memory limit instead of 64 MB
-    const largeData = await fetchLargePayload();
-    return processData(largeData);
+  args: { sourceUrl: v.string() },
+  returns: v.number(),
+  handler: async (_ctx, args) => {
+    // Runs with 512 MiB (or 2,048 MiB via convex.json node.defaultMemoryMb)
+    const response = await fetch(args.sourceUrl);
+    const payload = await response.text();
+    return payload.length;
   },
 });
 ```
 
-**Trade-offs of Node.js Runtime**:
+To request custom limits on Business/Enterprise plans, contact Convex support via the
+dashboard or support@convex.dev.
 
-| Aspect | Convex Runtime | Node.js Runtime |
-| --- | --- | --- |
-| Memory | 64 MB | 512 MB |
-| Cold starts | None | Possible |
-| Argument size | 8 MiB | 5 MiB |
-| NPM packages | Limited (fetch-based) | Full Node.js ecosystem |
-| Performance | Faster startup | Slower startup |
+**Sources:** [Convex Runtimes](https://docs.convex.dev/functions/runtimes),
+[Convex Actions](https://docs.convex.dev/functions/actions),
+[Convex Production Limits](https://docs.convex.dev/production/state/limits)
 
-**Best Practice**: Start with Convex runtime (default) for simple actions.
-Switch to Node.js runtime only when you need:
+### 4. Plans, Storage, and Bandwidth/Egress Pricing
 
-- More than 64 MB memory
+*Pricing and quotas change periodically.
+Always verify current rates at [Convex Pricing](https://www.convex.dev/pricing).
+Deployments outside US East may carry a regional usage multiplier (e.g., 1.3×).*
 
-- Node.js-specific NPM packages
+**Plans and team limits:**
 
-- Node.js APIs not available in Convex runtime
+| Plan | Base Price | Developer Seats | Deployment Classes |
+| --- | --- | --- | --- |
+| **Free / Starter** | \$0/month + usage | 1–6 developers | `S16` |
+| **Professional** | \$25/developer/month | Up to 20 developers | `S256` |
+| **Business** | \$2,500/month minimum | Custom | `S16`, `S256`, `D1024`, `D2048` |
+| **Enterprise** | Custom (\$2,500+/month minimum) | Custom (SSO/SAML, custom MSA) | `S16`, `S256`, `D1024`, `D2048` |
 
-**Limit Configurability**:
+**Database storage, database I/O, and data egress:**
 
-These memory limits are **hard limits by default** but can be increased for Professional
-plan customers on a case-by-case basis:
+| Resource | Free / Starter | Professional | Business / Enterprise |
+| --- | --- | --- | --- |
+| **Database storage** | 0.5 GB included (\$0.22/GB overage on Starter) | 50 GB included (\$0.20/GB overage) | 50 GB+ included (\$0.20/GB serverless; \$0.45/GB dedicated) |
+| **Database I/O (bandwidth)** | 1 GB/mo included (\$0.22/GB overage) | 50 GB/mo included (\$0.20/GB overage) | \$0.20/GB serverless; \$0.15/GB dedicated |
+| **Data egress (files & backups)** | 1 GB/mo included (\$0.132/GB overage) | 50 GB/mo included (\$0.12/GB overage) | \$0.12/GB |
 
-| Plan | Default Limits | Can Request Increase? |
-| --- | --- | --- |
-| **Starter** (Free) | 64 MB / 512 MB | No |
-| **Professional** ($25/member/mo) | 64 MB / 512 MB | Yes, contact support |
-| **Enterprise** (coming soon) | TBD | Likely customizable |
+**Key constraints:**
 
-To request a limit increase, Professional customers can send a support message through
-the Convex dashboard or email mailto:support@convex.dev.
-Per the docs: “Limits can be lifted for Professional plan customers on a case-by-case
-basis … Usually this is only needed if your product has highly bursty traffic.”
+- Database storage includes all tables **and indexes** (each index stores an additional
+  copy of indexed entries).
+- Database I/O counts bytes transferred between functions and the database; data egress
+  counts bytes transferred out of Convex (serving user files, accessing files in
+  functions, generating/restoring backups).
 
-**Sources**:
-
-- [Convex Runtimes](https://docs.convex.dev/functions/runtimes)—Runtime comparison and
-  `"use node";` directive
-
-- [Convex Actions](https://docs.convex.dev/functions/actions)—Action limits and runtime
-  selection
-
-- [Convex Limits](https://docs.convex.dev/production/state/limits)—Official limits
-  documentation
-
-- [Convex Contact](https://docs.convex.dev/production/contact)—Support contact for limit
-  increases (support@convex.dev)
-
-### 4. Storage and Bandwidth Quotas
-
-*Note: Storage quotas and pricing change periodically.
-Verify current values at [Convex Pricing](https://www.convex.dev/pricing).*
-
-**Database Storage** ✅ 🔄:
-
-| Plan | Included Storage | Bandwidth/Month | Overage | Status |
-| --- | --- | --- | --- | --- |
-| **Starter** | 0.5 GB | 1 GB/month | $0.22/GB | ✅ 🔄 |
-| **Professional** | 50 GB | 50 GB/month | $0.20/GB | ✅ 🔄 |
-
-*Verified January 2026 from official pricing page.*
-
-**File Storage** ✅ 🔄:
-
-| Plan | Included Storage | Bandwidth/Month | Overage (storage/bandwidth) | Status |
-| --- | --- | --- | --- | --- |
-| **Starter** | 1 GB | 1 GB/month | $0.03/GB / $0.33/GB | ✅ 🔄 |
-| **Professional** | 100 GB | 50 GB/month | $0.03/GB / $0.30/GB | ✅ 🔄 |
-
-**Key Constraints**:
-
-- Database storage includes all tables **and indexes** (indexes are not free)
-
-- Bandwidth includes data transfer for queries, mutations, and file downloads
-
-- Backups consume file storage bandwidth
-
-**Common Issues**:
-
-- Underestimating index storage overhead (especially on large tables)
-
-- Retaining historical data indefinitely without archival strategy
-
-- High-frequency queries on large result sets consuming bandwidth
-
-**Sources**:
-
-- [Convex Limits - Storage](https://docs.convex.dev/production/state/limits)
+**Sources:** [Convex Pricing](https://www.convex.dev/pricing),
+[Convex Production Limits](https://docs.convex.dev/production/state/limits)
 
 ### 5. Index and Schema Limits
 
-**Index Limits (per table)** ✅ 🔒:
+**Index and schema limits (hard limits):**
 
-| Limit | Documented | Source Code | Source Location | Status |
-| --- | --- | --- | --- | --- |
-| **Maximum indexes per table** | 32 | **64** | `crates/common/src/schemas/mod.rs:64` | ✅ 🔒 🔍 |
-| **Maximum fields per index** | 16 | 16 | `crates/common/src/bootstrap_model/index/mod.rs:42` | ✅ 🔒 |
-| **Maximum index name length** | 64 chars | 64 chars | `crates/sync_types/src/identifier.rs:10` | ✅ 🔒 |
+| Limit | Value | Notes |
+| --- | --- | --- |
+| **Maximum database indexes per table** | 32 | Total across index types up to 64 in OSS backend defaults |
+| **Maximum fields per index** | 16 | Queried in definition order |
+| **Maximum index name length** | 64 characters | Identifier length limit |
+| **Maximum tables per deployment** | 10,000 | Per deployment |
+| **Maximum user modules** | 4,096 | Configurable in self-hosted deployments |
 
-**🔍 Index Count Discrepancy**:
+**Full-text search indexes:**
 
-The source code constant `MAX_INDEXES_PER_TABLE` is **64**, not 32 as documented.
-This is the total across all index types (database indexes, text indexes, and vector
-indexes).
+| Limit | Value |
+| --- | --- |
+| **Maximum full-text indexes per table** | 4 |
+| **Maximum filter fields per full-text index** | 16 |
+| **Maximum results per query** | 1,024 |
 
-**Schema Limits (per deployment)** ✅ 🔒:
+**Vector search indexes:**
 
-| Limit | Value | Source Location | Status |
-| --- | --- | --- | --- |
-| **Maximum tables** | 10,000 | `crates/database/src/bootstrap_model/table.rs:62` | ✅ 🔒 |
-| **Maximum user modules** | 4,096 | `crates/common/src/knobs.rs:1329-1330` | ✅ 🔒 🛠️ |
+| Limit | Value |
+| --- | --- |
+| **Maximum vector indexes per table** | 4 |
+| **Maximum filter fields per vector index** | 16 |
+| **Maximum vector dimensions** | 4,096 |
+| **Maximum results per query** | 256 (default 10) |
 
-**Full-Text Search Indexes** ✅ 🔒:
+**Key constraints:**
 
-| Limit | Value | Source Location | Status |
-| --- | --- | --- | --- |
-| **Maximum full-text indexes per table** | 4 | Docs (within 64 total) | ✅ 🔒 |
-| **Maximum filters per full-text index** | 16 | `crates/common/src/bootstrap_model/index/mod.rs:43` | ✅ 🔒 |
-| **Maximum results per query** | 1,024 | `crates/search/src/constants.rs:18` | ✅ 🔒 |
+- Index fields must be queried in the exact order they are defined.
+  Querying by `(field1, field2)` and `(field2, field1)` requires two separate indexes.
+- Indexes add write overhead on insert/update and count toward database storage quota.
 
-**Vector Search Indexes** ✅ 🔒:
+**Sources:**
+[Convex Production Limits](https://docs.convex.dev/production/state/limits),
+[Full Text Search](https://docs.convex.dev/search/text-search),
+[Vector Search](https://docs.convex.dev/search/vector-search)
 
-| Limit | Value | Source Location | Status |
-| --- | --- | --- | --- |
-| **Maximum vector indexes per table** | 4 | Docs (within 64 total) | ✅ 🔒 |
-| **Maximum filters per vector index** | 16 | `crates/common/src/bootstrap_model/index/mod.rs:44` | ✅ 🔒 |
-| **Maximum dimensions** | 4,096 | `crates/common/src/bootstrap_model/index/vector_index/dimensions.rs:6` | ✅ 🔒 |
-| **Maximum results per query** | 256 (default 10) | `crates/vector/src/lib.rs:64` | ✅ 🔒 |
-| **Maximum indexed documents** | 100,000 per vector index | Docs | ✅ 🔒 |
+### 6. Function, Code Bundle, and Environment Variable Limits
 
-**Key Constraints**:
+**Code bundle and payload limits (hard limits):**
 
-- Index fields must be queried in the same order they are defined
+| Limit | Value | Notes |
+| --- | --- | --- |
+| **Maximum deployment bundle size** | 230 MB | Combined bundled functions |
+| **Maximum argument size (Convex Runtime)** | 16 MiB | Queries, mutations, V8 actions |
+| **Maximum argument size (Node.js Action)** | 5 MiB | `"use node";` actions |
+| **Maximum return value size** | 16 MiB | All function types |
 
-- To query `field1` then `field2` AND `field2` then `field1`, you need two separate
-  indexes
+**Environment variable limits (hard limits):**
 
-- Indexes add overhead during document insertion
+| Limit | Value | Notes |
+| --- | --- | --- |
+| **Maximum environment variables** | 512 | Per deployment (configurable via `ENV_VAR_LIMIT` when self-hosted) |
+| **Maximum variable name length** | 256 characters | Per variable |
+| **Maximum variable value size** | 8 KiB | Per variable |
+| **Maximum total size of all env vars** | 512 KiB | Combined across deployment |
 
-- All index types (database, text, vector) share the 64 total indexes per table limit
-
-**Sources**:
-
-- [Convex Limits - Indexes](https://docs.convex.dev/production/state/limits)
-- Source: `crates/common/src/schemas/mod.rs`,
-  `crates/common/src/bootstrap_model/index/mod.rs`
-
-### 6. Function and Code Limits
-
-**Function Invocation Limits** ✅ 🔄:
-
-| Resource | Starter Plan | Professional Plan | Status |
-| --- | --- | --- | --- |
-| **Function Calls/Month** | 1,000,000 | 25,000,000 | ✅ 🔄 |
-| **Action Execution** | 20 GB-hours | 250 GB-hours | ✅ 🔄 |
-
-**Code and Argument Limits** ✅ 🔒:
-
-- **Maximum deployment code size**: 32 MiB ✅ (verified in official docs and
-  knobs.rs:1251,1467)
-
-- **Maximum argument size**: 8 MiB per function call ✅ (Convex Runtime); 5 MiB (Node.js)
-
-- **Maximum return value size**: 8 MiB per function call ✅
-
-**Team Limits** ✅ 🔄:
-
-- **Starter**: 1–6 developers ✅
-
-- **Professional**: Unlimited developers ($25/developer/month) ✅
-
-**Environment Variables** ✅ 🔒:
-
-| Limit | Documented | Source Code | Source Location | Status |
-| --- | --- | --- | --- | --- |
-| **Maximum environment variables** | 100 | **1,000** | `crates/common/src/knobs.rs:1537-1538` | ✅ 🔒 🔍 🛠️ |
-| **Maximum variable name length** | 40 chars | 40 chars | `crates/common/src/types/environment_variables.rs:66` | ✅ 🔒 |
-| **Maximum variable value length** | N/A | 8,192 bytes | `crates/common/src/types/environment_variables.rs:69` | ✅ 🔒 |
-
-**🔍 Env Var Count Discrepancy**:
-
-The source code default `ENV_VAR_LIMIT` is **1,000**, not 100 as documented.
-This is configurable via the `ENV_VAR_LIMIT` environment variable for self-hosted
-deployments.
-
-**Sources**:
-
-- [Convex Limits - Functions](https://docs.convex.dev/production/state/limits)
-- Source: `crates/common/src/knobs.rs:1537-1538`,
-  `crates/common/src/types/environment_variables.rs`
+**Source:** [Convex Production Limits](https://docs.convex.dev/production/state/limits)
 
 ### 7. Runtime Architecture and Isolation Model
 
-Understanding how Convex executes functions is critical for designing concurrent
-workloads like experiments running multiple agent threads.
+Understanding how Convex executes functions helps when designing high-concurrency
+workloads.
 
-#### 7.1 V8 Isolate Architecture ✅
+#### 7.1 V8 Isolate Execution Model
 
-Convex uses **V8 JavaScript isolates** rather than containerized serverless functions
-(like AWS Lambda). This provides:
+Convex runs queries, mutations, and default actions inside **V8 JavaScript isolates**
+hosted by a multi-tenant execution service rather than heavyweight containers:
 
-- **Fast cold starts**: ~10ms to spin up an isolate vs 500ms–10s for Lambda
-
-- **Low-latency database I/O**: No network hop between function and database
-
-- **Memory isolation**: Each isolate has completely isolated memory
-
-**Key constraint**: V8 has a limit of 128 threads per process, which led Convex to
-create the Funrun service for horizontal scaling (see below).
-
-**Sources**:
-
-- [How We Horizontally Scaled Function Execution](https://stack.convex.dev/horizontally-scaling-functions)
-
-- [How Convex Works](https://stack.convex.dev/how-convex-works)
-
-#### 7.2 Function Execution Model ✅
-
-**Per-invocation isolation**:
-
-| Aspect | Behavior | Status |
-| --- | --- | --- |
-| **Memory per invocation** | 64 MB (Convex Runtime) or 512 MB (Node.js) | ✅ |
-| **Isolate reuse** | Isolates reused only for same backend; contexts never reused between requests | ✅ |
-| **Security boundary** | Fresh isolate context per request for security | ✅ |
-
-**What this means for concurrent experiments**:
-
-When you run an experiment with multiple threads, each calling actions/mutations:
-
-1. **Each action invocation gets its own isolate context** with its own memory limit (64
-   MB or 512 MB depending on runtime)
-
-2. **Memory limits are per-invocation, not shared** - Thread A’s action using 50 MB
-   doesn’t reduce Thread B’s available memory
-
-3. **Isolates are pooled within the backend** - The scheduler picks an existing isolate
-   from the same backend when possible, otherwise creates new
-
-4. **Each `ctx.runAction()` call is a separate invocation** - Calling runAction creates
-   a new function invocation with its own memory quota
-
-#### 7.3 Funrun: Horizontal Scaling Service ✅
-
-Before Funrun (pre-March 2024):
-
-- Functions ran inside the backend process in V8 isolates
-
-- Limited to 128 concurrent threads per deployment
-
-- Scaling was constrained by V8’s threading model
-
-After Funrun (March 2024+):
-
-- Function execution is a separate multi-tenant service ("Funrun")
-
-- Backend sends function requests to any Funrun instance
-
-- Funrun executes, returns results to backend for conflict checking
-
-- **Professional customers can run 10x more concurrent functions**
-
-**Architecture diagram** (simplified):
+- **Fast startup:** ~10 ms isolate spin-up vs.
+  hundreds of milliseconds to seconds for container-based runtimes.
+- **Per-invocation isolation:** Each function invocation gets a fresh isolate context
+  with its own memory budget (64 MiB for Convex Runtime; 512 MiB or 2,048 MiB for
+  Node.js). Memory is **not** shared across concurrent invocations.
+- **Horizontal scaling:** On Convex Cloud, function execution scales horizontally across
+  multi-tenant isolate workers, while the deployment backend coordinates transactional
+  commits and conflict detection.
 
 ```
-┌──────────────┐     ┌──────────────┐     ┌──────────────┐
-│   Client     │────▶│   Backend    │────▶│   Funrun     │
-│  (your app)  │     │  (per-deploy)│     │ (multi-tenant)│
-└──────────────┘     └──────────────┘     └──────────────┘
-                            │                    │
-                            ▼                    ▼
-                     ┌──────────────┐     ┌──────────────┐
-                     │  Database    │     │ V8 Isolates  │
-                     │  (commits)   │     │ (execution)  │
-                     └──────────────┘     └──────────────┘
+┌──────────────┐     ┌──────────────┐     ┌─────────────────────┐
+│   Client     │────▶│   Backend    │────▶│ Execution Service   │
+│  (your app)  │     │ (per-deploy) │     │ (multi-tenant V8)   │
+└──────────────┘     └──────────────┘     └─────────────────────┘
+                            │                        │
+                            ▼                        ▼
+                     ┌──────────────┐     ┌─────────────────────┐
+                     │  Database    │     │ Isolated JS Context │
+                     │  (commits)   │     │ (per invocation)    │
+                     └──────────────┘     └─────────────────────┘
 ```
 
-**Sources**:
-
-- [How We Horizontally Scaled Function Execution](https://stack.convex.dev/horizontally-scaling-functions)
-
-#### 7.4 Local Development vs Cloud vs Self-Hosted ✅
+#### 7.2 Local Development vs. Cloud vs. Self-Hosted
 
 | Deployment Mode | Architecture | Memory Limits | Scaling |
 | --- | --- | --- | --- |
-| **Local (`npx convex dev`)** | Backend runs as subprocess, SQLite storage | Same 64/512 MB limits | Single process, V8 threading limits |
-| **Cloud (Convex Cloud)** | Funrun service, managed infrastructure | Same 64/512 MB limits | Horizontal scaling via Funrun |
-| **Self-Hosted** | Same OSS code as cloud, single machine by default | Same 64/512 MB limits | Single machine unless you modify Funrun |
+| **Local (`pnpm exec convex dev` / `bun run convex dev`)** | Local backend subprocess, SQLite storage | Same 64 MiB / 512 MiB+ limits | Single process |
+| **Convex Cloud** | Managed multi-tenant execution + dedicated/serverless DB | Same 64 MiB / 512–2,048 MiB limits | Scales by deployment class (`S16`–`D2048`) |
+| **Self-Hosted** | Open-source backend, single host by default | Configurable via env vars | Single machine unless customized |
 
-**Key insight**: Memory limits (64 MB / 512 MB) are enforced at the V8 isolate level, so
-they apply **identically** across all deployment modes.
-The difference is in concurrency scaling, not per-function memory.
+*(Follow `supply-chain-hardening` when invoking the CLI—use your package manager’s
+locked binary via `pnpm exec convex dev` or `bun run convex dev` instead of bare
+`npx`.)*
 
-**Local development specifics**:
+#### 7.3 Implications for Concurrent Workloads
 
-- Backend runs as subprocess of `npx convex dev`
+When running multiple concurrent workers that invoke actions and mutations in parallel:
 
-- Database stored locally (SQLite by default)
+1. **Per-invocation memory is independent:** Worker A using 50 MiB in a Convex Runtime
+   action does not reduce Worker B’s 64 MiB budget.
+2. **Concurrency slots depend on deployment class:** `S16` allows 64 concurrent actions
+   (16 queries/mutations), `S256` allows 512 Convex / 256 Node.js actions (256
+   queries/mutations), and `D1024`/`D2048` allow 1,024–2,048.
+3. **OCC conflicts are usually the real bottleneck:** Multiple concurrent workers
+   updating the same document trigger retry loops (see Pitfall 5).
+4. **Scheduled fan-out has its own cap:** Scheduling from one mutation is capped at
+   1,000 calls, 4 MiB per call, and 16 MiB total arguments per mutation.
 
-- Function calls don’t count against cloud quotas
-
-- Same isolation model, just running locally
-
-**Self-hosted specifics**:
-
-- Same open-source code as cloud service
-
-- By default, runs on single machine (no Funrun scaling)
-
-- Can be modified to scale horizontally
-
-**Sources**:
-
-- [Local Deployments for Development](https://docs.convex.dev/cli/local-deployments)
-
-- [Self-Hosting with Convex](https://stack.convex.dev/self-hosted-develop-and-deploy)
-
-- [Self-Hosting Documentation](https://docs.convex.dev/self-hosting)
-
-#### 7.5 Implications for Multi-Threaded Experiments 📝
-
-When running experiments with multiple concurrent agent threads:
-
-1. **Each action invocation is independent** - Memory limits apply per-action, not
-   shared across your experiment threads
-
-2. **Concurrency limits matter more than memory** - On Starter plan, you’re limited to
-   ~~64 concurrent actions; Professional gets ~~256+ with Funrun scaling
-
-3. **OCC conflicts are the bigger concern** - Multiple threads writing to the same
-   documents will cause retry loops (see Pitfall 5)
-
-4. **Scheduled functions have separate limits** - If you schedule many functions from
-   one mutation, you hit the 1,000 function / 8 MiB argument limit per mutation
-
-**Practical example**:
-
-Running 10 agent threads, each doing parallel actions:
-
-```
-Thread 1 ─▶ Action (64 MB isolate) ─▶ Query + Mutation
-Thread 2 ─▶ Action (64 MB isolate) ─▶ Query + Mutation
-...
-Thread 10 ─▶ Action (64 MB isolate) ─▶ Query + Mutation
-```
-
-Each thread’s action has its own 64 MB (or 512 MB if `"use node";`). They don’t share
-memory. But they do compete for:
-
-- Concurrency slots (Professional: 256 actions)
-
-- Database OCC (if writing same documents)
-
-- Function call quotas (monthly limit)
+**Sources:** [How Convex Works](https://stack.convex.dev/how-convex-works),
+[Local Deployments](https://docs.convex.dev/cli/local-deployments),
+[Self-Hosting Documentation](https://docs.convex.dev/self-hosting)
 
 * * *
 
 ## Function Calling Rules and Composition Patterns
 
-Understanding which Convex functions can call other functions is critical for designing
-correct architectures.
-Violating these rules leads to runtime errors or architectural issues.
+Violating Convex’s composition rules introduces unnecessary overhead, race conditions,
+or runtime errors. These rules align directly with `convex-rules`.
 
 ### Function Type Call Matrix
 
-| Caller Type | Can Call | Method | Use Case |
+| Caller Type | Callee Target | Method | Guidance |
 | --- | --- | --- | --- |
-| **Query** | Helper functions | Direct call | Extract shared read logic |
-| **Query** | Other queries | ❌ **NO** | No `ctx.runQuery` in queries |
-| **Query** | Mutations | ❌ **NO** | Queries are read-only |
-| **Mutation** | Helper functions | Direct call | Extract shared write logic |
-| **Mutation** | Other mutations | ❌ **NO** | No `ctx.runMutation` in mutations |
-| **Mutation** | Queries | ❌ **NO** | Use helper functions instead |
-| **Action** | Queries | Yes | `ctx.runQuery(internal.*)` |
-| **Action** | Mutations | Yes | `ctx.runMutation(internal.*)` |
-| **Action** | Other actions | Yes | `ctx.runAction(internal.*)` |
-| **Action** | Schedule functions | Yes | `ctx.scheduler.runAfter(...)` |
+| **Query** | Same-app read logic | Plain TS helper (`QueryCtx`) | Preferred; no extra validation or context overhead |
+| **Query** | Convex Component query | `ctx.runQuery(components.*)` | Required across Component boundaries |
+| **Query** | Same-app query | Avoid `ctx.runQuery` | Use a plain TS helper instead |
+| **Query** | Any mutation | Not allowed | Queries are read-only |
+| **Mutation** | Same-app read/write logic | Plain TS helper (`QueryCtx` / `MutationCtx`) | Preferred; keeps single-transaction efficiency |
+| **Mutation** | Convex Component query/mutation | `ctx.runQuery` / `ctx.runMutation` | Required across Component boundaries |
+| **Mutation** | Explicit sub-transaction | `ctx.runMutation(internal.*)` | Only when you need isolated rollback if callee throws |
+| **Action / HTTP Action** | Queries | `ctx.runQuery(internal.*)` | Each call is a separate read transaction |
+| **Action / HTTP Action** | Mutations | `ctx.runMutation(internal.*)` | Each call is a separate write transaction |
+| **Action** | Cross-runtime or Component action | `ctx.runAction(...)` | Only when crossing V8 ↔ Node.js or a Component boundary |
+| **Action** | Same-runtime action logic | Plain TS helper | Never nest `ctx.runAction` within the same runtime |
+| **Mutation / Action** | Background work | `ctx.scheduler.runAfter(...)` | Asynchronous scheduling |
 
 ### Key Principles
 
-1. **Queries and mutations cannot call other queries/mutations**
-
-   - They can only call helper functions that take their context as an argument
-
-   - This enforces single-transaction semantics
-
-2. **Actions are the orchestration layer**
-
-   - Actions coordinate between queries and mutations
-
-   - Multiple `runQuery`/`runMutation` calls execute in separate transactions
-
-3. **Transactional boundaries**
-
-   - Each query/mutation is one transaction
-
-   - Actions can compose multiple transactions
-
-   - No guarantees of consistency across action-orchestrated calls
-
-4. **Avoid nested action calls within the same runtime** ✅
-
-   - While `ctx.runAction()` is technically allowed, Convex officially recommends
-     against calling actions from actions **in the same runtime**
-
-   - Use `ctx.runAction()` **only** when crossing runtimes (V8 → Node.js)
-
-   - For same-runtime calls, extract shared code into plain TypeScript helper functions
-
-   - **Official guidance**
-     ([Convex Actions Docs](https://docs.convex.dev/functions/actions)):
-     > “If you want to call an action from another action that’s in the same runtime,
-     > which is the normal case, the best way to do this is to pull the code you want to
-     > call into a TypeScript helper function and call the helper instead.”
-
-   - **Observed behavior**: Nested same-runtime action calls can silently timeout at ~5
-     minutes (undocumented implementation detail)
+1. **Use plain TypeScript helpers within the same app’s queries and mutations:**
+   Although `ctx.runQuery` and `ctx.runMutation` exist on `QueryCtx`/`MutationCtx` (for
+   Convex Components and explicit sub-transactions), calling your own app’s functions
+   through them adds argument/return validation and isolated JS context overhead.
+2. **Use `ctx.runQuery` and `ctx.runMutation` for Components, sub-transactions, and
+   actions:** Components (`components.<name>.*`) isolate their own tables and must be
+   called via `ctx.runQuery` / `ctx.runMutation`. Inside a mutation, `ctx.runMutation`
+   runs in a sub-transaction whose writes roll back if it throws without aborting the
+   outer mutation (if caught).
+3. **Actions orchestrate across transactions:** Each `ctx.runQuery` or `ctx.runMutation`
+   from an action runs in its own transaction—there is no atomicity across separate
+   calls. Consolidate read-modify-write logic into a single mutation.
+4. **Never nest same-runtime `ctx.runAction` calls:** Use `ctx.runAction` only when
+   crossing runtimes (V8 ↔ Node.js) or calling a Component action.
+   Otherwise extract a plain TypeScript helper function.
 
 ### Pattern: Helper Functions for Shared Logic
 
-**Correct pattern for sharing logic within queries/mutations**:
-
 ```typescript
-// Helper function - takes context as parameter
+import { v } from 'convex/values';
+import { Id } from './_generated/dataModel';
+import { query, QueryCtx } from './_generated/server';
+
+// Helper function taking QueryCtx; uses a composite index and bounded `.take()`
 async function getCompletedRecords(ctx: QueryCtx, userId: Id<'users'>) {
   return await ctx.db
     .query('records')
-    .withIndex('by_user', q => q.eq('userId', userId))
-    .filter(q => q.eq(q.field('status'), 'completed'))
-    .collect();
+    .withIndex('by_user_and_status', (q) =>
+      q.eq('userId', userId).eq('status', 'completed'),
+    )
+    .take(100);
 }
 
-// Use helper in multiple queries
 export const getUserStats = query({
-  handler: async (ctx, { userId }) => {
-    const records = await getCompletedRecords(ctx, userId); // Helper call
+  args: { userId: v.id('users') },
+  returns: v.object({ totalRecords: v.number() }),
+  handler: async (ctx, args) => {
+    const records = await getCompletedRecords(ctx, args.userId);
     return { totalRecords: records.length };
   },
 });
 
 export const getUserHistory = query({
-  handler: async (ctx, { userId }) => {
-    const records = await getCompletedRecords(ctx, userId); // Reuse helper
-    return records.map(r => ({ id: r._id, date: r.createdAt }));
+  args: { userId: v.id('users') },
+  returns: v.array(v.object({ id: v.id('records'), date: v.number() })),
+  handler: async (ctx, args) => {
+    const records = await getCompletedRecords(ctx, args.userId);
+    return records.map((r) => ({ id: r._id, date: r._creationTime }));
   },
 });
 ```
 
 ### Pattern: Actions Orchestrating Queries and Mutations
 
-**Correct pattern for composing operations across transactions**:
-
 ```typescript
-// Action orchestrates query + mutation
-export const processData = internalAction({
-  handler: async (ctx, { recordId }) => {
-    // 1. Read data (separate transaction)
-    const data = await ctx.runQuery(internal.data.getData, { recordId });
+import { v } from 'convex/values';
+import { internal } from './_generated/api';
+import { internalAction } from './_generated/server';
 
-    // 2. Process data (JavaScript, no transaction)
+export const processData = internalAction({
+  args: { recordId: v.id('records') },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    // 1. Read data (separate transaction)
+    const data = await ctx.runQuery(internal.data.getData, {
+      recordId: args.recordId,
+    });
+
+    // 2. External I/O or heavy compute (outside any DB transaction)
     const processed = transform(data);
 
     // 3. Write results (separate transaction)
     await ctx.runMutation(internal.data.updateStats, {
-      recordId,
+      recordId: args.recordId,
       stats: processed,
     });
+    return null;
   },
 });
 ```
 
-**Important**: The query and mutation above are **not atomic**. Another mutation could
-modify data between the query and mutation calls.
+**Important:** Steps 1 and 3 above are **not atomic**. Another mutation can modify the
+record between the query and mutation calls.
 
-### Pattern: Atomic Operations in Single Mutations
-
-**When you need atomicity, consolidate into one mutation**:
+### Pattern: Atomic Operations in a Single Mutation
 
 ```typescript
-// WRONG: Action with race condition
-export const incrementCounter = internalAction({
-  handler: async (ctx, { counterId }) => {
-    const counter = await ctx.runQuery(internal.getCounter, { counterId });
-    await ctx.runMutation(internal.updateCounter, {
-      counterId,
-      value: counter.value + 1  // Race condition!
+// WRONG: Action with race condition between read and write
+export const incrementCounterUnsafe = internalAction({
+  args: { counterId: v.id('counters') },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const counter = await ctx.runQuery(internal.counters.getCounter, {
+      counterId: args.counterId,
     });
+    await ctx.runMutation(internal.counters.updateCounter, {
+      counterId: args.counterId,
+      value: counter.value + 1, // Race condition!
+    });
+    return null;
   },
 });
 
-// CORRECT: Single atomic mutation
+// CORRECT: Single atomic mutation with 2-argument ctx.db.* calls
 export const incrementCounter = mutation({
   args: { counterId: v.id('counters') },
-  handler: async (ctx, { counterId }) => {
-    const counter = await ctx.db.get(counterId);
-    if (!counter) throw new Error('Counter not found');
-
-    await ctx.db.patch(counterId, {
-      value: counter.value + 1, // Atomic - no race condition
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const counter = await ctx.db.get('counters', args.counterId);
+    if (!counter) {
+      throw new Error('Counter not found');
+    }
+    await ctx.db.patch('counters', args.counterId, {
+      value: counter.value + 1,
     });
+    return null;
   },
 });
 ```
 
-### Sources
-
-- [Convex Functions Documentation](https://docs.convex.dev/functions)
-
-- [Actions Documentation](https://docs.convex.dev/functions/actions)
-
-- [Query Functions](https://docs.convex.dev/functions/query-functions)
-
-- [Mutation Functions](https://docs.convex.dev/functions/mutation-functions)
+**Sources:** [Convex Functions](https://docs.convex.dev/functions),
+[Actions](https://docs.convex.dev/functions/actions),
+[Queries](https://docs.convex.dev/functions/query-functions),
+[Mutations](https://docs.convex.dev/functions/mutation-functions)
 
 * * *
 
 ## Common Pitfalls and Workarounds
 
-This section catalogs frequent issues encountered when building applications on Convex,
-along with proven mitigation strategies.
+### Pitfall 1: Exceeding the 16 MiB Read Limit with `.collect()`
 
-### Pitfall 1: Exceeding 8 MiB Read Limit with `.collect()`
+**Symptom:** Runtime error `"transaction exceeded resource limits"` when querying tables
+with many or large documents.
 
-**Symptom**: Runtime error `"transaction exceeded resource limits"` when querying tables
-with many documents or large documents.
-
-**Root Cause**: Using `.collect()` on queries that return large result sets.
-Since Convex reads entire documents (no field projection), even seemingly small document
-counts can exceed 8 MiB if individual documents are large.
-
-**Example Scenario**:
+**Root cause:** Using `.collect()` on queries that grow without bound.
+Because Convex reads entire documents (no field projection), even moderate document
+counts exceed 16 MiB if individual documents are large.
 
 ```typescript
-// DANGEROUS: Will fail if events table is large
+// DANGEROUS: Fails as the events table grows
 const allEvents = await ctx.db.query('events').collect();
 ```
 
-**Workarounds**:
+**Workarounds:**
 
-1. **Use `.take(n)` for fixed limits**:
+1. **Use `.take(n)` for fixed limits:**
 
    ```typescript
-   // Safe: Only reads first 100 documents
-   const recentEvents = await ctx.db
-     .query('events')
-     .order('desc')
-     .take(100);
+   const recentEvents = await ctx.db.query('events').order('desc').take(100);
    ```
 
-2. **Use `.paginate(paginationOpts)` for cursor-based pagination**:
+2. **Use `.paginate(paginationOpts)` for cursor-based pagination:**
 
    ```typescript
+   import { paginationOptsValidator, paginationResultValidator } from 'convex/server';
+   import { v } from 'convex/values';
+   import { query } from './_generated/server';
+
+   const eventValidator = v.object({
+     _id: v.id('events'),
+     _creationTime: v.number(),
+     eventType: v.string(),
+   });
+
    export const listEvents = query({
      args: { paginationOpts: paginationOptsValidator },
+     returns: paginationResultValidator(eventValidator),
      handler: async (ctx, args) => {
-       return await ctx.db
-         .query('events')
-         .order('desc')
-         .paginate(args.paginationOpts);
+       return await ctx.db.query('events').order('desc').paginate(args.paginationOpts);
      },
    });
    ```
 
-3. **Use head+1 pattern for “N+” labels**:
+3. **Use the `limit + 1` pattern for “N+” UI badges:**
+
    ```typescript
    const events = await ctx.db.query('events').take(limit + 1);
    const hasMore = events.length > limit;
    const displayLabel = hasMore ? `${limit}+` : `${events.length}`;
    ```
 
-**Best Practice**: Never use `.collect()` on tables that can grow unbounded.
-Always use `.take()` or `.paginate()`.
-
-**Sources**:
-
-- [Pagination Guide](https://docs.convex.dev/database/pagination)
-
-- [Queries that Scale](https://stack.convex.dev/queries-that-scale)
+**Sources:** [Pagination Guide](https://docs.convex.dev/database/pagination),
+[Queries that Scale](https://stack.convex.dev/queries-that-scale)
 
 ### Pitfall 2: Large Documents Causing Read Limit Issues Even with `.take()`
 
-**Symptom**: Queries fail with read limit error even when using `.take(n)` with small
-values of `n`.
+**Symptom:** Queries fail with read limit errors even with small `.take(n)` values.
 
-**Root Cause**: Individual documents are large (approaching 1 MiB limit), so reading
-even 10–15 documents exceeds the 8 MiB transaction limit.
-
-**Example Scenario**:
+**Root cause:** Individual documents approach the 1 MiB limit, so reading even ~18–20
+documents exceeds the 16 MiB transaction read cap.
 
 ```typescript
-// Can still fail if message documents have ~900KB content fields
+// Fails if message documents average ~900 KB each: 20 * 900 KB = 18 MB > 16 MiB
 const rows = await ctx.db
   .query('messages')
   .withIndex('by_parent', (q) => q.eq('parentId', parentId))
-  .take(10); // 10 × 900KB = 9 MiB > 8 MiB limit
+  .take(20);
 ```
 
-**Workarounds**:
+**Workarounds:**
 
-1. **Separate large payloads into detail tables**:
+1. **Separate large payloads into detail tables or file storage:**
 
    ```typescript
-   // Keep main table light for listing/counting
-   messages: {
+   // Keep listing/counting table light (< 10 KB per document)
+   messages: defineTable({
      parentId: v.id('threads'),
-     timestamp: v.number(),
      role: v.string(),
-     contentSummary: v.string(), // Small snippet
-     detailId: v.id('messageDetails'), // Link to full content
-   }
+     contentSummary: v.string(),
+     detailId: v.id('messageDetails'),
+   }).index('by_parent', ['parentId']),
 
-   // Store large content separately
-   messageDetails: {
-     fullContent: v.string(), // Large field
-     metadata: v.object({ ... }),
-   }
+   // Fetch full payload on demand only
+   messageDetails: defineTable({
+     fullContent: v.string(),
+   }),
    ```
 
-2. **Pre-aggregate counters instead of scanning**:
-
-```typescript
-// Maintain counts at write time instead of scanning large documents
-const count = thread.messageCount; // Pre-computed
-// Instead of:
-// const count = (await ctx.db.query(...).collect()).length; // SLOW
-```
-
-3. **Use the Convex Aggregate Component** (see Pitfall 3): Official library for
-   maintaining statistics without scanning source tables.
-
-**Best Practice**: Keep documents used for listing, counting, and filtering small
-(<10KB). Store large payloads in separate detail tables fetched on-demand.
-
-**Sources**:
-
-- [Convex Limits - Document Size](https://docs.convex.dev/production/state/limits)
+2. **Pre-aggregate counters or use `@convex-dev/aggregate`** (see Pitfall 3) instead of
+   scanning large documents to compute counts or sums.
 
 ### Pitfall 3: Counting and Aggregating Over Large Datasets
 
-**Symptom**: Need accurate counts, sums, or other aggregates over thousands to millions
-of records, but scanning exceeds read limits.
-
-**Root Cause**: Computing aggregates at query time by scanning all records is
-incompatible with 8 MiB read limit for large datasets.
-
-**Example Scenario**:
+**Symptom:** Accurate counts, sums, or ranks over thousands to millions of records
+exceed the 16 MiB / 32,000-document read limit when computed by scanning.
 
 ```typescript
-// SLOW and will fail at scale
-const errorCount = (await ctx.db.query('events')
-  .withIndex('by_type', q => q.eq('eventType', 'error'))
-  .collect()).length;
+// SLOW and fails at scale
+const errorCount = (
+  await ctx.db
+    .query('events')
+    .withIndex('by_type', (q) => q.eq('eventType', 'error'))
+    .collect()
+).length;
 ```
 
-**Workarounds**:
+**Workarounds:**
 
-1. **Use the official Convex Aggregate Component**:
+1. **Use the official `@convex-dev/aggregate` component:**
 
-   The [Convex Aggregate Component](https://github.com/get-convex/aggregate) provides
-   O(log n) queries for counts and sums using an internal B-tree structure.
+   [Convex Aggregate Component](https://github.com/get-convex/aggregate) provides O(log
+   n) counts, sums, percentiles, and offset lookups backed by an internal B-tree.
+   Use `TableAggregate` to mirror a Convex table (typically wired to `convex-helpers`
+   Triggers), or `DirectAggregate` for custom non-table aggregates.
 
    ```typescript
-   import { Aggregate } from '@convex-dev/aggregate';
+   import { TableAggregate } from '@convex-dev/aggregate';
+   import { components } from './_generated/api';
+   import { DataModel, Id } from './_generated/dataModel';
 
-   // Define aggregate
-   const eventAggregate = new Aggregate<typeof schema.events>(components.aggregate, {
-     filterKey: (event) => event.parentId,
-     sumFields: { tokenCount: 0 },
+   // Define a namespaced TableAggregate over the `events` table
+   export const eventsByParent = new TableAggregate<{
+     Namespace: Id<'parents'>;
+     Key: [string, number];
+     DataModel: DataModel;
+     TableName: 'events';
+   }>(components.aggregate, {
+     name: 'eventsByParent',
+     namespace: (doc) => doc.parentId,
+     sortKey: (doc) => [doc.eventType, doc._creationTime],
+     sumValue: (doc) => doc.tokenCount,
    });
 
-   // Query aggregates efficiently
-   const stats = await eventAggregate.count(ctx, {
-     prefix: parentId,
-     bounds: { lower: ['error'], upper: ['error'] },
+   // Query count with a tuple prefix bound
+   const errorCount = await eventsByParent.count(ctx, {
+     namespace: parentId,
+     bounds: { prefix: ['error'] },
+   });
+
+   // Query sum over a bounded time window for one event type
+   const errorTokens = await eventsByParent.sum(ctx, {
+     namespace: parentId,
+     bounds: {
+       lower: { key: ['error', startTs], inclusive: true },
+       upper: { key: ['error', endTs], inclusive: true },
+     },
    });
    ```
 
-**Key Features**:
+   **Key features:**
+   - **Namespaces:** Partition trees by entity (`namespace: (doc) => doc.parentId`) to
+     eliminate cross-entity OCC contention.
+   - **Tuple `sortKey` & `bounds`:** Supports `{ prefix: [...] }`, `{ eq: ... }`, and
+     `{ lower: { key, inclusive }, upper: { key, inclusive } }`.
+   - **`sumValue`:** Tracks numeric totals alongside counts.
+   - **Batch queries:** `countBatch()`, `sumBatch()`, and `atBatch()`.
+   - **Triggers:** `eventsByParent.trigger()` / `idempotentTrigger()` keep the aggregate
+     in sync with table writes automatically.
 
-- **Namespaces**: Isolate aggregates by entity (per-user, per-project, etc.)
+2. **Maintain write-time counters (small concurrency only):**
 
-- **Structured Keys**: Multi-level keys for flexible filtering
-
-- **Sum Fields**: Track numeric aggregates (tokens, costs, etc.)
-
-- **Batch Operations**: `countBatch()`, `sumBatch()`, `atBatch()` for efficient
-  multi-query operations
-
-- **Automatic Atomicity**: Handles concurrent writes correctly
-
-- **TableAggregate wrapper**: Keeps aggregates in sync with table writes automatically
-
-2. **Maintain counters at write time**:
-
-```typescript
-// Update counters when inserting events
-await ctx.db.patch(entityId, {
- errorCount: (record.errorCount ?? 0) + 1,
- totalTokens: (record.totalTokens ?? 0) + tokens,
-});
-```
-
-**Limitation**: Requires careful handling of concurrent updates and doesn’t support
-ad-hoc filtering.
-
-3. **Statistical sampling for approximate counts**:
    ```typescript
-   const sample = await ctx.db.query('events').take(1000);
-   const errorRate = sample.filter((e) => e.type === 'error').length / sample.length;
-   const estimatedTotal = errorRate * totalEvents;
+   await ctx.db.patch('entities', entityId, {
+     errorCount: (record.errorCount ?? 0) + 1,
+     totalTokens: (record.totalTokens ?? 0) + tokens,
+   });
    ```
-   **Limitation**: Not exact, unsuitable for critical metrics.
 
-**Best Practice**: Use the Convex Aggregate Component for any aggregation over datasets
-that can grow beyond a few hundred documents.
+   *Limitation:* High write rates on the same document cause OCC conflicts and do not
+   support ad-hoc range filtering.
 
-**Sources**:
+3. **Statistical sampling for approximate metrics:** Sample a fixed `.take(1000)` window
+   only when exact counts are unnecessary.
 
-- [Convex Aggregate Component](https://github.com/get-convex/aggregate)
+**Source:** [Convex Aggregate Component](https://github.com/get-convex/aggregate)
 
 ### Pitfall 4: Post-Index Filtering Instead of Composite Indexes
 
-**Symptom**: Queries are slow or hit read limits even when using indexes.
+**Symptom:** Queries are slow or hit read limits despite using `.withIndex()`.
 
-**Root Cause**: Using `.withIndex()` to narrow results by one field, then using
-`.filter()` to narrow by another field.
-This causes Convex to read all documents matching the index, including those filtered
-out.
-
-**Example Scenario**:
+**Root cause:** Chaining `.filter()` after `.withIndex()` still reads every document
+matching the index prefix before discarding non-matching rows in JS.
 
 ```typescript
-// INEFFICIENT: Reads all items for parentId, then filters
+// INEFFICIENT: Scans all items for parentId before filtering status
 const items = await ctx.db
   .query('items')
   .withIndex('by_parent', (q) => q.eq('parentId', parentId))
@@ -1208,92 +800,92 @@ const items = await ctx.db
   .take(100);
 ```
 
-**Workaround**: Create composite indexes that include all filter conditions.
+**Workaround:** Define a composite index matching the exact query predicates:
 
 ```typescript
-// schema.ts
+// convex/schema.ts
 items: defineTable({
   parentId: v.id('parents'),
   status: v.string(),
-  ...
-}).index('by_parent_and_status', ['parentId', 'status'])
+}).index('by_parent_and_status', ['parentId', 'status']),
 
-// Query using composite index
+// Query using the composite index
 const items = await ctx.db
   .query('items')
-  .withIndex('by_parent_and_status', q =>
-    q.eq('parentId', parentId).eq('status', 'active')
+  .withIndex('by_parent_and_status', (q) =>
+    q.eq('parentId', parentId).eq('status', 'active'),
   )
   .take(100);
 ```
 
-**Best Practice**: Design indexes to match your query patterns.
-Prefer composite indexes over post-index filtering.
-
-**Sources**:
-
-- [Indexes and Query Performance](https://docs.convex.dev/database/reading-data/indexes)
-
-- [Queries that Scale](https://stack.convex.dev/queries-that-scale)
+**Sources:**
+[Indexes and Query Performance](https://docs.convex.dev/database/reading-data/indexes),
+[Queries that Scale](https://stack.convex.dev/queries-that-scale)
 
 ### Pitfall 5: Optimistic Concurrency Control (OCC) Conflicts
 
-**Symptom**: Mutations fail or retry frequently with errors related to conflicting
-writes, especially under high concurrency.
+**Symptom:** Mutations retry repeatedly or fail with write conflicts under concurrency.
 
-**Root Cause**: Multiple mutations trying to read and update the same documents
-concurrently. Convex uses Optimistic Concurrency Control—if a mutation reads a document
-that another mutation modifies before the first completes, it retries.
-
-**Example Scenario**:
+**Root cause:** Concurrent mutations read and write the same documents.
+Convex detects conflicting read/write sets at commit time and retries.
 
 ```typescript
-// Multiple concurrent mutations updating the same counter
-const record = await ctx.db.get(recordId);
-await ctx.db.patch(recordId, {
-  eventCount: record.eventCount + 1, // OCC conflict if another mutation updates this
+// High-contention hotspot if many concurrent mutations patch the same record
+const record = await ctx.db.get('records', recordId);
+if (!record) {
+  throw new Error('Record not found');
+}
+await ctx.db.patch('records', recordId, {
+  eventCount: record.eventCount + 1,
 });
 ```
 
-**Workarounds**:
+**Workarounds:**
 
-1. **Consolidate related writes into single mutations**:
-
-   Combine operations that update the same document into a single atomic mutation
-   instead of calling multiple mutations from an action.
-
-```typescript
-// WRONG: Action calls two mutations - race condition
-export const startWorkflow = internalAction(async (ctx, args) => {
-  const sessionId = await ctx.runMutation(internal.createSession, ...);
-  const workflowId = await ctx.runMutation(internal.createWorkflow, ...); // Race!
-});
-
-// CORRECT: Single mutation does both operations atomically
-export const createSessionAndWorkflow = mutation({
-  handler: async (ctx, args) => {
-    const sessionId = await ctx.db.insert('sessions', ...);
-    const workflowId = await ctx.db.insert('workflows', { sessionId, ... });
-    return { sessionId, workflowId };
-  },
-});
-```
-
-2. **Batch create operations in single mutations**:
-
-   When creating many related entities, do it in a single mutation instead of a loop:
+1. **Consolidate related writes into a single atomic mutation:**
 
    ```typescript
-   // WRONG: Loop calling mutation - OCC conflicts possible
-   for (const config of configs) {
-     await ctx.runMutation(internal.createEntity, config);
-   }
+   // WRONG: Action issues two separate mutations (non-atomic)
+   export const startWorkflowUnsafe = internalAction({
+     args: { ownerId: v.id('users') },
+     returns: v.null(),
+     handler: async (ctx, args) => {
+       const sessionId = await ctx.runMutation(internal.workflows.createSession, {
+         ownerId: args.ownerId,
+       });
+       await ctx.runMutation(internal.workflows.createWorkflow, { sessionId });
+       return null;
+     },
+   });
 
-   // CORRECT: Single mutation creates all entities
+   // CORRECT: One atomic mutation creates both documents
+   export const createSessionAndWorkflow = mutation({
+     args: { ownerId: v.id('users') },
+     returns: v.object({
+       sessionId: v.id('sessions'),
+       workflowId: v.id('workflows'),
+     }),
+     handler: async (ctx, args) => {
+       const sessionId = await ctx.db.insert('sessions', {
+         ownerId: args.ownerId,
+       });
+       const workflowId = await ctx.db.insert('workflows', { sessionId });
+       return { sessionId, workflowId };
+     },
+   });
+   ```
+
+2. **Batch inserts in one mutation instead of looping `ctx.runMutation`:**
+
+   ```typescript
    export const createEntities = internalMutation({
-     handler: async (ctx, { configs }) => {
+     args: {
+       configs: v.array(v.object({ name: v.string() })),
+     },
+     returns: v.array(v.id('entities')),
+     handler: async (ctx, args) => {
        const ids = [];
-       for (const config of configs) {
+       for (const config of args.configs) {
          ids.push(await ctx.db.insert('entities', config));
        }
        return ids;
@@ -1301,614 +893,432 @@ export const createSessionAndWorkflow = mutation({
    });
    ```
 
-3. **Stagger concurrent scheduled mutations**:
-
-   When scheduling multiple mutations that may write to related documents, add small
-   delays:
+3. **Stagger scheduled mutations that touch shared documents:**
 
    ```typescript
-   // Schedule mutations with stagger to reduce simultaneous writes
    for (let i = 0; i < items.length; i++) {
-     await ctx.scheduler.runAfter(
-       100 * i, // 100ms delay per item
-       internal.processItem,
-       { itemId: items[i] }
-     );
+     await ctx.scheduler.runAfter(100 * i, internal.items.processItem, {
+       itemId: items[i],
+     });
    }
    ```
 
-4. **Use namespacing to isolate writes**:
-
-   Ensure different entities write to different documents.
-   For example, use per-entity aggregates instead of global counters.
-
-5. **Use the Aggregate Component with namespaces**:
-
-   The Aggregate Component handles concurrency internally and supports per-entity
-   namespaces to minimize contention.
+4. **Isolate writes with namespaced `@convex-dev/aggregate` trees:**
 
    ```typescript
-   // Each entity has its own aggregate namespace - no cross-entity conflicts
-   await eventAggregate.insert(ctx, {
+   // Insert document and mirror it into a namespaced TableAggregate
+   const eventId = await ctx.db.insert('events', {
+     parentId: entityId,
+     eventType: 'error',
+     tokenCount: 42,
+   });
+   const eventDoc = await ctx.db.get('events', eventId);
+   if (eventDoc) {
+     await eventsByParent.insert(ctx, eventDoc);
+   }
+   ```
+
+5. **Keep aggregate reads tightly bounded** so reactive queries and mutations depend on
+   as few B-tree nodes as possible:
+
+   ```typescript
+   // WIDE: Depends on every key inside the namespace
+   const allCount = await eventsByParent.count(ctx, { namespace: entityId });
+
+   // BOUNDED: Only depends on the ['error', ...] range
+   const errorCount = await eventsByParent.count(ctx, {
      namespace: entityId,
-     value: event,
+     bounds: { prefix: ['error'] },
    });
    ```
 
-6. **Avoid wide aggregate reads**:
+6. **Keep `rootLazy: true` (the default):** `Aggregate` initializes trees with
+   `rootLazy: true` so concurrent writes shard across child nodes instead of contending
+   on the root node. Only set `rootLazy: false` (via `clear`) for read-heavy, low-write
+   workloads; use `makeRootLazy` if you need to revert an eager root.
 
-   Reading without bounds can create large read dependency sets, amplifying reactivity
-   and OCC conflicts. Always use tight bounds:
+**Workflow idempotency (`@convex-dev/workflow` / `@convex-dev/workpool`):**
 
-   ```typescript
-   // WIDE: Triggers reruns on any aggregate change
-   const count = await aggregate.count(ctx, { prefix: entityId });
+- Step actions can be retried automatically even after succeeding if recording the step
+  result hits a transient error.
+- Make every step action idempotent: check for an existing result before performing
+  external side effects, and write results to the database inside the step rather than
+  returning large payloads.
 
-   // BOUNDED: Only reruns when matching records change
-   const count = await aggregate.count(ctx, {
-     prefix: entityId,
-     bounds: { lower: ['error'], upper: ['error'] },
-   });
-   ```
-
-7. **Lazy root evaluation**: Configure aggregates with `rootLazy: true` to reduce write
-   contention at the cost of slightly slower reads.
-
-**Best Practices Summary**:
-
-- Consolidate related database operations into single atomic mutations
-
-- Batch create operations instead of loops calling mutations
-
-- Design mutations to minimize shared write dependencies
-
-- Use namespacing and bounded reads extensively
-
-- Stagger scheduled mutations that may conflict
-
-**Workflow-Specific Idempotency**:
-
-When using `@convex-dev/workflow` or `@convex-dev/workpool`, additional idempotency
-requirements apply beyond OCC conflict handling:
-
-- **Workflow retries are automatic**: Even successful actions may re-run if the
-  scheduler has a transient failure recording the return value
-
-- **Check before executing**: Workflow step actions should query for existing results
-  before performing work (e.g., check for summary event by step index)
-
-- **Write-through pattern**: Write results to DB inside actions, return only IDs to
-  avoid re-processing on retry
-
-**🛠️ OCC Configuration (Self-Hosted)**:
-
-The OCC retry behavior is configurable via environment variables:
-
-| Setting | Default | Env Var | Source |
-| --- | --- | --- | --- |
-| Max retries | 4 | `UDF_EXECUTOR_OCC_MAX_RETRIES` | `knobs.rs:146-147` |
-| Initial backoff | 10ms | `UDF_EXECUTOR_OCC_INITIAL_BACKOFF_MS` | `knobs.rs:150-151` |
-| Max backoff | 2,000ms | `UDF_EXECUTOR_OCC_MAX_BACKOFF_MS` | `knobs.rs:154-155` |
-
-Self-hosted deployments with lower contention could reduce retries; high-contention
-scenarios might benefit from longer backoffs:
+**Self-hosted OCC retry configuration:**
 
 ```bash
-export UDF_EXECUTOR_OCC_MAX_RETRIES=8
-export UDF_EXECUTOR_OCC_INITIAL_BACKOFF_MS=20
-export UDF_EXECUTOR_OCC_MAX_BACKOFF_MS=5000
+export UDF_EXECUTOR_OCC_MAX_RETRIES=8            # default: 4
+export UDF_EXECUTOR_OCC_INITIAL_BACKOFF_MS=20    # default: 10
+export UDF_EXECUTOR_OCC_MAX_BACKOFF_MS=5000      # default: 2000
 ```
 
-**Sources**:
-
-- [Convex Aggregate Component](https://github.com/get-convex/aggregate)
-
-- [@convex-dev/workpool](https://www.npmjs.com/package/@convex-dev/workpool)—“you should
-  ensure that each step is an idempotent Convex action”
-
-- Source: `crates/common/src/knobs.rs:146-155`
+**Sources:** [Convex Aggregate Component](https://github.com/get-convex/aggregate),
+[@convex-dev/workpool](https://www.npmjs.com/package/@convex-dev/workpool)
 
 ### Pitfall 6: Storage and Bandwidth Overages
 
-**Symptom**: Unexpected costs from exceeding included storage or bandwidth quotas.
+**Symptom:** Unexpected overage bills from unbounded data retention, redundant indexes,
+or large reactive query payloads.
 
-**Root Cause**: Retaining historical data indefinitely, underestimating index overhead,
-or high-frequency queries on large result sets.
+**Workarounds:**
 
-**Example Scenario**:
-
-- Application stores detailed logs for every record indefinitely
-
-- Indexes on large tables consume significant storage
-
-- Dashboard queries transfer large amounts of data on every refresh
-
-**Workarounds**:
-
-1. **Implement data archival policies**:
+1. **Implement a scheduled archival policy:**
 
    ```typescript
-   // Archive completed runs to external storage (S3, etc.)
+   import { v } from 'convex/values';
+   import { internal } from './_generated/api';
+   import { internalAction } from './_generated/server';
+
    export const archiveOldRuns = internalAction({
-     handler: async (ctx, args) => {
-      const oldRecords = await ctx.runQuery(internal.records.getCompleted, {
-         beforeDate: Date.now() - 90 * 24 * 60 * 60 * 1000, // 90 days
+     args: {},
+     returns: v.object({ archived: v.number() }),
+     handler: async (ctx) => {
+       const cutoff = Date.now() - 90 * 24 * 60 * 60 * 1000;
+       const oldRecords = await ctx.runQuery(internal.records.getCompleted, {
+         beforeDate: cutoff,
        });
 
-      for (const record of oldRecords) {
-         // Export to S3
-        await exportRecordToS3(record);
-         // Delete from Convex
-        await ctx.runMutation(internal.records.delete, { recordId: record._id });
+       for (const record of oldRecords) {
+         await exportRecordToS3(record);
+         await ctx.runMutation(internal.records.remove, {
+           recordId: record._id,
+         });
        }
+       return { archived: oldRecords.length };
      },
    });
    ```
 
-2. **Monitor storage and bandwidth proactively**:
+2. **Prune unused indexes** (each index consumes database storage quota).
 
-   - Set up alerts at 75-80% of quota limits
+3. **Monitor usage proactively** via dashboard metrics and configure alerts at 75–80% of
+   included storage/bandwidth quotas.
 
-   - Review Convex dashboard metrics monthly
+### Pitfall 7: Pagination Loops in Queries and Mutations (and Infinite-Loop Bugs)
 
-   - Track growth trends to project future costs
+**Symptom:** Pagination loops hang until timeout, fail in `convex-test`, or run forever
+even inside an action.
 
-3. **Optimize indexes**:
+**Root causes:**
 
-   - Remove unused indexes
-
-   - Consider whether all composite index combinations are necessary
-
-   - Index storage counts toward database storage quota
-
-4. **Reduce bandwidth consumption**:
-
-   - Use pagination to limit result set sizes
-
-   - Cache frequently-accessed read-only data on the client
-
-   - Avoid polling with reactive queries; use Convex’s real-time subscriptions instead
-
-**Best Practice**: Design archival strategy before hitting quota limits.
-Monitor usage monthly and set up automated alerts.
-
-**Sources**:
-
-- [Convex Limits - Storage](https://docs.convex.dev/production/state/limits)
-
-### Pitfall 7: Pagination Loops in Queries and Mutations
-
-**Symptom**: Pagination loops (do-while with cursor) hang in tests, timeout in
-migrations, or fail with execution time limits.
-
-**Root Cause**: Convex queries and mutations have limited execution time (1 second for
-JS execution) and cannot safely iterate with pagination loops.
-Additionally, pagination mocks in test environments can cause infinite loops.
-
-**Example Scenario**:
+1. **Queries and mutations have a 1-second JS execution timeout** and should never loop
+   over `.paginate()`.
+2. **`continueCursor` is ALWAYS a non-null `string`**, even on the final page when
+   `isDone === true`. Looping `while (cursor !== null)` is a **guaranteed infinite
+   loop**!
 
 ```typescript
-// PROBLEMATIC: Pagination loop in query
-export const countAllTurns = query({
-  handler: async (ctx, args) => {
+// BROKEN: Pagination loop in a query AND guaranteed infinite loop (`continueCursor` is never null!)
+export const countAllTurnsBroken = query({
+  args: {},
+  returns: v.number(),
+  handler: async (ctx) => {
     let total = 0;
-    let cursor = null;
+    let cursor: string | null = null;
     do {
       const page = await ctx.db
         .query('conversationTurns')
         .paginate({ cursor, numItems: 100 });
       total += page.page.length;
       cursor = page.continueCursor;
-    } while (cursor !== null); // Can loop forever or timeout!
+    } while (cursor !== null); // INFINITE LOOP: continueCursor is always a string!
     return total;
   },
 });
 ```
 
-**Problems with this pattern**:
+**Workarounds:**
 
-1. **Test hanging**: Pagination mocks in `convex-test` can cause infinite loops
-
-2. **Timeout risk**: Query/mutation execution time limit (1 second JS time)
-
-3. **No progress guarantee**: If loop iteration fails, entire function retries from
-   beginning
-
-4. **Migration timeouts**: Validation queries using pagination loops hit 600-second
-   timeout
-
-**Workarounds**:
-
-1. **Use `.take(limit)` instead of pagination loops**:
+1. **Use `.take(limit)` for bounded queries (or `@convex-dev/aggregate` for exact
+   counts):**
 
    ```typescript
-   // CORRECT: Use take() with appropriate limit
    export const countTurns = query({
-     handler: async (ctx, { conversationId }) => {
+     args: { conversationId: v.id('conversations') },
+     returns: v.number(),
+     handler: async (ctx, args) => {
        const turns = await ctx.db
          .query('conversationTurns')
-         .withIndex('by_conversation', (q) => q.eq('conversationId', conversationId))
-         .take(1000); // Safe limit
+         .withIndex('by_conversation', (q) =>
+           q.eq('conversationId', args.conversationId),
+         )
+         .take(1000);
        return turns.length;
      },
    });
    ```
 
-2. **Move pagination to actions for large datasets**:
-
-   Actions can safely loop because they have a 10-minute execution limit and don’t use
-   mocked pagination in tests.
+2. **Paginate from an action, terminating on `isDone`:**
 
    ```typescript
-   // CORRECT: Action can paginate safely
+   // CORRECT: Action loops until `isDone` is true
    export const processAllTurns = internalAction({
-     handler: async (ctx, args) => {
-       let cursor = null;
+     args: {},
+     returns: v.object({ totalProcessed: v.number() }),
+     handler: async (ctx) => {
+       let cursor: string | null = null;
+       let isDone = false;
        let totalProcessed = 0;
 
-       do {
-         // Call mutation to process one batch
-         const result = await ctx.runMutation(
-           internal.processTurnsBatch,
-           { cursor, numItems: 100 }
-         );
-
+       while (!isDone) {
+         const result = await ctx.runMutation(internal.turns.processTurnsBatch, {
+           cursor,
+           numItems: 100,
+         });
          totalProcessed += result.processed;
          cursor = result.continueCursor;
-       } while (cursor !== null);
+         isDone = result.isDone;
+       }
 
        return { totalProcessed };
      },
    });
 
-   // Mutation processes one batch
+   // Mutation processes one page and returns both `continueCursor` and `isDone`
    export const processTurnsBatch = internalMutation({
-     args: { cursor: v.union(v.string(), v.null()), numItems: v.number() },
+     args: {
+       cursor: v.union(v.string(), v.null()),
+       numItems: v.number(),
+     },
+     returns: v.object({
+       processed: v.number(),
+       continueCursor: v.string(),
+       isDone: v.boolean(),
+     }),
      handler: async (ctx, args) => {
        const page = await ctx.db
          .query('conversationTurns')
          .paginate({ cursor: args.cursor, numItems: args.numItems });
 
        // Process page.page here
-       const processed = page.page.length;
-
        return {
-         processed,
+         processed: page.page.length,
          continueCursor: page.continueCursor,
+         isDone: page.isDone,
        };
      },
    });
    ```
 
-3. **For migrations: Use action-based validation**:
+3. **Action-based migration validation (terminating on `isDone`):**
 
    ```typescript
-   // Validation in action (not query)
    export const validateMigration = internalAction({
-     handler: async (ctx, args) => {
-       let cursor = null;
+     args: {},
+     returns: v.object({ totalValidated: v.number() }),
+     handler: async (ctx) => {
+       let cursor: string | null = null;
+       let isDone = false;
        let totalValidated = 0;
 
-       do {
-         const batch = await ctx.runQuery(internal.validateBatch, {
+       while (!isDone) {
+         const batch = await ctx.runQuery(internal.migrations.validateBatch, {
            cursor,
            numItems: 500,
          });
-
          totalValidated += batch.count;
          cursor = batch.continueCursor;
-       } while (cursor !== null);
+         isDone = batch.isDone;
+       }
 
        return { totalValidated };
      },
    });
    ```
 
-**Common Mistakes**:
+**Common mistakes:**
 
-1. **Declaring cursor as const**: `const cursor = null` in loop header means cursor
-   never updates, causing infinite loop
+1. **Declaring `cursor` as `const`:** Prevents advancing to the next page.
+2. **Checking `cursor !== null` instead of `!isDone`:** `.paginate()` always returns a
+   `string` for `continueCursor`, even when `isDone === true`; checking
+   `cursor !== null` loops forever until the action times out.
+3. **Running pagination loops inside queries or mutations:** Always paginate across
+   batches in an action (or reschedule self-chaining mutations for work exceeding action
+   timeouts).
 
-2. **Not checking for null cursor**: Missing null check can cause issues
-
-3. **Using in migrations**: Migration validation queries especially prone to timeouts
-
-**Best Practices**:
-
-- **Never use pagination loops in queries/mutations** - risk of timeouts and test hangs
-
-- **Use `.take(n)` for bounded queries** - safer and faster than pagination
-
-- **Use actions for pagination loops** - 10-minute limit allows safe iteration
-
-- **For migrations: action-based validation** - query-based validation hits limits
-
-- **Always update cursor in loops** - ensure cursor variable is mutable
-
-**Sources**:
-
-- [Convex Actions](https://docs.convex.dev/functions/actions)
-
-- [Convex Pagination](https://docs.convex.dev/database/pagination)
+**Sources:** [Convex Actions](https://docs.convex.dev/functions/actions),
+[Convex Pagination](https://docs.convex.dev/database/pagination)
 
 ### Pitfall 8: Bucket Timestamp Keys to Avoid Monotonic Writes
 
-**Symptom**: High write contention when using aggregate keys based on `_creationTime` or
-other monotonically increasing values.
+**Symptom:** High write contention when aggregate sort keys lead with raw
+`_creationTime` or another monotonically increasing value.
 
-**Root Cause**: Monotonically increasing keys cause all concurrent writes to target the
-same B-tree leaf nodes, creating contention and OCC conflicts.
+**Root cause:** Monotonically increasing leading keys direct all concurrent inserts into
+the rightmost B-tree leaf node, causing OCC conflicts.
 
-**Example Scenario**:
+**Workaround:** Bucket timestamps (e.g., to the nearest minute or hour) or lead with a
+higher-cardinality partition key:
 
 ```typescript
-// BAD: All events with similar timestamps hit same leaf node
-await eventAggregate.insert(ctx, {
+import { DirectAggregate } from '@convex-dev/aggregate';
+import { components } from './_generated/api';
+import { Id } from './_generated/dataModel';
+
+const eventsByBucket = new DirectAggregate<{
+  Namespace: Id<'entities'>;
+  Key: [number, string];
+  Id: Id<'events'>;
+}>(components.aggregate, { name: 'eventsByBucket' });
+
+// BAD: Raw timestamp as leading key concentrates concurrent writes in one leaf node
+await eventsByBucket.insert(ctx, {
   namespace: entityId,
-  key: [event._creationTime, event.type], // Monotonic first key
-  value: event,
+  key: [event._creationTime, event.type],
+  id: event._id,
+  sumValue: event.tokenCount,
 });
-```
 
-**Workaround**: Bucket timestamps to distribute writes across nodes.
-
-```typescript
-// GOOD: Bucket to nearest minute to spread writes
-const bucketedTime = Math.floor(event._creationTime / 60000) * 60000;
-await eventAggregate.insert(ctx, {
+// GOOD: Bucket timestamp to the nearest minute (or configure in TableAggregate.sortKey)
+const bucketedTime = Math.floor(event._creationTime / 60_000) * 60_000;
+await eventsByBucket.insert(ctx, {
   namespace: entityId,
   key: [bucketedTime, event.type],
-  value: event,
+  id: event._id,
+  sumValue: event.tokenCount,
 });
 ```
 
-**Best Practice**: When using time-based keys in aggregates or indexes, bucket to
-appropriate granularity (minute, hour, day) based on write frequency.
-
-**Sources**:
-
-- [Convex Aggregate Component](https://github.com/get-convex/aggregate)
+**Source:** [Convex Aggregate Component](https://github.com/get-convex/aggregate)
 
 ### Pitfall 9: Dangling Promises in Actions
 
-**Symptom**: Console warnings showing “1 unawaited operation” in Convex logs, or
-intermittent errors in action invocations that seem unrelated to the current operation.
+**Symptom:** `"1 unawaited operation"` warnings in Convex logs, or intermittent errors
+leaking into subsequent action invocations when Node.js environments are reused.
 
-**Root Cause**: Fire-and-forget async patterns like `void fn()` or `fn().catch()` create
-unawaited promises. When an action returns, any promises still running may or may not
-complete. Since Convex reuses Node.js execution environments between action calls,
-dangling promises can cause errors in subsequent action invocations.
-
-**Convex Documentation Warning**:
-
-> “Make sure to await all promises created within an action.
-> Async tasks still running when the function returns might or might not complete.
-> In addition, since the Node.js execution environment might be reused between action
-> calls, dangling promises might result in errors in subsequent action invocations.”
-
-**Example Scenarios**:
+**Root cause:** Fire-and-forget patterns (`void fn()`, `fn().catch(...)`) leave promises
+unresolved when the action returns.
 
 ```typescript
-// BAD: Fire-and-forget with void (promise may not complete)
-export const processData = internalAction({
-  handler: async (ctx, args) => {
-    void logger.trackEvent({ event: 'started', ...args }); // Dangling!
-
-    const result = await doWork(args);
-
-    void logger.trackEvent({ event: 'completed', result }); // Dangling!
-    return result;
-  },
-});
-
-// BAD: Fire-and-forget with .catch() (still dangling)
-export const processData = internalAction({
-  handler: async (ctx, args) => {
-    logger.trackEvent({ event: 'started' }).catch((err) => {
+// BAD: Fire-and-forget promises are unawaited when the action returns
+export const processDataUnsafe = internalAction({
+  args: { jobId: v.string() },
+  returns: v.string(),
+  handler: async (_ctx, args) => {
+    void logger.trackEvent({ event: 'started', jobId: args.jobId }); // Dangling!
+    const result = await doWork(args.jobId);
+    logger.trackEvent({ event: 'completed', result }).catch((err) => {
       console.error('Logging failed:', err);
-    }); // Dangling! The promise is not awaited
-
-    const result = await doWork(args);
+    }); // Still dangling!
     return result;
   },
 });
 ```
 
-**Workaround**: Always await async operations, even “fire-and-forget” logging calls.
+**Workaround:** Always `await` every promise before returning.
+Only catch-and-continue for explicitly **best-effort, non-critical telemetry** (never
+swallow core business or persistence failures; see `error-handling-rules`):
 
 ```typescript
-// CORRECT: All promises awaited
+// CORRECT: All promises awaited; best-effort telemetry explicitly isolated
 export const processData = internalAction({
-  handler: async (ctx, args) => {
-    await logger.trackEvent({ event: 'started', ...args }); // Properly awaited
-
-    const result = await doWork(args);
-
-    await logger.trackEvent({ event: 'completed', result }); // Properly awaited
-    return result;
-  },
-});
-
-// CORRECT: With error handling that still awaits
-export const processData = internalAction({
-  handler: async (ctx, args) => {
+  args: { jobId: v.string() },
+  returns: v.string(),
+  handler: async (_ctx, args) => {
     try {
-      await logger.trackEvent({ event: 'started' });
+      // Best-effort non-critical telemetry: failure must not abort the job
+      await logger.trackEvent({ event: 'started', jobId: args.jobId });
     } catch (err) {
-      console.error('Logging failed:', err);
-      // Continue execution even if logging fails
+      console.warn('Best-effort telemetry failed:', err);
     }
 
-    const result = await doWork(args);
+    const result = await doWork(args.jobId);
+
+    try {
+      // Best-effort non-critical telemetry
+      await logger.trackEvent({ event: 'completed', jobId: args.jobId });
+    } catch (err) {
+      console.warn('Best-effort telemetry failed:', err);
+    }
+
     return result;
   },
 });
 ```
 
-**Key Patterns to Avoid**:
+**Patterns to avoid:**
 
 | Pattern | Issue | Fix |
 | --- | --- | --- |
 | `void asyncFn()` | Promise not awaited | `await asyncFn()` |
-| `asyncFn().catch(...)` | Promise not awaited (catch returns new Promise) | `await asyncFn()` with try/catch |
-| `setTimeout(() => asyncFn(), 0)` | Promise escapes action scope | Use `ctx.scheduler.runAfter(0, ...)` |
-| Returning before awaiting | Promise orphaned | Ensure all awaits complete before return |
+| `asyncFn().catch(...)` | Returned promise is still unawaited | `await asyncFn()` inside `try`/`catch` |
+| `setTimeout(() => asyncFn(), 0)` | Escapes action scope | `await ctx.scheduler.runAfter(0, internal.module.fn, args)` |
+| Returning before awaiting | Orphaned promise | `await` all async work before returning |
 
-**Common Affected Operations**:
+**Source:** [Convex Actions Documentation](https://docs.convex.dev/functions/actions)
 
-- Logging and telemetry calls
+### Pitfall 10: Nested Same-Runtime Action Calls
 
-- Background analytics tracking
+**Symptom:** Actions calling other actions via `ctx.runAction()` in the same runtime
+waste idle resources and can hit unexpected intermediate timeouts before the outer
+action’s timeout.
 
-- Non-critical side effects (notifications, metrics)
-
-- Cleanup operations at end of actions
-
-**Best Practices**:
-
-1. **Always await every async call** in actions, even for “non-critical” operations
-
-2. **Use try/catch if the operation can fail** and you want to continue:
-   ```typescript
-   try {
-     await optionalOperation();
-   } catch (err) {
-     console.warn('Optional operation failed:', err);
-   }
-   ```
-
-3. **Use `ctx.scheduler.runAfter`** for truly fire-and-forget operations that should run
-   independently:
-   ```typescript
-   // If you truly don't need to wait and want it to run separately
-   await ctx.scheduler.runAfter(0, internal.logging.trackEvent, { event: 'completed' });
-   ```
-
-4. **Audit existing code** for `void` keyword and `.catch()` patterns in actions
-
-**Sources**:
-
-- [Convex Actions Documentation](https://docs.convex.dev/functions/actions)—Section on
-  awaiting promises
-
-### Pitfall 10: Nested Same-Runtime Action Calls ✅
-
-**Symptom**: Actions that call other actions via `ctx.runAction()` within the same
-runtime (both Node.js or both V8) silently timeout at ~5 minutes, well before the
-documented 10-minute action timeout.
-
-**Root Cause**: Convex officially recommends against nested action calls within the same
-runtime. While technically allowed, this pattern has efficiency issues (parent action
-wastes resources waiting idle) and observed timeout behavior that differs from
-documented limits.
-
-**Convex Official Guidance:**
-
-From [Actions Documentation](https://docs.convex.dev/functions/actions):
-
-> “If you want to call an action from another action that’s in the same runtime, which
-> is the normal case, the best way to do this is to pull the code you want to call into
-> a TypeScript helper function and call the helper instead.”
-
-From [Best Practices](https://docs.convex.dev/understanding/best-practices/):
-
-> “It counts as an extra function call with its own memory and CPU usage, while the
-> parent action is doing nothing except waiting for the result.
-> Therefore, runAction should almost always be replaced with calling a plain TypeScript
-> function.”
-
-**Example Scenario**:
+**Root cause:** Each `ctx.runAction()` spawns an extra function invocation with its own
+memory and CPU billing while the parent sits idle waiting.
 
 ```typescript
-// BAD: Nested action call within same Node.js runtime
-"use node";
+// BAD: Nested action call inside the same Node.js runtime
+'use node';
 
-export const parentAction = internalAction({
-  handler: async (ctx, args) => {
-    // This call may silently timeout at ~5 minutes!
-    const result = await ctx.runAction(internal.childAction, { data: args.data });
-    return result;
-  },
-});
+import { v } from 'convex/values';
+import { internal } from './_generated/api';
+import { internalAction } from './_generated/server';
 
-export const childAction = internalAction({
+export const parentActionUnsafe = internalAction({
+  args: { payload: v.string() },
+  returns: v.string(),
   handler: async (ctx, args) => {
-    // Long-running operation...
-    return await processData(args.data);
+    return await ctx.runAction(internal.jobs.childAction, {
+      payload: args.payload,
+    });
   },
 });
 ```
 
-**Workaround**: Extract shared logic into plain TypeScript helper functions.
+**Workaround:** Extract shared logic into a plain TypeScript helper function:
 
 ```typescript
-// CORRECT: Use helper function instead of nested action
-"use node";
+// CORRECT: Plain TypeScript helper shared by both actions
+'use node';
 
-// Plain TypeScript helper - NOT a Convex action
-async function processDataHelper(data: DataType): Promise<ResultType> {
-  // Shared logic lives here
-  return await processData(data);
+import { v } from 'convex/values';
+import { internalAction } from './_generated/server';
+
+async function processDataHelper(payload: string): Promise<string> {
+  return await processData(payload);
 }
 
 export const parentAction = internalAction({
-  handler: async (ctx, args) => {
-    // Call helper directly - no nested action, no timeout issue
-    const result = await processDataHelper(args.data);
-    return result;
+  args: { payload: v.string() },
+  returns: v.string(),
+  handler: async (_ctx, args) => {
+    return await processDataHelper(args.payload);
   },
 });
 
-// childAction can still exist for direct invocation if needed
 export const childAction = internalAction({
-  handler: async (ctx, args) => {
-    return await processDataHelper(args.data);
+  args: { payload: v.string() },
+  returns: v.string(),
+  handler: async (_ctx, args) => {
+    return await processDataHelper(args.payload);
   },
 });
 ```
 
-**When `ctx.runAction()` IS Appropriate**:
+**When `ctx.runAction()` is appropriate:**
 
 | Scenario | Appropriate? | Reason |
 | --- | --- | --- |
-| V8 action calling Node.js action | ✅ Yes | Cross-runtime call (different isolates) |
-| Node.js action calling V8 action | ✅ Yes | Cross-runtime call (different isolates) |
-| Node.js action calling Node.js action | ❌ No | Same runtime - use helper function |
-| V8 action calling V8 action | ❌ No | Same runtime - use helper function |
-| Workflow `step.runAction()` | ✅ Yes | Workflow orchestration (V8 → Node) |
+| V8 action calling Node.js action | Yes | Cross-runtime boundary |
+| Node.js action calling V8 action | Yes | Cross-runtime boundary |
+| Calling a Convex Component action | Yes | Component boundary |
+| Workflow `step.runAction()` | Yes | Durable workflow orchestration (ensure targets are leaf actions) |
+| Node.js action calling Node.js action | No | Same runtime—call a plain TypeScript helper |
+| V8 action calling V8 action | No | Same runtime—call a plain TypeScript helper |
 
-**Key Distinction**:
-
-| Aspect | Documented by Convex | Observed in Production |
-| --- | --- | --- |
-| **Reason to avoid** | Efficiency (wasted resources) | Silent ~5 min timeout |
-| **Recommended alternative** | Plain TypeScript helper functions | Same |
-| **Valid use case** | Cross-runtime calls only | Same |
-
-**Impact on Durable Workflows**:
-
-When using `@convex-dev/workflow`, workflow step actions (called via `step.runAction()`)
-must be **leaf actions** that do not call `ctx.runAction()` internally.
-The workflow orchestrator runs in V8 and calls Node.js actions, which is a valid
-cross-runtime pattern.
-But if those Node.js actions then call other Node.js actions, you recreate the
-problematic nested same-runtime pattern.
-
-**Best Practices**:
-
-1. **Search codebase for `ctx.runAction`** and verify each call crosses runtimes
-
-2. **Extract shared logic** into plain TypeScript helper functions
-
-3. **Use dependency injection** to pass context to helpers when needed
-
-4. **For workflows**: Ensure all `step.runAction()` targets are leaf actions
-
-**Sources**:
-
-- [Convex Actions Documentation](https://docs.convex.dev/functions/actions)
-
-- [Convex Best Practices](https://docs.convex.dev/understanding/best-practices/)
+**Sources:** [Convex Actions](https://docs.convex.dev/functions/actions),
+[Convex Best Practices](https://docs.convex.dev/understanding/best-practices/)
 
 * * *
 
@@ -1916,306 +1326,161 @@ problematic nested same-runtime pattern.
 
 ### Query Design
 
-1. **Never use `.collect()` on unbounded tables**
-
-   - Use `.take(n)` for fixed-size results
-
-   - Use `.paginate(paginationOpts)` for cursor-based pagination
-
-   - Use head+1 pattern (`.take(limit + 1)`) for “N+” labels
-
-2. **Use composite indexes over post-index filtering**
-
-   - Design indexes to match query patterns
-
-   - Include all filter fields in index definition
-
-   - Avoid `.withIndex()` followed by `.filter()`
-
-3. **Keep scanned documents small**
-
-   - Separate large payloads (>10KB) into detail tables
-
-   - Fetch detail documents only when needed (on-demand)
-
-   - Design listing/counting tables with minimal fields
-
-4. **Index fields in query order**
-
-   - Match index field order to query equality/range conditions
-
-   - Create separate indexes for different query orders if needed
+1. **Never use `.collect()` on unbounded tables**—use `.take(n)`, `.paginate()`, or
+   `limit + 1` for “N+” indicators.
+2. **Use composite indexes** instead of `.withIndex(...).filter(...)`.
+3. **Keep scanned documents small (< 10 KB)**—store large blobs in detail tables or file
+   storage.
+4. **Always use 2-argument `ctx.db.*` signatures** (`ctx.db.get('table', id)`, etc.; see
+   `convex-rules`).
 
 ### Aggregation and Counting
 
-5. **Use Aggregate Component for statistics at scale**
-
-   - Leverage official
-     [Convex Aggregate Component](https://github.com/get-convex/aggregate) for
-     counts/sums over large datasets
-
-   - Design aggregate namespaces for isolation (per-entity aggregates)
-
-   - Use batch operations (`countBatch`, `sumBatch`, `atBatch`) for efficiency
-
-6. **Bound all aggregate reads**
-
-   - Always specify `bounds: { lower, upper }` to limit reactivity
-
-   - Combine `prefix` with bounds for targeted queries
-
-   - Avoid reading entire namespace without bounds
-
-7. **Bucket timestamp keys**
-
-   - Bucket `_creationTime` to appropriate granularity (minute/hour/day)
-
-   - Avoid monotonically increasing first keys in aggregates
-
-   - Distribute writes across B-tree nodes
-
-### Concurrency and Performance
-
-8. **Namespace to avoid write contention**
-
-   - Use per-entity namespacing (e.g., per-run, per-user)
-
-   - Isolate unrelated writes to different documents
-
-   - Minimize shared write dependencies
-
-9. **Use actions for long-running operations**
-
-   - Move data exports, backfills, and heavy processing to actions
-
-   - Keep queries/mutations under 1-second execution time
-
-   - Break work into chunks that finish within 10-minute action limit
-
-10. **Await all promises in actions**
-
-    - Never use `void asyncFn()` or `asyncFn().catch()` patterns
-
-    - Use try/catch for non-critical operations that can fail
-
-    - Use `ctx.scheduler.runAfter` for truly independent operations
-
-11. **Limit scheduled job fan-out**
-
-    - Schedule at most 1,000 functions per mutation
-
-    - Keep total scheduled arguments under 8 MiB
-
-    - Use batch processing for larger workloads
-
-12. **Avoid nested action calls within same runtime** ✅
-
-    - Use `ctx.runAction()` **only** for cross-runtime calls (V8 → Node.js)
-
-    - Extract shared logic into plain TypeScript helper functions
-
-    - Audit codebase for `ctx.runAction` and verify each call crosses runtimes
-
-    - For durable workflows: ensure step actions are “leaf actions” (no nested calls)
-
-### Storage and Cost Management
-
-13. **Monitor storage and bandwidth proactively**
-
-    - Set up alerts at 75-80% of quota limits
-
-    - Review Convex dashboard metrics monthly
-
-    - Track growth trends to project costs
-
-14. **Implement data archival policies**
-
-    - Export historical data to external storage (S3, etc.)
-
-    - Delete archived data from Convex to free quota
-
-    - Define archival criteria before hitting limits
-
-15. **Optimize index usage**
-
-    - Remove unused indexes
-
-    - Evaluate whether all composite index combinations are necessary
-
-    - Remember: indexes consume storage quota
-
-### Code Organization
-
-16. **Use proper function visibility**
-
-    - Use `internalQuery`/`internalMutation`/`internalAction` for private functions
-
-    - Use `query`/`mutation`/`action` only for public API
-
-    - Follow file-based routing conventions
-
-17. **Always include validators**
-
-    - Add `args` and `returns` validators to all functions
-
-    - Use `v.null()` for functions with no return value
-
-    - Leverage TypeScript types generated from validators
-
-* * *
-
-## References
-
-### Official Convex Documentation
-
-- [Convex Production Limits](https://docs.convex.dev/production/state/limits)—Complete
-  limits reference (verified January 2026)
-
-- [Convex Pricing](https://www.convex.dev/pricing)—Current plan limits and pricing
-
-- [Convex Best Practices](https://docs.convex.dev/understanding/best-practices)—Official
-  best practices guide
-
-- [Convex Runtimes](https://docs.convex.dev/functions/runtimes)—Runtime comparison
-  (Convex vs Node.js)
-
-- [Indexes and Query Performance](https://docs.convex.dev/database/reading-data/indexes)—Index
-  optimization and query patterns
-
-- [Pagination Guide](https://docs.convex.dev/database/pagination)—Cursor-based and
-  offset pagination
-
-- [Query Functions](https://docs.convex.dev/functions/query-functions)—Query design and
-  patterns
-
-- [Full Text Search](https://docs.convex.dev/search/text-search)—Search index limits
-
-- [Vector Search](https://docs.convex.dev/search/vector-search)—Vector index limits
-
-- [Scheduled Functions](https://docs.convex.dev/scheduling/scheduled-functions)—Scheduling
-  limits
-
-- [Environment Variables](https://docs.convex.dev/production/environment-variables)—Environment
-  variable limits
-
-### Community Resources
-
-- [Queries that Scale](https://stack.convex.dev/queries-that-scale)—Community article on
-  scalable query patterns (February 2024)
-
-### Official Libraries and Tools
-
-- [Convex Aggregate Component](https://github.com/get-convex/aggregate)—Official library
-  for maintaining denormalized aggregates
-
-- [Convex Helpers](https://github.com/get-convex/convex-helpers)—Utilities for
-  pagination, filtering, and common patterns
+5. **Use `@convex-dev/aggregate` (`TableAggregate` / `DirectAggregate`)** for counts and
+   sums over large datasets, partitioned with `namespace`.
+6. **Bound all aggregate reads** using `bounds: { prefix: [...] }` or
+   `bounds: { lower, upper }` to minimize reactivity and OCC conflicts.
+7. **Bucket timestamp keys** rather than leading with raw monotonic `_creationTime`.
+
+### Concurrency and Actions
+
+8. **Consolidate related writes into single atomic mutations** and batch inserts rather
+   than looping `ctx.runMutation`.
+9. **Terminate pagination loops on `isDone`** (never `cursor !== null`), and run
+   pagination loops only in actions or self-rescheduling mutations.
+10. **Await every promise in actions**—never leave `void fn()` or `.catch()` dangling.
+11. **Keep scheduled fan-out bounded** (<= 1,000 calls, <= 4 MiB/call, <= 16 MiB total
+    args per mutation).
+12. **Never nest same-runtime `ctx.runAction()` calls**—extract plain TypeScript
+    helpers.
+
+### Storage, Security, and Code Quality
+
+13. **Monitor storage, database I/O, and egress** and archive historical data before
+    approaching quotas.
+14. **Remove unused indexes** (indexes consume database storage).
+15. **Include `args` and `returns` validators** on every Convex function and separate
+    public (`query`/`mutation`/`action`) from private (`internal*`) APIs.
 
 * * *
 
 ## Quick Reference Tables
 
-### Limit Quick Reference (January 2026)
+### Limit Quick Reference (December 2026)
 
-**Note**: Limits marked ✅ are verified against official documentation as of January
-2026\. Limits marked 🔍 have source code values that differ from documentation.
-Professional plan customers can request increases on a case-by-case basis by contacting
-mailto:support@convex.dev.
+*Verify current values against
+[Convex Production Limits](https://docs.convex.dev/production/state/limits).
+For custom limits on Business/Enterprise plans, contact support@convex.dev.*
 
-| Category | Limit Type | Documented | Source Code | Status |
-| --- | --- | --- | --- | --- |
-| **Transaction Read** | Maximum data read | 8 MiB | **16 MiB** | ✅ 🔒 🔍 🛠️ |
-|  | Maximum documents scanned | 16,384 | **32,000** | ✅ 🔒 🔍 🛠️ |
-|  | Maximum db.get/db.query calls | 4,096 | 4,096 | ✅ 🔒 🛠️ |
-| **Transaction Write** | Maximum data written | 8 MiB | **16 MiB** | ✅ 🔒 🔍 🛠️ |
-|  | Maximum documents written | 8,192 | **16,000** | ✅ 🔒 🔍 🛠️ |
-| **Document** | Maximum size | 1 MiB | 1 MiB | ✅ 🔒 |
-|  | Maximum fields | 1,024 | 1,024 | ✅ 🔒 |
-|  | Maximum nesting depth | 16 levels | 16 levels | ✅ 🔒 |
-|  | Maximum array elements | 8,192 | 8,192 | ✅ 🔒 |
-|  | Maximum field name length | 64 chars | **1,024 chars** | ✅ 🔒 🔍 |
-| **Execution Time** | Query/Mutation user timeout | 1 second | 1 second | ✅ 🔒 🛠️ |
-|  | Query/Mutation system timeout | N/A | 15 seconds | ✅ 🔒 🛠️ |
-|  | Action execution | 10 minutes | 10 minutes | ✅ 🔒 🛠️ |
-| **Action Memory** | Convex Runtime | 64 MB | 64 MB | ✅ 🔄 🛠️ |
-|  | Node.js Runtime | 512 MB | 512 MB | ✅ 🔄 🛠️ |
-| **Function Arguments** | Convex Runtime | 8 MiB | **16 MiB** | ✅ 🔒 🔍 🛠️ |
-|  | Node.js Runtime | 5 MiB | 5 MiB (error msg) | ✅ 🔒 |
-| **Scheduled Functions** | Max functions per mutation | 1,000 | 1,000 | ✅ 🔒 🛠️ |
-|  | Total argument size | 8 MiB | **16 MiB** | ✅ 🔒 🔍 🛠️ |
-| **Logging** | Log lines per execution | N/A | 256 | ✅ 🔒 🔍 |
-| **Concurrency (default)** | Queries | 16 | 16 | ✅ 🔄 🛠️ |
-|  | Mutations | 16 | 16 | ✅ 🔄 🛠️ |
-|  | V8/Node/HTTP Actions | 16 | 16 | ✅ 🔄 🛠️ |
-|  | Scheduled Job Parallelism | 10 | 10 | ✅ 🔄 🛠️ |
-| **Indexes** | Indexes per table | 32 | **64** | ✅ 🔒 🔍 |
-|  | Fields per index | 16 | 16 | ✅ 🔒 |
-|  | Full-text indexes per table | 4 | 4 | ✅ 🔒 |
-|  | Vector indexes per table | 4 | 4 | ✅ 🔒 |
-|  | Vector index max documents | 100,000 | 100,000 | ✅ 🔒 |
-| **Search Results** | Full-text search results | 1,024 | 1,024 | ✅ 🔒 |
-|  | Vector search results | 256 | 256 | ✅ 🔒 |
-| **Environment Vars** | Maximum count | 100 | **1,000** | ✅ 🔒 🔍 🛠️ |
-|  | Name length | 40 chars | 40 chars | ✅ 🔒 |
-|  | Value length | N/A | 8,192 bytes | ✅ 🔒 |
-
-**Key**: 🔍 = Source code differs from docs; 🛠️ = Configurable via env var for
-self-hosted
+| Category | Limit Type | Value | Notes |
+| --- | --- | --- | --- |
+| **Transaction Read** | Maximum data read | 16 MiB | All scanned bytes |
+|  | Maximum documents scanned | 32,000 | Per query/mutation |
+|  | Maximum index ranges (`db.get`/`db.query`) | 4,096 | Per transaction |
+| **Transaction Write** | Maximum data written | 16 MiB | Per mutation |
+|  | Maximum documents written | 16,000 | Per mutation |
+| **Document & Value** | Maximum document size | 1 MiB | 1,048,576 bytes |
+|  | Maximum fields per object/document | 1,024 | Hard limit |
+|  | Maximum nesting depth | 16 (document) / 64 (value) | Table doc vs. args/returns |
+|  | Maximum array elements | 8,192 | Stored arrays & query returns |
+|  | Maximum field name length | 64 (top-level) / 1,024 (nested) | Top-level & identifiers vs. nested |
+| **Execution Time** | Query / Mutation JS timeout | 1 second | Hard limit |
+|  | Convex Runtime (V8) action | 30 minutes | Default runtime |
+|  | Node.js Runtime action | 10 minutes | `"use node";` files |
+|  | HTTP action upload POST | 2 minutes | File uploads |
+| **HTTP Actions** | Request body size | 20 MiB | Hard limit |
+|  | Response body size | 100 MiB | Streaming supported |
+|  | Concurrent I/O operations | 1,000 | Per action |
+| **Action Memory** | Convex Runtime (V8) | 64 MiB | Per invocation |
+|  | Node.js Runtime | 512 MiB (or 2,048 MiB) | `node.defaultMemoryMb` in `convex.json` |
+| **Payloads & Code** | Deployment bundle size | 230 MB | Combined bundle |
+|  | Arguments / Return values | 16 MiB (5 MiB Node.js args) | Per function call |
+| **Scheduled Functions** | Max scheduled per mutation | 1,000 | Per mutation |
+|  | Max arg size per call / per mutation | 4 MiB / 16 MiB | Hard limit |
+|  | Max outstanding scheduled | 1,000,000 | Per deployment |
+| **Logging** | Log lines per execution | 256 | Silently truncated |
+| **Concurrency** | Queries (`S16`/`S256`/`D1024`/`D2048`) | 16 / 256 / 1,024 / 2,048 | By deployment class |
+|  | Mutations (`S16`/`S256`/`D1024`/`D2048`) | 16 / 256 / 512 / 1,024 | By deployment class |
+|  | V8 & HTTP Actions (`S16`–`D2048`) | 64 / 512 / 1,024 / 2,048 | By deployment class |
+|  | Node.js Actions (`S16`–`D2048`) | 64 / 256 / 1,024 / 2,048 | By deployment class |
+| **Indexes & Schema** | Database indexes per table | 32 | Up to 16 fields per index |
+|  | Full-text / Vector indexes per table | 4 / 4 | Up to 16 filters each |
+|  | Full-text / Vector results per query | 1,024 / 256 | Vector max 4,096 dimensions |
+|  | Tables / User modules | 10,000 / 4,096 | Per deployment |
+| **Environment Vars** | Max count / total size | 512 / 512 KiB | Per deployment |
+|  | Max name / value size | 256 chars / 8 KiB | Per variable |
 
 ### Common Error Messages and Solutions
 
-| Error Message | Likely Cause | Solution |
+| Error Message / Symptom | Likely Cause | Solution |
 | --- | --- | --- |
-| `"transaction exceeded resource limits"` | Read limit (8 MiB) or document count (16,384) exceeded | Use `.take()` or `.paginate()` instead of `.collect()`; separate large fields into detail tables |
-| `"document too large"` | Document exceeds 1 MiB | Split large fields into separate documents; compress or truncate large text |
-| `"JavaScript execution ran out of memory (maximum memory usage: 64 MB)"` | Action exceeded Convex Runtime 64 MB limit | Add `"use node";` directive to file to switch to Node.js runtime (512 MB limit) |
-| Action timeout (no error, just stops) | Action exceeded 600s limit | Use sampling strategy; implement resumable pattern; break into scheduled jobs |
-| Logs truncated silently | Exceeded 256 log lines | Log less frequently (every 100 iterations instead of every 5); use external logging |
-| High OCC retry rates | Write contention on shared documents | Use namespacing; avoid wide aggregate reads; isolate entity writes |
-| Slow query performance | Table scan without index | Create composite index matching query pattern; avoid post-index `.filter()` |
-| Storage overage charges | Data retention without archival | Implement archival policy; export historical data; delete old records |
-| `"1 unawaited operation"` warning | Dangling promises from `void fn()` or `fn().catch()` | Await all async operations; use try/catch for error handling |
+| `"transaction exceeded resource limits"` | Read limit (16 MiB) or scan limit (32,000 docs) exceeded | Replace `.collect()` with `.take()` or `.paginate()`; split large fields into detail tables |
+| `"document too large"` | Document exceeds 1 MiB | Move large blobs to detail tables or Convex file storage |
+| `"JavaScript execution ran out of memory (maximum memory usage: 64 MB)"` | Action exceeded Convex Runtime 64 MiB limit | Move to `"use node";` (512 MiB default, up to 2,048 MiB via `convex.json`) |
+| Action timeout | Exceeded 30 min (V8) or 10 min (Node.js), or infinite `cursor !== null` loop | Terminate pagination on `isDone`; checkpoint and reschedule large jobs |
+| Logs truncated silently | Exceeded 256 log lines | Log periodic milestones only; return summary objects or stream logs |
+| High OCC retry rates | Write contention on shared documents | Consolidate/batch writes, namespace aggregates, bucket timestamps |
+| Slow query performance | Unindexed scan or post-index `.filter()` | Add composite index matching query predicates |
+| `"1 unawaited operation"` warning | Dangling promises from `void fn()` or `.catch()` | `await` every promise before returning |
 
 ### Decision Matrix: When to Use Each Pattern
 
 | Use Case | Recommended Pattern | Alternative |
 | --- | --- | --- |
-| **Count/sum over <100 records** | Direct query with `.collect()` | N/A |
-| **Count/sum over 100–1000 records** | `.take(limit)` with head+1 pattern | Aggregate Component |
-| **Count/sum over >1000 records** | Convex Aggregate Component | Pre-computed counters (limited flexibility) |
-| **List 10–100 records** | `.take(n)` | `.paginate()` if client needs multiple pages |
-| **List unbounded records** | `.paginate(paginationOpts)` | Never use `.collect()` |
-| **Large text fields (>10KB)** | Separate detail table | Compression (if feasible) |
-| **High-frequency counters** | Aggregate Component with namespaces | Write-time counters (OCC risk) |
-| **Long-running processing (< 10 min)** | Action with progress logging (every 100 iterations) | Break into scheduled mutations |
-| **Long-running processing (> 10 min)** | Resumable action pattern or scheduled jobs | Sampling strategy for validation |
-| **Historical data retention** | Archive to S3/external storage | Accept storage costs |
+| **Count/sum over < 100 records** | Direct query with bounded `.take()` / `.collect()` | N/A |
+| **Count/sum over 100–1,000 records** | `.take(limit + 1)` with “N+” display | `@convex-dev/aggregate` |
+| **Count/sum over > 1,000 records** | `@convex-dev/aggregate` (`TableAggregate`) | Write-time counters (low write contention only) |
+| **List 10–100 records** | `.take(n)` | `.paginate()` for multi-page UIs |
+| **List unbounded records** | `.paginate(paginationOpts)` | Never `.collect()` |
+| **Large text/binary fields (> 10–50 KB)** | Separate detail table or file storage | Compression if stored in file storage |
+| **High-frequency counters** | `@convex-dev/aggregate` with namespaces | Sharded counter documents |
+| **Long-running job (< 30 min V8 / < 10 min Node)** | Action with milestone logging | Scheduled batch mutations |
+| **Long-running job (> action timeout)** | Checkpointed resumable action / scheduled chain | Sampling for audits |
+| **Historical data retention** | Export to external object storage (S3, R2) & delete | Dedicated deployment class |
 
 ### Recommended Limit Values for Common Scenarios
 
-This table provides practical limit values based on real-world usage patterns and Convex
-constraints:
+Always verify that `returned_count <= 8,192` (array limit) **and**
+`scanned_count × avg_doc_size < 16 MiB` (transaction read limit):
 
 | Scenario | Recommended Limit | Rationale |
 | --- | --- | --- |
-| **Log/event queries** | 8,000 max return | Stays under 8,192 array limit with formatting overhead |
-| **Activity tracking scans** | 10,000 max scan | Prevents 8 MiB read with typical record sizes (0.5-1KB each) |
-| **Large text collection queries** | 1,000 per parent | Combined with 900KB content limit prevents excessive reads |
-| **Dashboard tab counts** | 50-100 with head+1 | Balances UX clarity with query performance |
-| **Truncated text fields** | 500 characters | Prevents 8 MiB return limit with thousands of records |
-| **Large content fields** | 900 KB max | Leaves 100KB+ headroom below 1 MiB document limit |
-| **Relational data queries** | 10,000-20,000 | Typical collection sizes stay well under limits |
-| **File storage content** | 50 KB before compression | Use Brotli compression (3:1 ratio) for larger content |
+| **Bounded list/event returns** | <= 8,000 items | Stays under the 8,192 returned-array element limit with headroom |
+| **Small-document scan (<= 1 KB/doc)** | <= 10,000 scanned | Stays safely below 16 MiB read and 32,000-doc scan caps (aggregate or paginate if returning to client) |
+| **Large-blob collections (10–900 KB/item)** | Store blobs in detail table or file storage; keep listing docs < 2 KB and `.take(1000)` | Never scan hundreds of large documents in one transaction (e.g., 1,000 × 900 KB = 900 MB, far above 16 MiB) |
+| **Dashboard tab counts** | 50–100 with `limit + 1` | Fast reactive queries with clear “100+” UI labels |
+| **Truncated preview fields** | ~500 characters | Keeps summary documents small for listing queries |
+| **Single document blob ceiling** | <= 900 KB max (detail table only) | Leaves headroom under 1 MiB doc cap; fetch by ID one at a time, never in list scans |
+| **Relational child lists** | <= 8,000 returned (or `.paginate()`) | Respects the 8,192 array return cap; paginate for larger collections |
+| **Large assets / HTML / transcripts** | Convex file storage (optionally compressed) | Avoids document size and transaction read caps entirely |
 
 ### When to Use File Storage vs. Document Fields
 
 | Content Size | Strategy | Implementation |
 | --- | --- | --- |
-| **<1 KB** | Store in document field | Direct field storage |
-| **1-10 KB** | Store in document field | Consider if used for listing/counting |
-| **10-50 KB** | Separate document or file storage | Use detail tables for on-demand fetch |
-| **50-900 KB** | **Must** use detail table or file storage | Approaching 1 MiB document limit |
-| **>900 KB** | **Must** use file storage with compression | Brotli compression for HTML/text (3:1 ratio) |
+| **< 1 KB** | Store in document field | Direct field storage |
+| **1–10 KB** | Store in document field | Acceptable if table is not scanned in large batches |
+| **10–50 KB** | Separate detail table or file storage | Fetch on demand by ID; omit from listing tables |
+| **50–900 KB** | Detail table (single-doc fetch) or file storage | Never include in multi-row scans |
+| **> 900 KB** | Convex file storage | Mandatory above 1 MiB document limit; compress large text/HTML if appropriate |
+
+* * *
+
+## References
+
+- [Convex Production Limits](https://docs.convex.dev/production/state/limits)
+- [Convex Pricing](https://www.convex.dev/pricing)
+- [Convex Best Practices](https://docs.convex.dev/understanding/best-practices)
+- [Convex Runtimes](https://docs.convex.dev/functions/runtimes)
+- [Indexes and Query Performance](https://docs.convex.dev/database/reading-data/indexes)
+- [Pagination Guide](https://docs.convex.dev/database/pagination)
+- [Full Text Search](https://docs.convex.dev/search/text-search)
+- [Vector Search](https://docs.convex.dev/search/vector-search)
+- [Scheduled Functions](https://docs.convex.dev/scheduling/scheduled-functions)
+- [Environment Variables](https://docs.convex.dev/production/environment-variables)
+- [Queries that Scale](https://stack.convex.dev/queries-that-scale)
+- [Convex Aggregate Component](https://github.com/get-convex/aggregate)
+- [Convex Helpers](https://github.com/get-convex/convex-helpers)
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

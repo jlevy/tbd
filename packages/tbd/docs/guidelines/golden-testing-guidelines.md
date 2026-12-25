@@ -22,7 +22,9 @@ examples:
 
 - Add a CLI to run scenarios, update goldens, and print diffs.
 
-- Keep scenarios few but end-to-end; tests must run fast in CI (<100ms each).
+- Keep scenarios few but end-to-end; target <100ms per scenario for in-process mocked
+  session tests (subprocess CLI goldens take longer per invocation, so keep each
+  scenario focused and run suites in parallel).
 
 - Prefer many small artifacts (shard by scenario/phase) over monolithic traces.
 
@@ -30,8 +32,9 @@ examples:
 
 - Review and commit session files with code; treat them as behavioral specs.
 
-- For CLI tools, use **tryscript** for console-output-based golden tests—run
-  `npx tryscript@latest docs` for syntax reference.
+- For CLI tools, use **tryscript** for console-output-based golden tests—install it as a
+  devDependency and run `pnpm exec tryscript docs` (or
+  `npx --no-install tryscript docs`) for the syntax reference.
 
 - Keep CLI commands, fixtures, and expected output independent of the implementation
   language when that preserves the same coverage.
@@ -129,13 +132,17 @@ results. You write commands and expected output in a readable markdown format, a
 tryscript handles execution, diffing, and updates.
 Examples in this document use tryscript syntax where applicable.
 
-Tryscript is **self-documenting**. Use these commands for full syntax and usage:
+Tryscript is **self-documenting**. With `tryscript` installed as a devDependency
+(preferred; see `supply-chain-hardening`), use these commands for full syntax and usage:
 
 ```bash
-npx tryscript@latest readme    # Overview, start here
-npx tryscript@latest docs      # Syntax quick reference (patterns, elisions, config)
-npx tryscript@latest --help    # CLI options
+pnpm exec tryscript readme    # Overview, start here
+pnpm exec tryscript docs      # Syntax quick reference (patterns, elisions, config)
+pnpm exec tryscript --help    # CLI options
 ```
+
+With npm, use `npx --no-install tryscript docs` (for ad-hoc runs outside a project, pin
+an exact version that meets the 14-day cool-off rather than `@latest`).
 
 **Key syntax** (see `tryscript docs` for complete reference):
 - `$ command`—command to run
@@ -146,7 +153,8 @@ npx tryscript@latest --help    # CLI options
 
 This guideline does not duplicate tryscript’s documentation.
 For pattern syntax, YAML frontmatter options, sandbox configuration, and advanced
-features, consult `npx tryscript@latest docs` directly.
+features, consult `pnpm exec tryscript docs` (or `npx --no-install tryscript docs`)
+directly.
 
 Sessions should be serialized in a clean text format.
 Generally, YAML is a good choice, but other text formats are also acceptable.
@@ -198,8 +206,8 @@ phrasing—the session diff shows exactly what changed.
 - Documentation: Session files serve as executable specifications
 
 - AI-assisted development: Agents can read session diffs to understand behavioral
-  changes right away and understand failures writing new tests or adding log messages to
-  tests
+  changes right away and understand failures without writing new tests or adding log
+  messages to tests
 
 **Prerequisites for reproducibility:**
 
@@ -232,8 +240,9 @@ before writing the session file.
 
 The core concepts have established precedents:
 
-- **Golden Master Testing** (Nat Pryce & Steve Freeman): Captures current behavior as a
-  “golden master” reference for regression testing.
+- **Golden Master Testing** (popularized for legacy systems by Michael Feathers,
+  Llewellyn Falco, and Emily Bache): Captures current behavior as a “golden master”
+  reference for regression testing.
   Records complete system behavior and filters out unstable/non-deterministic elements.
 
 - **Characterization Testing** (Michael Feathers, *Working Effectively with Legacy
@@ -281,7 +290,7 @@ const UserActionSchema = z.object({
   timestamp: z.number(), // unstable - will be filtered
   requestId: z.string(), // unstable - generated
   action: z.string(), // stable
-  payload: z.record(z.unknown()), // stable
+  payload: z.record(z.string(), z.unknown()), // stable
 });
 ```
 
@@ -308,13 +317,24 @@ Options:
 
 - Normalize to canonical form (sort arrays, trim whitespace)
 
-Example filter function:
+Example recursive filter function (walk nested objects and arrays as well as top-level
+keys so unstable fields inside payloads are scrubbed consistently):
 
 ```typescript
-const UNSTABLE = ['timestamp', 'requestId', 'transactionId', 'duration'];
+const UNSTABLE = new Set(['timestamp', 'requestId', 'transactionId', 'duration']);
 
-function filterEvent(event: Record<string, unknown>) {
-  return Object.fromEntries(Object.entries(event).filter(([k]) => !UNSTABLE.includes(k)));
+function filterValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(filterValue);
+  }
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value)
+        .filter(([k]) => !UNSTABLE.has(k))
+        .map(([k, v]) => [k, filterValue(v)]),
+    );
+  }
+  return value;
 }
 ```
 
@@ -429,7 +449,9 @@ Tests compare actual session output against committed golden files and fail on a
 
 ### 6. Design for Fast CI
 
-Golden tests should run in under 100ms per scenario:
+In-process mocked golden tests should run in under 100ms per scenario (subprocess-based
+CLI goldens such as `tryscript` incur process-startup overhead, so batch related
+commands into cohesive scenarios and run test files in parallel):
 
 - Run in mocked mode (no network, no external services)
 
@@ -470,7 +492,8 @@ compareToGolden(session, 'checkout-flow.yaml');
 
 // Additional invariants beyond raw diff
 assert(session.events.filter((e) => e.type === 'payment').length === 1);
-assert(session.events.find((e) => e.type === 'order_created')?.total > 0);
+const orderCreated = session.events.find((e) => e.type === 'order_created');
+assert(orderCreated !== undefined && orderCreated.total > 0);
 ```
 
 **Why**: Raw diffs catch unexpected changes; targeted assertions catch semantic
@@ -608,21 +631,35 @@ Tools like `grep`, `jq`, `awk`, `head`, `tail`, or inline parsing scripts are al
 to extract narrow slices—converting your session test back into unit test mentality and
 losing the ability to catch unanticipated changes.
 
-The following examples use tryscript-style console output (command followed by expected
-output), but the principle applies to any session testing approach:
+The following examples use tryscript-style console blocks (one `$ ` command per fenced
+block followed by expected output), and the principle applies to any session testing
+approach.
 
-```bash
-# WRONG: Extracting narrow slices hides context
+**WRONG:** Extracting narrow slices hides context:
+
+```console
 $ grep "^node_modules/$" .gitignore
 node_modules/
+```
+
+```console
 $ grep -c "^dist/$" .gitignore
 1
-$ cat config.json | jq '.settings.timeout'
+```
+
+```console
+$ jq '.settings.timeout' config.json
 30
+```
+
+```console
 $ my-app status --json | node -e "console.log(JSON.parse(require('fs').readFileSync(0)).count)"
 4
+```
 
-# RIGHT: Show the full content
+**RIGHT:** Show the full content in each block:
+
+```console
 $ cat .gitignore
 # Dependencies
 node_modules/
@@ -634,7 +671,9 @@ build/
 # Environment
 .env
 .env.local
+```
 
+```console
 $ cat config.json
 {
   "name": "my-app",
@@ -643,7 +682,9 @@ $ cat config.json
     "retries": 3
   }
 }
+```
 
+```console
 $ my-app status --json
 {
   "status": "healthy",
@@ -781,29 +822,40 @@ Golden session testing works well alongside other testing strategies:
 
 - Feathers, Michael. *Working Effectively with Legacy Code*. Prentice Hall, 2004.
 
-- Pryce, Nat & Freeman, Steve.
-  *Growing Object-Oriented Software, Guided by Tests*. Addison-Wesley, 2009.
+**Articles and Talks**:
 
-**Articles**:
-
-- Mitchell Hashimoto, “Testing with Golden Files”:
-  https://mitchellh.com/writing/golden-files
+- Mitchell Hashimoto, “Advanced Testing with Go” (GopherCon 2017 talk, popularizing Go’s
+  `testdata/` golden-file pattern and `-update` flag)
 
 - Llewellyn Falco, Approval Testing methodology: https://approvaltests.com/
+
+- Emily Bache, Approval Testing & Golden Master (TextTest): https://www.texttest.org/
 
 - Characterization Testing (Wikipedia):
   https://en.wikipedia.org/wiki/Characterization_test
 
 **Tools and Frameworks**:
 
+- tryscript (Markdown CLI golden tests): https://github.com/jlevy/tryscript
+
+- Vitest Snapshot Testing: https://vitest.dev/guide/snapshot.html
+
 - Jest Snapshot Testing: https://jestjs.io/docs/snapshot-testing
 
 - Playwright Snapshots (non-image): https://playwright.dev/docs/test-snapshots
 
+- syrupy (Python snapshot testing for pytest): https://github.com/syrupy-project/syrupy
+
+- expecttest (Python inline expect/golden testing): https://github.com/ezyang/expecttest
+
 - Go “testdata/” convention: https://pkg.go.dev/cmd/go#hdr-Test_packages
 
-- Bazel diff-based golden tests:
-  https://bazelbuild.github.io/rules_testing/overview.html
+- Bazel diff-based golden tests (`bazel_skylib` `diff_test`):
+  https://github.com/bazelbuild/bazel-skylib/blob/main/docs/diff_test_doc.md
+
+- insta (Rust): https://github.com/mitsuhiko/insta
+
+- Verify (.NET): https://github.com/VerifyTests/Verify
 
 - VCR (Ruby): https://github.com/vcr/vcr
 
@@ -812,14 +864,6 @@ Golden session testing works well alongside other testing strategies:
 - PollyJS (Netflix): https://netflix.github.io/pollyjs/
 
 - WireMock (service virtualization): https://wiremock.org/docs/record-playback/
-
-- insta (Rust): https://github.com/mitsuhiko/insta
-
-- Verify (.NET): https://github.com/VerifyTests/Verify
-
-- ScalaTest Matchers: https://www.scalatest.org/user_guide/using_matchers
-
-- Concordion (Java): https://concordion.org/
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

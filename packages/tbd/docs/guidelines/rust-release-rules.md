@@ -139,7 +139,11 @@ Before the first release, record for every artifact:
 - Linux libc family and minimum version or static-link claim;
 - macOS deployment target as well as `x86_64` or `aarch64`;
 - Windows ABI and architecture, normally an explicit MSVC target;
-- enabled features and release profile; and
+- enabled features and release profile;
+- code-signing and notarization contract when distributing desktop executables (macOS
+  Developer ID signing plus Apple notarization so Gatekeeper accepts downloaded
+  binaries, and Windows Authenticode signing to avoid SmartScreen blocks, with signing
+  credentials scoped strictly to the protected release job); and
 - the native host that extracts, installs, and smoke-tests it.
 
 A common initial matrix for a broadly used CLI considers Linux and macOS on x86_64 and
@@ -302,9 +306,9 @@ The first-publication paths differ:
   crate-name scopes for the planned new crates; crate scopes can match future crates, so
   first publication does not require an unrestricted token.
   Publish the initial version; configure the exact repository, workflow, and environment
-  publisher for every crate; enable trusted-publishing-only mode; then revoke and remove
-  the bootstrap token.
-  See the current
+  publisher for every crate (crates.io supports both GitHub Actions and GitLab CI/CD on
+  GitLab.com); enable trusted-publishing-only mode; then revoke and remove the bootstrap
+  token. See the current
   [crates.io trusted-publishing documentation](https://crates.io/docs/trusted-publishing)
   together with the accepted
   [token-scopes RFC](https://rust-lang.github.io/rfcs/2947-crates-io-token-scopes.html)

@@ -6,7 +6,7 @@ category: desktop
 ---
 # macOS WebView Shell Patterns
 
-**Last Updated:** 2026-11-08
+**Last Updated:** 2026-12-25
 
 ## Executive Summary
 
@@ -77,27 +77,27 @@ Recheck those first.
 
 ### Last Researched Versions
 
-Observed 2026-11-08 from the GitHub Releases and Contents APIs, Apple’s documentation
-metadata (`developer.apple.com/tutorials/data/documentation/<symbol>.json`), and a local
-toolchain (macOS 26.5.2, Xcode 26.6, Apple M1 Pro).
-The cool-off rule of `tbd guidelines supply-chain-hardening`: a release is eligible if
-its UTC publish date is on or before 2026-10-25, 14 days before 2026-11-08. Anything
-later is marked as inside the cool-off.
+Observed 2026-12-25 from the GitHub Releases and Contents APIs and Apple’s documentation
+metadata (`developer.apple.com/tutorials/data/documentation/<symbol>.json`); the local
+probe measurements below were collected on 2026-11-08 (macOS 26.5.2, Xcode 26.6, Apple
+M1 Pro). The cool-off rule of `tbd guidelines supply-chain-hardening`: a release is
+eligible if its UTC publish date is on or before 2026-12-11, 14 days before 2026-12-25.
+Anything later is marked as inside the cool-off.
 
 | Thing | Version | Check For Updates |
 | --- | --- | --- |
 | **macOS** | 27.x current; 26.7.x and 15.8.x receive security updates | macOS 27 shipped 2026-09-14 and runs only on Apple silicon. 26 is the last release for Intel Macs. 14 lost security updates in September 2026. |
-| **Xcode** | 26.6 (17F113), Swift 6.3.3 | Default on the `macos-26` runner. Xcode 27.1 is the default on the `xcode-27` preview image. |
-| **Swift** | 6.4.2 (GitHub release 2026-10-30), **inside the cool-off**; 6.4.1 (2026-10-15) is eligible | [swift.org](https://www.swift.org/install/macos/). Xcode 26.6 bundles 6.3.3. The examples target Swift 6 language mode. |
+| **Xcode** | 26.6 (17F113), Swift 6.3.3 | Default on the `macos-26` runner. Xcode 27.1 (27A9275) is the default on the GA `xcode-27` image (with 27.2 and 27.3 RC). |
+| **Swift** | 6.4.3 (2026-11-20), eligible; 6.4.4 (2026-12-16) is **inside the cool-off** | [swift.org](https://www.swift.org/install/macos/). Xcode 26.6 bundles 6.3.3. The examples target Swift 6 language mode. |
 | **SwiftPM tools version** | 6.2 | Needed for `swiftSettings: [.defaultIsolation(MainActor.self)]`. |
-| **GitHub macOS runners** | `macos-26` / `macos-latest` (arm64): macOS 26.6.2, image 20261026, Xcode 26.0.1 to 26.6 | [actions/runner-images](https://github.com/actions/runner-images). `macos-15`: macOS 15.8.2, Xcode 16.4 default plus 26.0.1 to 26.3. **macOS 14 images retired from GitHub Actions on 2026-11-02**; Azure DevOps keeps macOS 14 Intel images until 2026-11-23 ([runner-images#15226](https://github.com/actions/runner-images/issues/15226)). |
-| **Sparkle** | 2.10.1 (2026-10-25), eligible | [Releases](https://github.com/sparkle-project/Sparkle/releases). Published on the cutoff date, so it is eligible; 2.10.0 (2026-09-13) is the previous release. **Never pin below 2.9.6** (see [Updates](#7-updates)). Minimum macOS 12. |
-| **swift-subprocess** (optional) | 1.0.2 (2026-10-16) | [swiftlang/swift-subprocess](https://github.com/swiftlang/swift-subprocess). Requires Swift 6.2. |
-| **XcodeGen** (optional) | 2.46.0 (2026-07-16) | [yonaskolb/XcodeGen](https://github.com/yonaskolb/XcodeGen). |
-| **Tuist** (optional) | 4.215.1 (2026-11-08), **inside the cool-off** | Releases near daily; a pin must be a release at least 14 days old. |
-| **Homebrew** | 7.0.12 (2026-11-02), **inside the cool-off**; 7.0.10 (2026-10-19) is the newest eligible release | [Homebrew/brew releases](https://github.com/Homebrew/brew/releases). Cask policy is in `docs/Acceptable-Casks.md`. |
+| **GitHub macOS runners** | `macos-26` / `macos-latest` (arm64): macOS 26.7.3, image 20261215, Xcode 26.0.1 to 26.6; `xcode-27` (GA, arm64): macOS 27.0.1, image 20261216, Xcode 27.1 default | [actions/runner-images](https://github.com/actions/runner-images). `macos-15`: macOS 15.8.3, image 20261215, Xcode 16.4 default plus 26.0.1 to 26.3 (deprecation begins August 2027, [runner-images#15456](https://github.com/actions/runner-images/issues/15456)). **`xcode-27` is now GA** ([runner-images#15397](https://github.com/actions/runner-images/issues/15397)). All macOS 14 images are retired (GitHub Actions 2026-11-02; Azure DevOps Intel 2026-11-23). |
+| **Sparkle** | 2.10.1 (2026-10-25), aged pin; 2.11.0 (2026-12-13) and 2.11.1 (2026-12-23) are **inside the cool-off** (eligible under the security exception) | [Releases](https://github.com/sparkle-project/Sparkle/releases). **Never pin below 2.9.6**; 2.11.0 fixes `.pkg` downgrade replay (`GHSA-gcjm-h3jh-p2vc`) and a sandbox escape (`GHSA-rw5q-p75w-q253`), and 2.11.1 fixes bsdiff control-length underflow/overflow (`GHSA-gp69-q8j4-86h7`) (see [Updates](#7-updates)). Minimum macOS 12. |
+| **swift-subprocess** (optional) | 1.0.3 (2026-12-07), eligible | [swiftlang/swift-subprocess](https://github.com/swiftlang/swift-subprocess). Requires Swift 6.2. |
+| **XcodeGen** (optional) | 2.49.1 (2026-12-10), eligible | [yonaskolb/XcodeGen](https://github.com/yonaskolb/XcodeGen). |
+| **Tuist** (optional) | Releases near daily | Pin a release at least 14 days old. |
+| **Homebrew** | 7.0.21 (2026-12-11), eligible; 7.0.22 (2026-12-21) is **inside the cool-off** | [Homebrew/brew releases](https://github.com/Homebrew/brew/releases). Cask policy is in `docs/Acceptable-Casks.md`. |
 | **notarytool** | 1.1.2 (41), in Xcode 26.6 | `xcrun notarytool --version`. |
-| **actions/checkout** | v7.0.1 (2026-07-20), commit `3d3c42e5aac5ba805825da76410c181273ba90b1` | Pin by full SHA. |
+| **GitHub Actions** | `actions/checkout` v7.0.1 (`3d3c42e5aac5ba805825da76410c181273ba90b1`); `actions/upload-artifact` v7.0.2 (`cf430e030ddbb5b0abf93d22962f4752f3646cd9`); `actions/download-artifact` v8.0.2 (`9000827ccba6bdab643e8b6fd33ac0654aef8333`) | Pin every Action by full 40-character commit SHA. |
 
 ### Reminders When Updating
 
@@ -128,14 +128,14 @@ later is marked as inside the cool-off.
 | Option | Engine | Platforms | Shell language | Updater | Fits when |
 | --- | --- | --- | --- | --- | --- |
 | **Swift + AppKit + WKWebView** (this document) | System WebKit | macOS | Swift | Sparkle 2, or a cask plus a notice | macOS only; you want the smallest, most native app and can own about 1k lines of Swift. |
-| **Tauri 2** (2.12.5, 2026-10-21) | System WebKit on macOS | macOS, Windows, Linux, mobile | Rust | Built in, minisign-verified | You need more than one OS and accept a Rust toolchain. See `tbd guidelines tauri-app-development-patterns`. |
-| **Electron** (45.0.0, 2026-10-21; 45.2.3 of 2026-11-04 is inside the cool-off) | Bundled Chromium | macOS, Windows, Linux | JavaScript or TypeScript | Squirrel or electron-updater | You need one engine everywhere or Chromium-only APIs. A minimal arm64 app installs at about 300MB. See `tbd guidelines electron-app-development-patterns`. |
-| **Electrobun** (2.0.6, 2026-11-04, inside the cool-off; 2.0.4 of 2026-10-18 is eligible) | System WebKit or bundled CEF | macOS, Windows, Linux | TypeScript | Built in; checks SHA-256 but **verifies no signature** as of 2.0.6 | Internal or trusted audiences only. See `tbd guidelines electrobun-app-development-patterns`. |
+| **Tauri 2** (2.13.0, 2026-11-28; 2.13.1 of 2026-12-12 is inside the cool-off) | System WebKit on macOS | macOS, Windows, Linux, mobile | Rust | Built in, minisign-verified | You need more than one OS and accept a Rust toolchain. See `tbd guidelines tauri-app-development-patterns`. |
+| **Electron** (45.8.2, 2026-12-18, security exception; 45.7.0 of 2026-12-09 is the aged pin) | Bundled Chromium | macOS, Windows, Linux | JavaScript or TypeScript | Squirrel or electron-updater | You need one engine everywhere or Chromium-only APIs. A minimal arm64 app installs at about 300MB. See `tbd guidelines electron-app-development-patterns`. |
+| **Electrobun** (2.0.8, 2026-12-01, eligible) | System WebKit or bundled CEF | macOS, Windows, Linux | TypeScript | Built in; checks SHA-256 but **verifies no signature** | Internal or trusted audiences only. See `tbd guidelines electrobun-app-development-patterns`. |
 | **pywebview** (6.2.1, 2026-04-15) | System WebKit, in the Python process | macOS, Windows, Linux | Python | None | A local, unsigned convenience window for a Python tool. One maintainer, no URL-scheme or document-type handling. |
-| **Wails v3** (3.1.0, 2026-11-01, inside the cool-off) | System WebKit | macOS, Windows, Linux | Go | Built in | Revisit later: at commit `035f5c8` its macOS backend had no navigation policy, `createWebViewWith`, or `WKDownload` handling. |
+| **Wails v3** (3.1.0, 2026-11-01; 3.2.0 of 2026-12-23 is inside the cool-off) | System WebKit | macOS, Windows, Linux | Go | Built in | Revisit later: at commit `035f5c8` its macOS backend had no navigation policy, `createWebViewWith`, or `WKDownload` handling. |
 | **Zero shell**: installed web app or Chromium `--app` | The user’s browser | Any | None | The server’s own | The server is already long-lived on one fixed origin and you need no Dock drops, URL scheme, or privacy identity. |
 
-Versions are from the npm, crates.io, PyPI, and GitHub release APIs on 2026-11-08.
+Versions are from the npm, crates.io, PyPI, and GitHub release APIs on 2026-12-25.
 
 ### What It Costs
 
@@ -346,14 +346,16 @@ One window controller per window.
 The configuration below is the baseline for a local web UI:
 
 ```swift
-final class BrowserWindowController: NSWindowController, NSWindowDelegate {
+final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
     var appOrigin: URL?
     let webView: DropAwareWebView
     private let container: WebContainerView
     private let textFinder = NSTextFinder()
+    private var recentCrashTimestamps: [ContinuousClock.Instant] = []
 
     /// Pass `configuration` only from `createWebViewWith`, which requires it.
-    init(appOrigin: URL?, configuration: WKWebViewConfiguration? = nil) {
+    /// Set `isPrimary: false` for child windows so they do not overwrite the primary autosave frame.
+    init(appOrigin: URL?, configuration: WKWebViewConfiguration? = nil, isPrimary: Bool = true) {
         self.appOrigin = appOrigin
         let config = configuration ?? WKWebViewConfiguration()
         if configuration == nil {
@@ -372,7 +374,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered, defer: false)
         window.contentView = container
-        window.setFrameAutosaveName("BrowserWindow")
+        if isPrimary {
+            window.setFrameAutosaveName("BrowserWindow")
+        }
         super.init(window: window)
         window.delegate = self
         webView.navigationDelegate = self
@@ -385,10 +389,46 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("unused") }
 
+    func windowWillClose(_ notification: Notification) {
+        // Release strong references held by AppDelegate so closed child windows do not leak.
+        (NSApp.delegate as? AppDelegate)?.release(self)
+    }
+
+    @objc func reloadPage(_ sender: Any?) { webView.reload() }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case #selector(reloadPage(_:)), #selector(printPage(_:)):
+            return webView.url != nil
+        case #selector(zoomIn(_:)):
+            return webView.pageZoom < 3
+        case #selector(zoomOut(_:)):
+            return webView.pageZoom > 0.5
+        case #selector(zoomReset(_:)):
+            return abs(webView.pageZoom - 1) > 0.001
+        default:
+            return true
+        }
+    }
+
     func isAppOrigin(_ url: URL) -> Bool {
         guard let appOrigin else { return false }
-        return url.scheme == appOrigin.scheme && url.host == appOrigin.host
-            && url.port == appOrigin.port
+        let scheme = url.scheme?.lowercased()
+        let appScheme = appOrigin.scheme?.lowercased()
+        guard scheme == appScheme,
+              url.host?.lowercased() == appOrigin.host?.lowercased()
+        else { return false }
+        return normalizedPort(for: url, scheme: scheme)
+            == normalizedPort(for: appOrigin, scheme: appScheme)
+    }
+
+    private func normalizedPort(for url: URL, scheme: String?) -> Int? {
+        if let port = url.port { return port }
+        switch scheme {
+        case "http": return 80
+        case "https": return 443
+        default: return nil
+        }
     }
 }
 ```
@@ -406,7 +446,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
   It is Safari’s inspector, attached remotely, not an in-window DevTools panel.
 - **WebContent can die.** If the WebContent process crashes or is killed under memory
   pressure, `webViewWebContentProcessDidTerminate(_:)` fires and the view goes blank.
-  Reload or show an error; do not leave a white window.
+  Reload automatically with a bounded loop cap (for example, at most two automatic
+  reloads within 30 seconds), then show a native error view with a manual Reload button
+  so a crashing page cannot spin forever.
+- **Script message handlers (`WKScriptMessageHandler`).** If you bridge page JavaScript
+  back to Swift, `WKUserContentController.add(_:name:)` holds a **strong reference** to
+  the handler: registering `self` directly creates a retain cycle between the window
+  controller and its web view.
+  Wrap the handler in a small weak-reference proxy object (or unregister every name in
+  `windowWillClose`), and always check `message.frameInfo.isMainFrame` and
+  `message.frameInfo.securityOrigin` / `message.frameInfo.request.url` against
+  `isAppOrigin` before acting on any message.
 
 A new port is a new origin, even with a persistent website data store.
 Store durable drafts and preferences in the backend or native app data.
@@ -426,14 +476,19 @@ extension BrowserWindowController: WKNavigationDelegate {
         decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
     ) {
         guard let url = action.request.url else { return decisionHandler(.cancel) }
-        if action.shouldPerformDownload { return decisionHandler(.download) }
+        let scheme = url.scheme?.lowercased() ?? ""
         if action.targetFrame?.isMainFrame == false {
             return decisionHandler(.allow)  // subframes: leave to the page's CSP
         }
-        if isAppOrigin(url) || ["about", "blob", "data"].contains(url.scheme ?? "") {
+        let isAllowedInApp = isAppOrigin(url) || ["about", "blob", "data"].contains(scheme)
+        if action.shouldPerformDownload {
+            // Check origin before permitting a download so external links cannot trigger it.
+            return decisionHandler(isAllowedInApp ? .download : .cancel)
+        }
+        if isAllowedInApp {
             return decisionHandler(.allow)
         }
-        if url.scheme == "http" || url.scheme == "https" || url.scheme == "mailto" {
+        if ["http", "https", "mailto"].contains(scheme) {
             NSWorkspace.shared.open(url)  // everything else belongs in the default browser
         }
         decisionHandler(.cancel)  // includes file:// navigations from stray drops
@@ -443,12 +498,37 @@ extension BrowserWindowController: WKNavigationDelegate {
         _ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
         decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void
     ) {
-        decisionHandler(response.canShowMIMEType ? .allow : .download)
+        let disposition = (response.response as? HTTPURLResponse)?
+            .value(forHTTPHeaderField: "Content-Disposition")?.lowercased() ?? ""
+        if disposition.hasPrefix("attachment") || !response.canShowMIMEType {
+            return decisionHandler(.download)
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        let now = ContinuousClock.now
+        recentCrashTimestamps.removeAll { now - $0 > .seconds(30) }
+        recentCrashTimestamps.append(now)
+        if recentCrashTimestamps.count <= 2 {
+            webView.reload()
+        } else {
+            showCrashErrorView()  // offer a manual Reload button instead of looping
+        }
     }
 }
 ```
 
-Compare origins on scheme, host, and port.
+Compare origins on scheme, host, and port (case-insensitively for scheme and host, with
+default ports normalized).
 `127.0.0.1` and `localhost` are different origins, so pick one, always use it, and
 generate every URL from the server’s ready line.
 Ollama’s app makes the same split, keying on `localhost` and `127.0.0.1` in
@@ -467,14 +547,18 @@ extension BrowserWindowController: WKUIDelegate, WKDownloadDelegate {
         _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
         for action: WKNavigationAction, windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
-        guard let url = action.request.url else { return nil }
-        guard isAppOrigin(url) else {
-            NSWorkspace.shared.open(url)
+        let url = action.request.url
+        let isBlank = url == nil || url?.absoluteString.lowercased() == "about:blank"
+        guard isBlank || (url.map(isAppOrigin) ?? false) else {
+            if let url, ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") {
+                NSWorkspace.shared.open(url)
+            }
             return nil
         }
-        let child = BrowserWindowController(appOrigin: appOrigin, configuration: configuration)
+        let child = BrowserWindowController(
+            appOrigin: appOrigin, configuration: configuration, isPrimary: false)
         child.showWindow(nil)
-        (NSApp.delegate as? AppDelegate)?.adopt(child)  // keep a strong reference
+        (NSApp.delegate as? AppDelegate)?.adopt(child)  // strong ref; released in windowWillClose
         return child.webView  // WebKit loads the request into it
     }
 
@@ -482,15 +566,9 @@ extension BrowserWindowController: WKUIDelegate, WKDownloadDelegate {
         window?.close()  // the page called window.close()
     }
 
-    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
-        download.delegate = self
-    }
-
-    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
-        download.delegate = self
-    }
-
     /// A save panel is user intent, so no Downloads-folder privacy prompt is involved.
+    /// WKDownload requires the destination path not to exist yet (WKDownloadDelegate.h),
+    /// so remove any file the user chose to replace before calling completionHandler.
     func download(
         _ download: WKDownload, decideDestinationUsing response: URLResponse,
         suggestedFilename: String, completionHandler: @escaping @MainActor (URL?) -> Void
@@ -500,8 +578,23 @@ extension BrowserWindowController: WKUIDelegate, WKDownloadDelegate {
         panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
         guard let window else { return completionHandler(nil) }
         panel.beginSheetModal(for: window) { result in
-            completionHandler(result == .OK ? panel.url : nil)
+            guard result == .OK, let url = panel.url else {
+                return completionHandler(nil)
+            }
+            if FileManager.default.fileExists(atPath: url.path) {
+                do {
+                    try FileManager.default.removeItem(at: url)
+                } catch {
+                    return completionHandler(nil)
+                }
+            }
+            completionHandler(url)
         }
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
+        // Log and surface the failure to the user instead of letting downloads fail silently.
+        presentDownloadError(error)
     }
 
     func webView(
@@ -520,8 +613,13 @@ extension BrowserWindowController: WKUIDelegate, WKDownloadDelegate {
 ```
 
 `WKDownload` and `shouldPerformDownload` (the `download` attribute) need macOS 11.3.
-Apple documents that choosing a file in an Open or Save panel grants access “right away
-and any time in the future” without a prompt
+Always implement `download(_:didFailWithError:resumeData:)` so failed transfers (such as
+a destination error or dropped stream) are logged and surfaced rather than vanishing
+silently; note that `WKDownloadDelegate` requires the destination URL passed to
+`completionHandler` not to exist yet, or the download fails with error `-3000` when the
+user clicks **Replace** in `NSSavePanel`. Apple documents that choosing a file in an
+Open or Save panel grants access “right away and any time in the future” without a
+prompt
 ([NSDownloadsFolderUsageDescription](https://developer.apple.com/documentation/bundleresources/information-property-list/nsdownloadsfolderusagedescription)),
 which is why the save panel is the better default than writing straight into
 `~/Downloads`. JavaScript dialogs need `WKUIDelegate` methods too: per the SDK header,
@@ -642,10 +740,20 @@ final class DropAwareWebView: WKWebView {
             forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
     }
 
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        let operation = super.draggingEntered(sender)
+        if operation.isEmpty, onFileDrop != nil, !fileURLs(sender).isEmpty { return .copy }
+        return operation
+    }
+
     override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
         let operation = super.draggingUpdated(sender)
         if operation.isEmpty, onFileDrop != nil, !fileURLs(sender).isEmpty { return .copy }
         return operation
+    }
+
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        super.draggingExited(sender)
     }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
@@ -779,15 +887,20 @@ stop_requested = threading.Event()
 cleanup_complete = threading.Event()
 # Register only groups this server owns. Stop spawning on shutdown, reap children,
 # and remove finished groups promptly so an old PGID cannot be signaled later.
+# Guard all reads and mutations of `child_pgids` with `child_pgids_lock`.
+child_pgids_lock = threading.Lock()
 child_pgids: set[int] = set()
 
 
-def kill_child_groups(sig: int) -> None:
-    for pgid in list(child_pgids):
+def kill_child_groups(sig: int) -> bool:
+    with child_pgids_lock:
+        pgids = list(child_pgids)
+    for pgid in pgids:
         try:
             os.killpg(pgid, sig)
         except ProcessLookupError:
             pass
+    return bool(pgids)
 
 
 def request_graceful_stop() -> None:
@@ -806,10 +919,10 @@ def enforce_deadline() -> None:
 
 
 def stop_child_groups() -> None:
-    kill_child_groups(signal.SIGTERM)
+    has_children = kill_child_groups(signal.SIGTERM)
     # A production supervisor can return early after reaping and confirming each
     # group has exited. This skeleton gives registered groups a short grace period.
-    if child_pgids:
+    if has_children:
         time.sleep(0.5)
     kill_child_groups(signal.SIGKILL)
     # Reap Popen children owned by the production supervisor here.
@@ -826,12 +939,19 @@ def watch_stdin() -> None:
 # Handle SIGTERM without acquiring a Python lock from the signal handler.
 signal_read, signal_write = os.pipe()
 os.set_blocking(signal_write, False)
-signal.set_wakeup_fd(signal_write)
+signal.set_wakeup_fd(signal_write, warn_on_full_buffer=False)
 signal.signal(signal.SIGTERM, lambda signum, frame: None)
 
 def watch_sigterm() -> None:
-    os.read(signal_read, 1)
-    request_graceful_stop()
+    # Python writes one byte per handled signal (including SIGCHLD, SIGWINCH, etc.),
+    # so inspect every byte and stop only on SIGTERM.
+    while True:
+        data = os.read(signal_read, 64)
+        if not data:
+            return
+        if signal.SIGTERM in data:
+            request_graceful_stop()
+            return
 
 threading.Thread(target=enforce_deadline, daemon=True).start()
 threading.Thread(target=watch_sigterm, daemon=True).start()
@@ -887,27 +1007,51 @@ Call `posix_spawn` directly; the flags are documented in the local
 import Darwin
 import Foundation
 
+private final class ReadyGate: @unchecked Sendable {
+    private var ready = false
+    private let splitter = LineSplitter()
+    func feed(_ chunk: Data, sink: AsyncStream<String>.Continuation) {
+        guard !ready else { return }
+        splitter.append(chunk) { line in
+            guard !ready, ReadyLine.parse(line) != nil else { return }
+            ready = true
+            sink.yield(line)
+            sink.finish()
+        }
+    }
+}
+
+private final class ReapState: @unchecked Sendable {
+    var reaped = false
+}
+
 public nonisolated final class PosixServerProcess: ServerProcess, @unchecked Sendable {
     public let pid: pid_t
     public let lines: AsyncStream<String>
     private let lifeline: FileHandle  // write end of the child's stdin; open until we exit
-    private let output: FileHandle  // must outlive init, or its fd closes on dealloc
+    private let stdoutOutput: FileHandle  // must outlive init, or its fd closes on dealloc
+    private let stderrOutput: FileHandle  // separate pipe so stderr never corrupts ReadyLine JSON
+    private let processQueue = DispatchQueue(label: "com.example.shell.server-process")
+    private let reapState = ReapState()  // mutated only on processQueue
     private let exit = ExitLatch()  // resolves once with the wait status
     private let exitSource: DispatchSourceProcess
 
     public init(_ spec: LaunchSpec) throws {
         var stdinPipe: [Int32] = [-1, -1]
         var stdoutPipe: [Int32] = [-1, -1]
-        guard pipe(&stdinPipe) == 0 else { throw SpawnError.pipe(errno) }
-        guard pipe(&stdoutPipe) == 0 else {
+        var stderrPipe: [Int32] = [-1, -1]
+        let closePipes = {
+            for fd in stdinPipe + stdoutPipe + stderrPipe where fd >= 0 { close(fd) }
+        }
+        guard pipe(&stdinPipe) == 0, pipe(&stdoutPipe) == 0, pipe(&stderrPipe) == 0 else {
             let error = errno
-            close(stdinPipe[0])
-            close(stdinPipe[1])
+            closePipes()
             throw SpawnError.pipe(error)
         }
         // The parent's ends must not leak into any other child this app starts.
         _ = fcntl(stdinPipe[1], F_SETFD, FD_CLOEXEC)
         _ = fcntl(stdoutPipe[0], F_SETFD, FD_CLOEXEC)
+        _ = fcntl(stderrPipe[0], F_SETFD, FD_CLOEXEC)
 
         var attr: posix_spawnattr_t?
         posix_spawnattr_init(&attr)
@@ -929,7 +1073,7 @@ public nonisolated final class PosixServerProcess: ServerProcess, @unchecked Sen
         defer { posix_spawn_file_actions_destroy(&actions) }
         posix_spawn_file_actions_adddup2(&actions, stdinPipe[0], 0)
         posix_spawn_file_actions_adddup2(&actions, stdoutPipe[1], 1)
-        posix_spawn_file_actions_adddup2(&actions, stdoutPipe[1], 2)
+        posix_spawn_file_actions_adddup2(&actions, stderrPipe[1], 2)
 
         let argv = ([spec.executable] + spec.arguments).map { strdup($0) } + [nil]
         let envp = spec.environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
@@ -937,11 +1081,11 @@ public nonisolated final class PosixServerProcess: ServerProcess, @unchecked Sen
 
         var spawned: pid_t = 0
         let rc = posix_spawn(&spawned, spec.executable, &actions, &attr, argv, envp)
-        close(stdinPipe[0])
-        close(stdoutPipe[1])
+        close(stdinPipe[0]); stdinPipe[0] = -1
+        close(stdoutPipe[1]); stdoutPipe[1] = -1
+        close(stderrPipe[1]); stderrPipe[1] = -1
         guard rc == 0 else {
-            close(stdinPipe[1])
-            close(stdoutPipe[0])
+            closePipes()
             throw SpawnError.spawn(rc)
         }
         let child = spawned  // immutable, so @Sendable closures can capture it
@@ -949,16 +1093,26 @@ public nonisolated final class PosixServerProcess: ServerProcess, @unchecked Sen
         lifeline = FileHandle(fileDescriptor: stdinPipe[1], closeOnDealloc: true)
         try? lifeline.write(contentsOf: Data((spec.secret + "\n").utf8))  // the first stdin line
 
-        // Reserve one slot for the first valid readiness line. Logs use a separate sink.
+        // Create parent log directory (0700) and open server.log (0600, O_APPEND) so
+        // fresh installs never silently drop server logs.
+        try? FileManager.default.createDirectory(
+            at: spec.logURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
+        let logFD = open(spec.logURL.path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0o600)
+        let log = logFD >= 0 ? FileHandle(fileDescriptor: logFD, closeOnDealloc: true) : nil
+
+        // Reserve one slot for the first valid readiness line. Logs use a separate sink,
+        // and stderr has its own pipe so log lines never interleave with ReadyLine JSON.
         let (lineStream, lineSink) = AsyncStream<String>.makeStream(
             bufferingPolicy: .bufferingOldest(1))
         lines = lineStream
-        let log = try? FileHandle(forWritingTo: spec.logURL)
-        _ = try? log?.seekToEnd()
-        let splitter = LineSplitter()
-        let reader = FileHandle(fileDescriptor: stdoutPipe[0], closeOnDealloc: true)
-        output = reader
-        reader.readabilityHandler = { handle in
+        let gate = ReadyGate()
+        let stdoutReader = FileHandle(fileDescriptor: stdoutPipe[0], closeOnDealloc: true)
+        let stderrReader = FileHandle(fileDescriptor: stderrPipe[0], closeOnDealloc: true)
+        stdoutOutput = stdoutReader
+        stderrOutput = stderrReader
+        stdoutReader.readabilityHandler = { handle in
             let chunk = handle.availableData
             guard !chunk.isEmpty else {  // EOF: the child and its descendants closed it
                 handle.readabilityHandler = nil
@@ -966,20 +1120,29 @@ public nonisolated final class PosixServerProcess: ServerProcess, @unchecked Sen
                 return
             }
             try? log?.write(contentsOf: chunk)
-            splitter.append(chunk) { line in
-                guard ReadyLine.parse(line) != nil else { return }
-                lineSink.yield(line)
-                lineSink.finish()
+            gate.feed(chunk, sink: lineSink)  // stops feeding splitter once ready
+        }
+        stderrReader.readabilityHandler = { handle in
+            let chunk = handle.availableData
+            guard !chunk.isEmpty else {
+                handle.readabilityHandler = nil
+                return
             }
+            try? log?.write(contentsOf: chunk)
         }
 
-        // kqueue EVFILT_PROC with NOTE_EXIT; reap with waitpid so no zombie remains.
+        // kqueue EVFILT_PROC with NOTE_EXIT; serialize reap and signalGroup on
+        // processQueue so waitpid never races and signalGroup never kills a reused PID.
         let latch = exit
+        let queue = processQueue
+        let state = reapState
         let source = DispatchSource.makeProcessSource(
-            identifier: child, eventMask: .exit, queue: .global())
+            identifier: child, eventMask: .exit, queue: queue)
         let reap: @Sendable () -> Void = {
+            guard !state.reaped else { return }
             var status: Int32 = 0
             if waitpid(child, &status, WNOHANG) == child {
+                state.reaped = true
                 latch.resolve(status)
                 source.cancel()
             }
@@ -987,11 +1150,16 @@ public nonisolated final class PosixServerProcess: ServerProcess, @unchecked Sen
         source.setEventHandler(handler: reap)
         source.resume()
         exitSource = source
-        DispatchQueue.global().async(execute: reap)  // it may have exited before arming
+        queue.async(execute: reap)  // it may have exited before arming
     }
 
     public func waitForExit() async -> Int32? { await exit.wait() }
-    public func signalGroup(_ signal: Int32) { kill(-pid, signal) }
+    public func signalGroup(_ signal: Int32) {
+        processQueue.sync {
+            guard !reapState.reaped else { return }  // never signal a PID that was already reaped
+            _ = kill(-pid, signal)
+        }
+    }
 }
 ```
 
@@ -1067,49 +1235,71 @@ enum SessionAuth {
     }
 
     /// Cookies ignore ports, so the cookie name carries the instance's port.
-    static func installSessionCookie(in webView: WKWebView, server: URL, secret: String) async {
+    /// Pass a dedicated browser `sessionToken` (minted via a bearer-authenticated
+    /// `POST /auth/session` call, or passed as a second launch credential) rather than
+    /// reusing the bearer secret directly.
+    static func installSessionCookie(
+        in webView: WKWebView, server: URL, sessionToken: String
+    ) async {
         guard let host = server.host, let port = server.port,
               let cookie = HTTPCookie(properties: [
-                  .domain: host, .path: "/", .name: "session_\(port)", .value: secret,
+                  .domain: host, .path: "/", .name: "session_\(port)", .value: sessionToken,
                   HTTPCookiePropertyKey("HttpOnly"): "TRUE",
                   .sameSitePolicy: HTTPCookieStringPolicy.sameSiteStrict,
-              ])  // no expiry: a session cookie, with a new secret every launch
+              ])  // no expiry: a session cookie, rotated every launch
         else { return }
         await webView.configuration.websiteDataStore.httpCookieStore.setCookie(cookie)
     }
 }
 
 // Before each window's first load:
-await SessionAuth.installSessionCookie(in: controller.webView, server: serverURL, secret: secret)
+await SessionAuth.installSessionCookie(
+    in: controller.webView, server: serverURL, sessionToken: sessionToken)
 controller.load(serverURL)
 ```
 
 A probe on macOS 26.5.2 confirmed this path: the cookie set through `WKHTTPCookieStore`
 before the first load arrived on both the page request and the `EventSource` request,
 the store reported it `HttpOnly` with `SameSite=Strict`, and `document.cookie` in the
-page was empty.
-The server accepts the secret as the value of `session_<port>` as well as
-in a bearer header.
+page was empty. Minting a separate browser session token keeps the bearer secret out of
+the cookie jar (the server’s `session_<port>` cookie authorizes UI sessions only, while
+the bearer authorizes control and code-minting routes); accepting the bearer secret
+itself as the cookie value is only a simplified single-credential baseline when you do
+not separate those roles.
 
 **The server redeems a single-use exchange code.** Anything that cannot write the cookie
 store (an “Open in Browser” menu item, a CLI that opens the default browser) asks the
 server for a code with the bearer secret, then opens a URL carrying only that code:
 
 ```swift
+enum AuthError: Error {
+    case unexpectedStatus(Int?)
+    case invalidURL
+}
+
 func exchangeURL(server: URL, secret: String, next: String = "/") async throws -> URL {
     var request = URLRequest(url: server.appending(path: "auth/code"))
     request.httpMethod = "POST"
     request.setValue("Bearer \(secret)", forHTTPHeaderField: "Authorization")
     let configuration = URLSessionConfiguration.ephemeral
     configuration.connectionProxyDictionary = [:]
-    let (data, _) = try await URLSession(configuration: configuration).data(for: request)
+    let session = URLSession(configuration: configuration)
+    defer { session.finishTasksAndInvalidate() }
+    let (data, response) = try await session.data(for: request)
+    guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+        throw AuthError.unexpectedStatus((response as? HTTPURLResponse)?.statusCode)
+    }
     struct Code: Decodable { let code: String }
     let code = try JSONDecoder().decode(Code.self, from: data).code
-    var parts = URLComponents(
-        url: server.appending(path: "auth/redeem"), resolvingAgainstBaseURL: false)!
+    guard var parts = URLComponents(
+        url: server.appending(path: "auth/redeem"), resolvingAgainstBaseURL: false
+    ) else {
+        throw AuthError.invalidURL
+    }
     parts.queryItems = [URLQueryItem(name: "code", value: code),
                         URLQueryItem(name: "next", value: next)]
-    return parts.url!
+    guard let url = parts.url else { throw AuthError.invalidURL }
+    return url
 }
 ```
 
@@ -1423,8 +1613,13 @@ public nonisolated enum ServerRecordReader {
         guard info.st_mode & 0o077 == 0 else { throw .tooPermissive }
         guard info.st_size <= 16_384 else { throw .tooLarge }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
-        guard let data = try? handle.readToEnd(),
+        guard let data = try? handle.read(upToCount: 16_385),
+              data.count <= 16_384,
               let record = try? JSONDecoder().decode(ServerRecord.self, from: data),
+              record.protocolVersion == 1,
+              record.url.scheme?.lowercased() == "http",
+              (1...65535).contains(record.port),
+              record.url.port == record.port,
               record.url.host == "127.0.0.1" || record.url.host == "::1"
         else { throw .unreadable }
         return record
@@ -1545,8 +1740,12 @@ fi
 # nested bundles from the inside out. Resources, including scripts, are sealed by
 # the outer signature; do not sign a script separately or use --deep for signing.
 
-# 3. Sign the app after any nested code.
-codesign --force --sign "$SIGN_ID" --options runtime --timestamp "$APP"
+# 3. Sign the app after any nested code (--timestamp applies only to non-ad-hoc identities).
+sign_args=(--force --sign "$SIGN_ID" --options runtime)
+if [[ "$SIGN_ID" != "-" ]]; then
+  sign_args+=(--timestamp)
+fi
+codesign "${sign_args[@]}" "$APP"
 
 # 4. Verify. --deep is for verification only.
 codesign --verify --deep --strict --verbose=2 "$APP"
@@ -1644,7 +1843,7 @@ Whether to ship x86_64 at all is covered in
 
 ### Generated Xcode Projects
 
-Choose XcodeGen (2.46.0) or Tuist when you need `xcodebuild archive` and export,
+Choose XcodeGen (2.49.1) or Tuist when you need `xcodebuild archive` and export,
 Xcode-managed signing, asset catalogs, or several targets such as app extensions.
 [kiwix-apple](https://github.com/kiwix/kiwix-apple) generates its project from
 `project.yml` (macOS 14.6, `SWIFT_VERSION: 6`, `ENABLE_HARDENED_RUNTIME: YES`). Tuist
@@ -1654,18 +1853,18 @@ For a shell of about 1,000 lines with one target, the script is less to maintain
 ### GitHub-Hosted Runners
 
 From [actions/runner-images](https://github.com/actions/runner-images), observed
-2026-11-08:
+2026-12-25:
 
 | Label | Arch | macOS | Xcode |
 | --- | --- | --- | --- |
-| `macos-26`, `macos-latest` | arm64 | 26.6.2 (image 20261026) | **26.6 default**; 26.0.1, 26.1.1, 26.2, 26.3, 26.4.1, 26.5 |
-| `macos-15` | arm64 | 15.8.2 (image 20261028) | 16.4 default; 16.0 to 16.3; 26.0.1 to 26.3 |
+| `macos-26`, `macos-latest` | arm64 | 26.7.3 (image 20261215) | **26.6 default**; 26.0.1, 26.1.1, 26.2, 26.3, 26.4.1, 26.5 |
+| `macos-15` | arm64 | 15.8.3 (image 20261215) | 16.4 default; 16.0 to 16.3; 26.0.1 to 26.3 |
 | `macos-26-intel`, `macos-15-intel` | x64 | 26, 15 | Larger, slower runners |
-| `xcode-27` (preview) | arm64 | 27.0.1 | 27.1 default; 27.0; 27.2 RC |
+| `xcode-27` (GA) | arm64 | 27.0.1 (image 20261216) | **27.1 default**; 27.0, 27.2, 27.3 RC |
 
-“All macOS 14 images retired from GitHub Actions on November 2, 2026”; Azure DevOps
-keeps macOS 14 Intel images until 2026-11-23
-([runner-images#15226](https://github.com/actions/runner-images/issues/15226)). Select
+All macOS 14 images are retired (GitHub Actions 2026-11-02; Azure DevOps Intel
+2026-11-23), and macOS 15 runner deprecation begins August 2027
+([runner-images#15456](https://github.com/actions/runner-images/issues/15456)). Select
 Xcode explicitly (`sudo xcode-select -s /Applications/Xcode_26.6.app`) so an image
 update cannot change your compiler silently.
 Xcode 27 drops deployment targets below macOS 12; Sparkle 2.10.0 raised its own minimum
@@ -1746,26 +1945,39 @@ Inside out, each item once:
 3. The app itself.
 
 Verify with `codesign --verify --deep --strict --verbose=2`, then
-`spctl --assess --type execute -vv` after notarization.
+`spctl --assess --type execute -vv` and `syspolicy_check distribution` after
+notarization (`syspolicy_check notary-submission` also checks readiness before
+submitting to `notarytool`).
 
 ### A Release Job
 
-An outline for a tag-triggered GitHub Actions job (not run for this guideline; the
-commands follow
+An outline for a tag-triggered GitHub Actions release workflow (not run for this
+guideline; the signing commands follow
 [GitHub’s certificate guide](https://docs.github.com/en/actions/how-tos/deploy/deploy-to-third-party-platforms/sign-xcode-applications)
-and the local `notarytool submit --help`):
+and the local `notarytool submit --help`, and the job structure follows
+`tbd guidelines ci-and-gates-rules` and `tbd guidelines release-engineering-rules`):
 
 ```yaml
 name: release-macos
 on:
   push:
     tags: ["v*"]
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+cache-mode: none
+
 permissions:
-  contents: write                      # gh release upload
+  contents: read
+
 jobs:
-  release:
+  build-and-notarize:
     runs-on: macos-26                  # arm64, Xcode 26.6 default
     timeout-minutes: 45
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1776,16 +1988,18 @@ jobs:
           P12_BASE64: ${{ secrets.DEVELOPER_ID_P12_BASE64 }}
           P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
         run: |
+          umask 077
+          P12="$RUNNER_TEMP/cert.p12"
+          trap 'rm -f "$P12"' EXIT
           KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
           KEYCHAIN_PASSWORD="$(openssl rand -base64 24)"
-          echo "$P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          printf '%s' "$P12_BASE64" | base64 --decode > "$P12"
           security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
           security set-keychain-settings -lut 21600 "$KEYCHAIN"
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
-          security import "$RUNNER_TEMP/cert.p12" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
-          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$P12" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
           security list-keychain -d user -s "$KEYCHAIN"
-          rm "$RUNNER_TEMP/cert.p12"
       - name: Build and sign
         env:
           SIGN_ID: ${{ secrets.DEVELOPER_ID_IDENTITY }}  # "Developer ID Application: Name (TEAMID)"
@@ -1797,8 +2011,11 @@ jobs:
           ASC_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}  # Team keys only
         run: |
+          umask 077
           V="${GITHUB_REF_NAME#v}"
-          KEY="$RUNNER_TEMP/AuthKey.p8"; printf '%s' "$ASC_KEY_P8" > "$KEY"
+          KEY="$RUNNER_TEMP/AuthKey.p8"
+          trap 'rm -f "$KEY"' EXIT
+          printf '%s' "$ASC_KEY_P8" > "$KEY"
           notarize() {
             xcrun notarytool submit "$1" --key "$KEY" --key-id "$ASC_KEY_ID" \
               --issuer "$ASC_ISSUER_ID" --wait --timeout 30m
@@ -1809,19 +2026,54 @@ jobs:
           xcrun stapler staple dist/Example.app
           ditto -c -k --keepParent dist/Example.app "dist/Example-$V.zip"
           # The DMG: drag-to-Applications layout, signed, notarized, stapled.
-          mkdir -p dist/dmg && cp -R dist/Example.app dist/dmg/ && ln -s /Applications dist/dmg/
+          rm -rf dist/dmg && mkdir -p dist/dmg
+          ditto dist/Example.app dist/dmg/Example.app
+          ln -s /Applications dist/dmg/Applications
           hdiutil create -volname Example -srcfolder dist/dmg -ov -format UDZO "dist/Example-$V.dmg"
           codesign --sign "$SIGN_ID" --timestamp "dist/Example-$V.dmg"
           notarize "dist/Example-$V.dmg"
           xcrun stapler staple "dist/Example-$V.dmg"
           spctl --assess --type execute -vv dist/Example.app
-          rm "$KEY"
-      - name: Upload release assets
+          syspolicy_check distribution dist/Example.app
+          (cd dist && shasum -a 256 "Example-$V.zip" "Example-$V.dmg" > SHA256SUMS.txt)
+      - name: Upload validated release artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-release-assets
+          path: |
+            dist/Example-*.zip
+            dist/Example-*.dmg
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+  publish:
+    needs: build-and-notarize
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: write                  # gh release create
+    steps:
+      - name: Download validated release artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-release-assets
+          path: dist
+      - name: Create GitHub Release and upload assets
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" dist/Example-*.zip dist/Example-*.dmg --clobber
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            dist/Example-*.zip dist/Example-*.dmg dist/SHA256SUMS.txt \
+            --verify-tag --generate-notes
 ```
 
+- **Split build and publish authority.** The macOS signing and notarization job runs
+  read-only (`contents: read`) with `cache-mode: none`, and only the
+  environment-protected `publish` job receives `contents: write`. Use
+  `gh release create` (or `--draft` followed by `gh release edit --draft=false` when
+  staging for GitHub Immutable Releases or multi-channel verification)—never
+  `gh release upload` alone on a fresh tag push, which fails when no release exists yet.
 - **Use an App Store Connect API key** (`--key`, `--key-id`, and `--issuer`, which
   `notarytool` says is “Required for Team API Keys”) rather than an Apple ID and
   app-specific password.
@@ -1904,7 +2156,8 @@ Version them separately:
   available” notice that links to the DMG.
 - **The server**, if it lives outside the bundle, updates through its own installer (uv,
   npm, Homebrew), which the shell can run at startup or on request.
-  Apply the 14-day cool-off there too.
+  Apply the 14-day cool-off, disabled install scripts, and hash-pinned lockfiles there
+  too (`tbd guidelines supply-chain-hardening`).
 - **A server bundled inside the app** updates with the app, and must be signed and
   notarized with it.
 
@@ -1913,19 +2166,25 @@ Treat “the app was updated” as a trigger to reconcile the server environment
 ### Sparkle 2
 
 [Sparkle](https://sparkle-project.org/) is the standard updater for Developer ID apps.
-Pin a fixed version, and never one below 2.9.6. These advisories were published in 2026
-(GitHub security advisories API):
+Pin a fixed version, and never one below 2.9.6 (prefer 2.11.0+ / 2.11.1 once vetted or
+under the security exception for the late-2026 advisories below).
+These advisories were published in 2026 (GitHub security advisories API):
 
 | Advisory | Severity | Fixed in | Summary |
 | --- | --- | --- | --- |
 | CVE-2026-47121 (GHSA-hg88-v3cw-3qrh) | Medium | 2.9.2 | Binary delta apply follows intermediate symlinks in a malicious `.delta`. |
 | CVE-2026-47122 (GHSA-g3hp-f6mg-559v) | Medium | 2.9.2 | The installer’s XPC listener accepts unvalidated connections, allowing spoofed appcast data. |
 | CVE-2026-115568 (GHSA-gmj2-gq3j-vqmj) | Medium | 2.9.5 | Incomplete fix of CVE-2026-47121, allowing arbitrary file overwrite. |
-| GHSA-3x7w-j75x-ppq5 | High | 2.9.6 | The update is validated on the resolved path but moved via the unresolved path. |
-| GHSA-4v99-qgq9-6pxp | High | 2.9.6 | Root-privileged cache cleanup follows a symlink under the user’s home. |
+| CVE-2026-137938 (GHSA-3x7w-j75x-ppq5) | High | 2.9.6 | The update is validated on the resolved path but moved via the unresolved path. |
+| CVE-2026-137939 (GHSA-4v99-qgq9-6pxp) | High | 2.9.6 | Root-privileged cache cleanup follows a symlink under the user’s home. |
+| GHSA-gcjm-h3jh-p2vc | Medium | 2.11.0 | `.pkg` updates lack downgrade/product checks, allowing feed replay of an older signed `.pkg`. |
+| GHSA-rw5q-p75w-q253 | High | 2.11.0 | Sandboxed host can direct the installer to install and launch an unquarantined bundle validated against a key it supplies. |
+| GHSA-gp69-q8j4-86h7 | Medium | 2.11.1 | Negative bspatch control lengths cause heap buffer underflow/overflow in binary delta apply. |
 
 2.10.0 (2026-09-13) raised the minimum to macOS 12 and dropped CocoaPods.
-2.10.1 (2026-10-25) contains fixes and translations.
+2.10.1 (2026-10-25) is the newest release outside the 14-day cool-off as of 2026-12-25.
+2.11.0 (2026-12-13) adds `sparkle:bundleIdentifier` on signed feeds alongside the `.pkg`
+and sandbox fixes, and 2.11.1 (2026-12-23) patches the bsdiff delta-apply bounds bug.
 
 - **Sign updates with EdDSA.** Run `generate_keys` once (the private key goes in your
   login Keychain; export it into CI secrets for automated releases), put the public key
@@ -2179,7 +2438,7 @@ the store.
 
 ### Minimum macOS and Architecture
 
-- **Target macOS 15.** In November 2026 Apple ships security updates for 27, 26, and 15;
+- **Target macOS 15.** In December 2026 Apple ships security updates for 27, 26, and 15;
   macOS 14 lost them in September 2026. macOS 15 and later get the current WebKit with
   Safari 27, Local Network privacy exists only from 15, and the privacy test matrix
   stays at three releases.

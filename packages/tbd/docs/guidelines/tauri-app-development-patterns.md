@@ -6,7 +6,7 @@ category: desktop
 ---
 # Tauri App Development Patterns
 
-**Last Updated:** 2026-11-08
+**Last Updated:** 2026-12-25
 
 ## Executive Summary
 
@@ -41,10 +41,11 @@ Five things matter most when deciding:
 - **The system webview becomes your engine.** On macOS, WKWebView leaves `target=_blank`
   links, downloads, Reload, Back and Forward, and Find doing nothing until the app wires
   them, and any performance work measured in Chromium needs re-measuring in WebKit.
-  Linux is weaker still: WebRTC is unavailable in distro WebKitGTK, media served through
-  Tauri’s own asset protocol does not play, and drag-and-drop is broken across several
-  open issues. Read [What Breaks](#8-what-actually-breaks-across-webviews) before
-  committing.
+  Linux is weaker still: WebRTC is unavailable in distro WebKitGTK, drag-and-drop is
+  broken across several open issues, and media served through Tauri’s `asset://`
+  protocol did not play on Tauri ≤ 2.12.x (fixed in 2.13.0 via a bundled GStreamer
+  plugin, with a scope caveat).
+  Read [What Breaks](#8-what-actually-breaks-across-webviews) before committing.
 
 - **You pay in build time, not in bundle size.** Rust builds add minutes per CI job
   against a JavaScript-only toolchain, you cannot cross-compile macOS bundles, and Cargo
@@ -81,24 +82,24 @@ floor, the open macOS issues, the Linux webview situation, and the Tauri 3.0 sta
 
 ### Last Researched Versions
 
-Observed 2026-11-08 by querying the crates.io API, the npm registry, and GitHub releases
+Observed 2026-12-25 by querying the crates.io API, the npm registry, and GitHub releases
 directly. The 14-day cool-off in `tbd guidelines supply-chain-hardening` put the cut-off
-at 2026-10-25: a release is eligible if its UTC publish date is on or before that date,
+at 2026-12-11: a release is eligible if its UTC publish date is on or before that date,
 **Pin** is the newest eligible release, and a release marked *too new* becomes eligible
 on the date given.
 
 | Thing | Pin | Newest release | Notes |
 | --- | --- | --- | --- |
-| **tauri** (Rust crate) | **2.12.5** | 2.12.5, 2026-10-21 | MSRV 1.90. The stable line is 2.x; 3.0 is alpha only (see [Tauri 3.0](#10-tauri-30)). |
-| **tauri-build** | 2.7.4 | 2.7.4, 2026-10-21 | Versions on its own 2.7.x line. |
-| **tauri-cli / @tauri-apps/cli** | 2.12.4 | 2.12.4, 2026-10-21 | 2.12.0+ writes the app version into updater signatures. The npm package has no JavaScript dependencies, only per-platform optional binaries. |
-| **@tauri-apps/api** | 2.12.4 | 2.12.4, 2026-10-14 | Not needed when the page makes no IPC calls. |
-| **tauri-plugin-updater / @tauri-apps/plugin-updater** | **2.14.0** (2026-10-14) | 2.14.1, 2026-10-28: *too new* until 2026-11-11 | 2.14.1 only moves to `zip` 9 (Windows extraction) and `base64` 0.23. `requireSignedVersion` needs 2.12.0+. |
-| **tauri-plugin-shell / @tauri-apps/plugin-shell** | **2.5.0** (2026-10-10) | 2.6.0, 2026-10-28: *too new* until 2026-11-11 | 2.5.0 adds process groups; 2.6.0 adds `Command::kill_on_drop`. Never below 2.2.1 (GHSA-c9pr-q8gx-3mgp). |
-| **tauri-plugin-single-instance** | **2.5.4** (2026-10-14) | 2.5.5, 2026-10-28: *too new* until 2026-11-11 | Rust only; there is no JavaScript package. |
-| **tauri-plugin-deep-link / @tauri-apps/plugin-deep-link** | **2.6.2** (2026-10-14) | 2.6.3, 2026-10-28: *too new* until 2026-11-11 |  |
-| **tauri-plugin-window-state / @tauri-apps/plugin-window-state** | 2.5.0 | 2.5.0, 2026-09-26 |  |
-| **wry / tao** | transitive | 0.57.1 / 0.37.2, 2026-10-23 | Pulled in by `tauri`; the WKWebView behavior in [§8](#8-what-actually-breaks-across-webviews) was read from these versions. |
+| **tauri** (Rust crate) | **2.13.0** (2026-11-28) | 2.13.1, 2026-12-12: *too new* until 2026-12-26 | MSRV 1.92 (raised from 1.90 in 2.13.0). 2.13.0 fixed Linux `asset://` audio/video playback ([#15965](https://github.com/tauri-apps/tauri/pull/15965)) and added the `pacman` bundle target ([#8656](https://github.com/tauri-apps/tauri/pull/8656)); 2.13.1 embeds the GStreamer plugin into the bundler rather than downloading it at build time. The stable line is 2.x; 3.0 is alpha only (see [Tauri 3.0](#10-tauri-30)). |
+| **tauri-build** | **2.8.0** (2026-11-28) | 2.8.1, 2026-12-12: *too new* until 2026-12-26 | Versions on its own 2.8.x line. |
+| **tauri-cli / @tauri-apps/cli** | **2.13.0** (2026-11-28) | 2.13.1, 2026-12-12: *too new* until 2026-12-26 | 2.12.0+ writes the app version into updater signatures. The npm package has no JavaScript dependencies, only per-platform optional binaries. |
+| **@tauri-apps/api** | **2.13.0** | 2.13.0, 2026-11-28 | Not needed when the page makes no IPC calls. |
+| **tauri-plugin-updater / @tauri-apps/plugin-updater** | **2.14.1** | 2.14.1, 2026-10-28 | Cleared cool-off. Moves to `zip` 9 (Windows extraction) and `base64` 0.23. `requireSignedVersion` needs 2.12.0+. |
+| **tauri-plugin-shell / @tauri-apps/plugin-shell** | **2.6.0** | 2.6.0, 2026-10-28 | Cleared cool-off. 2.5.0 adds process groups; 2.6.0 adds `Command::kill_on_drop`. Never below 2.2.1 (GHSA-c9pr-q8gx-3mgp). |
+| **tauri-plugin-single-instance** | **2.5.5** | 2.5.5, 2026-10-28 | Cleared cool-off. Rust only; there is no JavaScript package. |
+| **tauri-plugin-deep-link / @tauri-apps/plugin-deep-link** | **2.6.3** | 2.6.3, 2026-10-28 | Cleared cool-off. |
+| **tauri-plugin-window-state / @tauri-apps/plugin-window-state** | **2.5.1** | 2.5.1, 2026-11-30 |  |
+| **wry / tao** | transitive | 0.58.2 (2026-11-26) / 0.38.0 (2026-11-24) | Pulled in by `tauri` 2.13.0; the WKWebView baseline in [§8](#8-what-actually-breaks-across-webviews) was read from 0.57.1 / 0.37.2. |
 | **tauri-apps/tauri-action** | action-v1.0.0, by commit SHA | action-v1.0.0, 2026-06-29 | v1.0.0 renamed inputs; see [CI](#ci). |
 | **Swatinem/rust-cache** | v2.9.3, by commit SHA | v2.9.3, 2026-10-20 |  |
 | **Minimum version to pin** | **2.11.6** |  | 2.11.6 fixes GHSA-w28w-mhc8-qvjv (high). Do not pin below it. |
@@ -108,17 +109,16 @@ on the date given.
 
 A version-alignment note, because the obvious guess is wrong: **the ecosystem is
 near-lockstep but not uniform.** A plugin’s Rust crate and JS package share a version
-(`tauri-plugin-updater` 2.14.0 matches `@tauri-apps/plugin-updater` 2.14.0), but the
-core crates version independently—`tauri` at 2.12.5, the CLI at 2.12.4, `tauri-build` at
-2.7.4, `@tauri-apps/api` at 2.12.4. Match plugin pairs; do not try to force the core
-crates to one number.
+(`tauri-plugin-updater` 2.14.1 matches `@tauri-apps/plugin-updater` 2.14.1), but the
+core crates version independently—`tauri` at 2.13.0, `tauri-build` at 2.8.0, and plugins
+on their own 2.x tracks.
+Match plugin pairs; do not try to force the core crates to one number.
 
 ### Reminders When Updating
 
-1. **Re-run the cool-off check, including the transitive graph.** On 2026-10-28 four of
-   the five plugins tracked here released at once, and a fresh lockfile pulls young
-   transitive crates even when every direct pin is old enough (see
-   [§7](#7-the-rust-supply-chain)).
+1. **Re-run the cool-off check, including the transitive graph.** A fresh lockfile pulls
+   young transitive crates unless Cargo’s native `global-min-publish-age` gate is
+   configured (see [§7](#7-the-rust-supply-chain)).
 
 2. **Recheck the security advisories** with
    `gh api repos/tauri-apps/tauri/security-advisories` and the same for
@@ -132,14 +132,16 @@ crates to one number.
 
 4. **Recheck the Linux webview story.** The GTK4 and WebKitGTK 6.0 migration
    ([#14684](https://github.com/tauri-apps/tauri/pull/14684)) addresses much of
-   [What Breaks on Linux](#8-what-actually-breaks-across-webviews) and was still an open
-   pull request on 2026-11-08.
+   [What Breaks on Linux](#8-what-actually-breaks-across-webviews) beyond the 2.13.0
+   `asset://` media fix and was still an open pull request.
 
-5. **Recheck Tauri 3.0.** It was at 3.0.0-alpha.6 with no announced release date.
+5. **Recheck Tauri 3.0.** It was at 3.0.0-alpha.7 (2026-12-13) with no announced release
+   date.
 
-6. **Recheck Cargo’s publish-age gate.** It is respected from Rust 1.100, scheduled for
-   2026-11-12; once that toolchain is the norm, the manual workaround in
-   [§7](#7-the-rust-supply-chain) can go.
+6. **Verify Cargo’s publish-age gate is enabled.** Rust 1.100.0 (2026-11-12; 1.101.0
+   shipped 2026-12-24) stabilized `registry.global-min-publish-age` on stable; keep it
+   configured in `.cargo/config.toml` and pin the toolchain in `rust-toolchain.toml`
+   (see [§7](#7-the-rust-supply-chain)).
 
 7. **Recheck `webviewInstallMode` sizes** against the
    [Windows installer docs](https://v2.tauri.app/distribute/windows-installer/).
@@ -149,7 +151,14 @@ crates to one number.
    The numbers here vary enormously with what you put in the Rust half.
 
 9. **Recheck the deprecation list.** The signer environment variables were renamed
-   (`tauri signer sign` still reads `TAURI_PRIVATE_KEY`) and the tray API is deprecated.
+   (`tauri signer sign` still reads `TAURI_PRIVATE_KEY`), and specific tray
+   method/option names were deprecated in favor of clearer replacements:
+   `iconAsTemplate` → `iconIsTemplate` (`app.trayIcon` / `TrayIconOptions`),
+   `TrayIconBuilder::icon_as_template` → `icon_templated`,
+   `TrayIcon::set_icon_as_template` / `setIconAsTemplate` → `set_icon_templated` /
+   `setIconTemplated`, and `menuOnLeftClick` / `setMenuOnLeftClick` →
+   `showMenuOnLeftClick` / `setShowMenuOnLeftClick` (the tray API itself is not
+   deprecated).
 
 * * *
 
@@ -160,8 +169,8 @@ crates to one number.
 | Layer | What it is | Role |
 | --- | --- | --- |
 | **Rust core** | Your `src-tauri` crate | Privileged process. Owns the filesystem, OS APIs, and command handlers. |
-| **TAO** | Windowing crate (0.37.2) | Windows, menus, tray, events. |
-| **WRY** | Webview abstraction (0.57.1) | Wraps each platform’s native webview. |
+| **TAO** | Windowing crate (0.38.0) | Windows, menus, tray, events. |
+| **WRY** | Webview abstraction (0.58.2) | Wraps each platform’s native webview. |
 | **Webview** | WebView2, WKWebView, WebKitGTK, Android System WebView | Your UI. No filesystem, no OS access. |
 
 The webview has no ambient privilege.
@@ -207,7 +216,7 @@ my-app/
 ├── src/                        # frontend—any framework; Vite is the near-universal bundler
 ├── package.json
 └── src-tauri/
-    ├── Cargo.toml              # tauri = "=2.12.5" (never below 2.11.6), plugins as crates
+    ├── Cargo.toml              # tauri = "=2.13.0" (never below 2.11.6), plugins as crates
     ├── Cargo.lock              # committed; build with --locked
     ├── tauri.conf.json
     ├── capabilities/
@@ -243,7 +252,7 @@ toolchain:
   "app": {
     "windows": [{ "title": "my-app", "width": 1200, "height": 800 }],
     "security": {
-      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost"
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost"
     }
   },
   "bundle": {
@@ -257,9 +266,12 @@ toolchain:
 Two details in that file repay attention.
 The `identifier` is the reverse-DNS bundle identifier and is painful to change after
 shipping, because it keys installation paths, update identity, and macOS signing.
-And the CSP’s `connect-src` must include `ipc: http://ipc.localhost`—that is the custom
-protocol IPC from the previous section, and a CSP that omits it silently breaks
-`invoke()` on Windows and Linux.
+And the CSP’s `connect-src` must include `'self'` (so same-origin `fetch()` calls are
+not blocked) alongside the custom-protocol IPC origins: `ipc:` (used as
+`ipc://localhost/...` on **macOS and Linux**) and `http://ipc.localhost` (used on
+**Windows**, and Android when not using `https:`). Omitting `'self'` breaks same-origin
+requests, and omitting `ipc:` or `http://ipc.localhost` silently breaks `invoke()` on
+those respective platforms.
 
 The loop itself: `tauri dev` runs `beforeDevCommand` (your Vite dev server, with normal
 HMR), compiles the Rust crate, and launches the app pointing at `devUrl`. Frontend edits
@@ -351,12 +363,13 @@ designed for fine ones.
 ### Rust Commands: The Default Path
 
 ```rust
+// src-tauri/src/lib.rs (called from src-tauri/src/main.rs)
 #[tauri::command]
 async fn open_project(id: String, state: tauri::State<'_, AppState>) -> Result<Project, Error> {
     state.db.load(&id).await
 }
 
-fn main() {
+pub fn run() {
     tauri::Builder::default()
         .manage(AppState::new())
         .invoke_handler(tauri::generate_handler![open_project])
@@ -805,9 +818,10 @@ Configure it under `app.security.csp`, with `devCsp` for development.
 
 ### Bundle Targets
 
-Seven targets: `app`, `dmg`, `nsis`, `msi`, `deb`, `rpm`, `appimage`. Flatpak and Snap
-are external tooling—Flatpak community-maintained with a known D-Bus naming issue, Snap
-officially documented.
+Eight targets: `app`, `dmg`, `nsis`, `msi`, `deb`, `rpm`, `pacman` (Arch Linux, added in
+2.13.0 and included in `"all"`), and `appimage`. Flatpak and Snap are external
+tooling—Flatpak community-maintained with a known D-Bus naming issue, Snap officially
+documented.
 
 ### Bundle Size, Measured
 
@@ -1004,8 +1018,10 @@ either an App Store Connect API key (`APPLE_API_KEY`, `APPLE_API_ISSUER`,
 
 One point worth stating because it is widely assumed otherwise: **Tauri does not need
 JIT entitlements.** Electron requires `com.apple.security.cs.allow-jit` because it signs
-its own Chromium processes, in which V8 JIT-compiles; electron-builder 27’s default
-template and `@electron/osx-sign`’s default app entitlements grant `allow-jit` and no
+its own Chromium processes, in which V8 JIT-compiles; stable `electron-builder` 26’s
+default macOS template grants `allow-jit`, `allow-unsigned-executable-memory`, and
+`disable-library-validation` unless overridden, whereas `electron-builder` 27 (still
+alpha) and `@electron/osx-sign`’s default app entitlements grant `allow-jit` and no
 other code-signing exception.
 Tauri’s web content runs in Apple’s own out-of-process `com.apple.WebKit.WebContent`,
 which carries Apple’s entitlements.
@@ -1178,18 +1194,18 @@ Rules:
 - **Commit `Cargo.lock` and build with `--locked` everywhere**, including
   `tauri build -- --locked`, so nothing re-resolves without review.
 
-- **Use Cargo’s native publish-age gate once your toolchain respects it.**
+- **Use Cargo’s native publish-age gate on stable Rust 1.100+.**
   `registry.global-min-publish-age` (and per-registry
   `registries.<name>.min-publish-age`) makes the resolver skip versions newer than the
   window. `resolver.incompatible-publish-age` defaults to `"deny"`, which ignores such
   versions unless they are already in the lock file.
   The feature was stabilized in
-  [rust-lang/cargo#17335](https://github.com/rust-lang/cargo/pull/17335) (merged
-  2026-08-28), and the
-  [Cargo configuration reference](https://doc.rust-lang.org/beta/cargo/reference/config.html)
-  marks both keys “Respected as of 1.100+.” On 2026-11-08 stable was Rust 1.99.1 and
-  1.100.0 was in beta, scheduled for release on 2026-11-12 on the six-week cadence.
-  Pin the toolchain in `rust-toolchain.toml` so every machine enforces the same gate.
+  [rust-lang/cargo#17335](https://github.com/rust-lang/cargo/pull/17335) and shipped on
+  **stable** in Rust 1.100.0 (2026-11-12; Rust 1.101.0 shipped 2026-12-24), documented
+  in the
+  [Cargo configuration reference](https://doc.rust-lang.org/cargo/reference/config.html).
+  Pin a 1.100+ toolchain in `rust-toolchain.toml` so every machine enforces the same
+  gate.
 
   ```toml
   # .cargo/config.toml
@@ -1206,9 +1222,10 @@ Rules:
   adopt it, audit the current lock once against publish dates (the crates.io sparse
   index records each version’s `pubtime`).
 
-- **Until then, choose versions by hand.** Hold the lock, and when you must update, pick
-  a version at least 14 days old (`cargo info <crate>@<version>` shows its publish date)
-  and apply it with `cargo update -p <crate> --precise <version>`.
+- **Only if stuck on Rust < 1.100, choose versions by hand.** Hold the lock, and when
+  you must update, pick a version at least 14 days old (`cargo info <crate>@<version>`
+  shows its publish date) and apply it with
+  `cargo update -p <crate> --precise <version>`.
 
 - **Take security fixes inside the window through the documented exception** in
   `tbd guidelines supply-chain-hardening`, as you would have for tauri 2.11.6 when
@@ -1263,9 +1280,16 @@ Every item below is an open or documented issue, not speculation:
 - **WebRTC is unavailable** in WebKitGTK as shipped by most distributions.
   It works on Windows and macOS. If your app does video calling, Linux is not a target
   today.
-- **Audio and video served through custom protocols do not play.** Files delivered via
-  `convertFileSrc` or the asset protocol fail with `NotSupportedError`. This is
-  Linux-specific and affects the ordinary way Tauri apps serve local media.
+- **Audio and video served through `asset://` failed on Tauri ≤ 2.12.x, fixed in
+  2.13.0.** On 2.12.x and earlier, files delivered via `convertFileSrc` or the asset
+  protocol failed with `NotSupportedError` on Linux.
+  Tauri 2.13.0 ([#15965](https://github.com/tauri-apps/tauri/pull/15965)) fixed this by
+  shipping a GStreamer plugin in `deb`, `rpm`, and `pacman` bundles (and in `appimage`
+  when `bundle.linux.appimage.bundleMediaFramework` is enabled; 2.13.1 embeds the plugin
+  in the bundler rather than downloading it at bundle time).
+  Note the security caveat: when `app.security.assetProtocol.enable` is on, the plugin
+  reads the requested file directly, so media playback is **not** restricted by
+  `assetProtocol.scope`.
 - **Drag-and-drop is broken** across several issues: the drop event never fires, and
   file drops can navigate the webview to the file instead.
 - **Wayland rendering glitches:** maximizing produces duplicated “shadow” DOM over real
@@ -1339,14 +1363,12 @@ holdouts show reduced maintenance.
 
 ## 10. Tauri 3.0
 
-Status on 2026-11-08, from crates.io, the `v3` branch, and the
+Status on 2026-12-25, from crates.io, the `v3` branch, and the
 [3.0 milestone](https://github.com/tauri-apps/tauri/milestone/5):
 
-- **Alpha only.** `tauri` 3.0.0-alpha.0 shipped 2026-09-13 and alpha.6 on 2026-11-06,
-  seven alphas in eight weeks.
-  The [Tauri blog](https://tauri.app/blog/) has no 3.0 post or date; its newest post
-  announces 2.12 (2026-09-26). The 3.0 milestone had 11 open and 5 closed items, and a
-  2.13 milestone (30 open) shows 2.x is still developed.
+- **Alpha only.** `tauri` 3.0.0-alpha.0 shipped 2026-09-13 and alpha.7 on 2026-12-13.
+  Meanwhile 2.13.0 shipped 2026-11-28 (2.13.1 on 2026-12-12), confirming 2.x remains the
+  active stable line.
 - **Do not pin alphas** in a product.
   They are far inside any cool-off and change weekly.
 - **Pluggable runtimes are the headline change.** The app depends on a runtime crate and
@@ -1371,10 +1393,11 @@ Status on 2026-11-08, from crates.io, the `v3` branch, and the
 
 ## Best Practices
 
-- [ ] Pin **tauri 2.12.5** today and never below **2.11.6** (GHSA-w28w-mhc8-qvjv).
+- [ ] Pin **tauri 2.13.0** today and never below **2.11.6** (GHSA-w28w-mhc8-qvjv).
 - [ ] Check every plugin pin, and the full lockfile, against the 14-day cool-off.
-- [ ] Commit `Cargo.lock`, build with `--locked`, and set
-  `registry.global-min-publish-age = "14 days"` once the toolchain is Rust 1.100+.
+- [ ] Commit `Cargo.lock`, build with `--locked`, pin Rust 1.100+ in
+  `rust-toolchain.toml`, and set `registry.global-min-publish-age = "14 days"` in
+  `.cargo/config.toml`.
 - [ ] Match plugin crate and JS package versions; do not force core crates to one
   number.
 - [ ] Keep `withGlobalTauri` off and import `@tauri-apps/api` instead.
@@ -1457,8 +1480,8 @@ Status on 2026-11-08, from crates.io, the `v3` branch, and the
 
 ### When to Choose Something Else
 
-- **Your app depends on WebRTC, media playback through local protocols, or drag-and-drop
-  on Linux.** Verify before committing.
+- **Your app depends on WebRTC or drag-and-drop on Linux (or scoped `asset://` media
+  playback on Linux).** Verify before committing.
 - **You need a guaranteed rendering engine across platforms**, or Chromium parity with
   performance work already measured in Chrome.
   Electron ships one; Tauri inherits whatever is installed until its CEF runtime is
@@ -1481,12 +1504,14 @@ Choose **Electron** for maximum maturity, a controlled engine, the richest ecosy
 and a real renderer sandbox; see `tbd guidelines electron-app-development-patterns`.
 Choose **Electrobun** only for internal or trusted-audience distribution; see
 `tbd guidelines electrobun-app-development-patterns`, and note its updater performs no
-verification.
+cryptographic signature verification (only HTTPS transport, manifest identity checks,
+and an optional SHA-256 integrity check from the same host).
 
 ### If You Adopt It
 
-Pin tauri 2.12.5 (never below 2.11.6) and plugins that clear the cool-off, commit and
-lock `Cargo.lock`, scope capabilities deliberately rather than accepting the migration
+Pin tauri 2.13.0 (never below 2.11.6) and plugins that clear the cool-off, commit and
+lock `Cargo.lock`, enable Cargo’s `registry.global-min-publish-age = "14 days"` on
+stable Rust 1.100+, scope capabilities deliberately rather than accepting the migration
 output, ship the signed updater with `requireSignedVersion` from day one, and
 [supervise every Rust-spawned child](#process-lifecycle).
 Budget for Rust build times in CI and a WebKit QA pass on macOS. Put a real Linux
@@ -1512,8 +1537,8 @@ interpreter and locked environment into app data on first run; see
 - [Webview versions](https://v2.tauri.app/reference/webview-versions/)
 - [Announcing Tauri 2.12](https://tauri.app/blog/tauri-2.12/) (2026-09-26)
 - [tauri-action v1.0.0 release notes](https://github.com/tauri-apps/tauri-action/releases/tag/action-v1.0.0)
-- [Cargo configuration reference (beta)](https://doc.rust-lang.org/beta/cargo/reference/config.html),
-  for `min-publish-age`
+- [Cargo configuration reference](https://doc.rust-lang.org/cargo/reference/config.html),
+  for `min-publish-age` (stable since Rust 1.100.0)
 - [awesome-tauri](https://github.com/tauri-apps/awesome-tauri)
 
 ### Source Read (2026-11-08)

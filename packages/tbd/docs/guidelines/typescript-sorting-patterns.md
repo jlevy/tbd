@@ -6,34 +6,59 @@ category: typescript
 ---
 # TypeScript Sorting Patterns
 
-**Related**: `typescript-rules`, `general-testing-rules`
+**Last Updated**: 2026-12-25
+
+**Related**: `typescript-rules`, `typescript-lint-format-rules`, `general-testing-rules`
 
 ## 1. Always Make Sorting Deterministic
 
-Never leave a sort with only a primary key.
-When two items have the same primary sort value, the output order is undefined and will
-vary across runs, platforms, and data sizes.
-This causes flaky tests, confusing UI, and unreproducible bugs.
+Never leave a sort with only a non-unique primary key.
+Although JavaScript’s `Array.prototype.sort` has been guaranteed **stable** since ES2019
+(equal keys preserve their input order), input order itself is often
+non-deterministic—coming from database queries without `ORDER BY`, concurrent async
+results, filesystem listings, or differing insertion orders across runs.
+When two items share the same primary sort value, relying on input order causes flaky
+tests, confusing UI, and unreproducible bugs.
 
 **Always add a secondary (or tertiary) sort key that is guaranteed unique**, such as an
 ID or timestamp.
 
+Use **locale-independent code-unit comparison** (`a < b ? -1 : a > b ? 1 : 0`) for
+deterministic sorting.
+Avoid calling `a.localeCompare(b)` without an explicit locale: it depends on the host OS
+and ICU locale, so two machines or CI containers can produce different sort orders.
+When you specifically want human-facing locale-aware sorting (for example, a localized
+UI list), pass a cached `new Intl.Collator('en-US', { sensitivity: 'base' }).compare`
+comparator explicitly.
+
+When you want a sorted copy without mutating the original array, prefer ES2023’s
+`Array.prototype.toSorted(comparator)` over `[...items].sort(comparator)`.
+
 ### BAD: Primary sort only
 
 ```typescript
-// If two issues share the same priority, order is random.
+// If two issues share the same priority, output depends on input order.
 issues.sort((a, b) => a.priority - b.priority);
 ```
 
 ### GOOD: Secondary sort for determinism
 
 ```typescript
+const compareCodeUnits = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
 issues.sort((a, b) => {
   const cmp = a.priority - b.priority;
-  if (cmp !== 0) return cmp;
-  return a.id.localeCompare(b.id);
+  if (cmp !== 0) {
+    return cmp;
+  }
+  return compareCodeUnits(a.id, b.id);
 });
 ```
+
+Note: subtraction (`a.priority - b.priority`) is safe only for bounded finite numbers
+such as small integer priorities; for arbitrary numbers (including `Infinity`/`NaN`) or
+`bigint`, prefer `<` / `>` comparisons (as in `defaultCompare` below) to avoid overflow,
+`NaN`, or `bigint` return-type errors.
 
 This pattern applies everywhere: UI lists, CLI output, test assertions, API responses.
 If you can’t guarantee uniqueness of the primary key, you need a tiebreaker.
@@ -49,16 +74,24 @@ API that’s easier to read, write, and maintain.
 ```typescript
 items.sort((a, b) => {
   // Primary: priority ascending
-  if (a.priority !== b.priority) return a.priority - b.priority;
+  if (a.priority !== b.priority) {
+    return a.priority - b.priority;
+  }
   // Secondary: title, nulls last
-  if (a.title === null && b.title !== null) return 1;
-  if (a.title !== null && b.title === null) return -1;
+  if (a.title === null && b.title !== null) {
+    return 1;
+  }
+  if (a.title !== null && b.title === null) {
+    return -1;
+  }
   if (a.title !== null && b.title !== null) {
-    const cmp = a.title.localeCompare(b.title);
-    if (cmp !== 0) return cmp;
+    const cmp = compareCodeUnits(a.title, b.title);
+    if (cmp !== 0) {
+      return cmp;
+    }
   }
   // Tertiary: ID for determinism
-  return a.id.localeCompare(b.id);
+  return compareCodeUnits(a.id, b.id);
 });
 ```
 
@@ -75,79 +108,124 @@ items.sort(
 ```
 
 The chain short-circuits: once a `.compare()` step returns non-zero, subsequent steps
-are skipped. This matches the semantics of manual `if (cmp !== 0) return cmp` chains.
+are skipped. This matches the semantics of manual `if (cmp !== 0) { return cmp; }`
+chains.
 
 ## 3. Comparison Chain Reference Implementation
 
-The following is a standalone, dependency-free utility.
+The following is a standalone, dependency-free, immutable utility.
+Default comparable types intentionally exclude `null` and `undefined` so nullable
+selectors fail at compile time unless you pass `ordering.nullsLast`,
+`ordering.nullsFirst`, or a custom comparator—preventing silent transitivity bugs.
+`NaN` (including invalid `Date` instances) is ordered deterministically last so strict
+weak ordering always holds.
 Copy it into your project:
 
 ```typescript
+export type Comparable = string | number | bigint | boolean | Date;
 export type Selector<T, K> = (item: T) => K;
 export type Comparator<T> = (a: T, b: T) => number;
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const defaultCompare: Comparator<any> = (a, b) => {
-  if (typeof a === 'string' && typeof b === 'string') {
-    return a.localeCompare(b);
+const toComparablePrimitive = (v: Comparable): string | number | bigint | boolean =>
+  v instanceof Date ? v.getTime() : v;
+
+export const defaultCompare = <K extends Comparable>(a: K, b: K): number => {
+  const av = toComparablePrimitive(a);
+  const bv = toComparablePrimitive(b);
+  const aIsNaN = typeof av === 'number' && Number.isNaN(av);
+  const bIsNaN = typeof bv === 'number' && Number.isNaN(bv);
+  if (aIsNaN || bIsNaN) {
+    if (aIsNaN && bIsNaN) {
+      return 0;
+    }
+    return aIsNaN ? 1 : -1;
   }
-  if (a < b) return -1;
-  if (a > b) return 1;
+  if (av < bv) {
+    return -1;
+  }
+  if (av > bv) {
+    return 1;
+  }
   return 0;
 };
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const nullLastCompare: Comparator<any> = (a, b) => {
-  if (a == null) return b == null ? 0 : 1;
-  if (b == null) return -1;
+export const nullLastCompare = <K extends Comparable>(
+  a: K | null | undefined,
+  b: K | null | undefined,
+): number => {
+  if (a == null) {
+    return b == null ? 0 : 1;
+  }
+  if (b == null) {
+    return -1;
+  }
   return defaultCompare(a, b);
 };
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const nullFirstCompare: Comparator<any> = (a, b) => {
-  if (a == null) return b == null ? 0 : -1;
-  if (b == null) return 1;
+export const nullFirstCompare = <K extends Comparable>(
+  a: K | null | undefined,
+  b: K | null | undefined,
+): number => {
+  if (a == null) {
+    return b == null ? 0 : -1;
+  }
+  if (b == null) {
+    return 1;
+  }
   return defaultCompare(a, b);
 };
+
+export interface ComparisonChain<T> {
+  compare<K extends Comparable>(selector: Selector<T, K>): ComparisonChain<T>;
+  compare<K>(selector: Selector<T, K>, comparator: Comparator<K>): ComparisonChain<T>;
+  result(): Comparator<T>;
+}
+
+const createChain = <T>(compareFn: Comparator<T>): ComparisonChain<T> => ({
+  compare<K>(selector: Selector<T, K>, comparator?: Comparator<K>): ComparisonChain<T> {
+    const step = comparator ?? (defaultCompare as unknown as Comparator<K>);
+    return createChain<T>((a, b) => compareFn(a, b) || step(selector(a), selector(b)));
+  },
+  result: () => compareFn,
+});
 
 /**
- * A Google Guava-style comparison chain for fluent multi-field sorting.
+ * A Google Guava-style immutable comparison chain for fluent multi-field sorting.
  *
- * items.sort(comparisonChain<Item>()
- *   .compare(item => item.title, ordering.nullsLast)
- *   .compare(item => item.url)
- *   .result());
+ * const sorted = items.toSorted(
+ *   comparisonChain<Item>()
+ *     .compare((item) => item.title, ordering.nullsLast)
+ *     .compare((item) => item.url)
+ *     .result(),
+ * );
  */
-export const comparisonChain = <T>() => {
-  let compare: Comparator<T> = () => 0;
-
-  const chain: {
-    compare: <K>(selector: Selector<T, K>, comparator?: Comparator<K>) => typeof chain;
-    result: () => Comparator<T>;
-  } = {
-    compare: <K>(selector: Selector<T, K>, comparator: Comparator<K> = defaultCompare) => {
-      const prevCompare = compare;
-      compare = (a, b) => prevCompare(a, b) || comparator(selector(a), selector(b));
-      return chain;
-    },
-    result: () => compare,
-  };
-
-  return chain;
-};
+export const comparisonChain = <T>(): ComparisonChain<T> => createChain<T>(() => 0);
 
 export const reverse =
-  <T>(comparator: Comparator<T>) =>
-  (a: T, b: T) =>
+  <T>(comparator: Comparator<T>): Comparator<T> =>
+  (a, b) =>
     comparator(b, a);
 
+const reversedDefaultCompare = <K extends Comparable>(a: K, b: K): number =>
+  defaultCompare(b, a);
+
 const manualOrderComparator = <T>(order: readonly T[]): Comparator<T> => {
-  const orderMap = new Map(order.map((value, index) => [value, index]));
+  // Keep the first occurrence when `order` contains duplicates.
+  const orderMap = new Map<T, number>();
+  for (const [index, value] of order.entries()) {
+    if (!orderMap.has(value)) {
+      orderMap.set(value, index);
+    }
+  }
   return (a: T, b: T): number => {
     const indexA = orderMap.get(a);
     const indexB = orderMap.get(b);
-    if (indexA === undefined) return indexB === undefined ? 0 : 1;
-    if (indexB === undefined) return -1;
+    if (indexA === undefined) {
+      return indexB === undefined ? 0 : 1;
+    }
+    if (indexB === undefined) {
+      return -1;
+    }
     return indexA - indexB;
   };
 };
@@ -156,7 +234,7 @@ export const ordering = {
   nullsLast: nullLastCompare,
   nullsFirst: nullFirstCompare,
   default: defaultCompare,
-  reversed: reverse(defaultCompare),
+  reversed: reversedDefaultCompare,
   manual: manualOrderComparator,
 };
 ```
@@ -165,11 +243,11 @@ export const ordering = {
 
 | Ordering | Behavior |
 | --- | --- |
-| `ordering.default` | Strings via `localeCompare`, numbers via `<`/`>` |
+| `ordering.default` | Deterministic `<`/`>` (UTF-16 code units for strings, `NaN` last for numbers/`Date`) |
 | `ordering.reversed` | Reverse of default (descending) |
 | `ordering.nullsLast` | `null`/`undefined` sort after all non-null values |
 | `ordering.nullsFirst` | `null`/`undefined` sort before all non-null values |
-| `ordering.manual(…)` | Sort by position in an explicit array; unlisted go last |
+| `ordering.manual(…)` | Sort by first position in an explicit array; unlisted go last |
 | `reverse(cmp)` | Wrap any comparator to invert its direction |
 
 ## 5. Usage Examples

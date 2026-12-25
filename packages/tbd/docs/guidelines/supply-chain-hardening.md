@@ -54,13 +54,15 @@ planned upgrade. Projects can record a standing first-party exemption as describ
 | npm 11.10+ | `NPM_CONFIG_MIN_RELEASE_AGE=14` (days) |
 | pnpm 10.16–10.x | `NPM_CONFIG_MINIMUM_RELEASE_AGE=20160` (minutes) |
 | pnpm 11+ | `minimumReleaseAge: 20160` in `pnpm-workspace.yaml` (pnpm 11 ignores `NPM_CONFIG_*`; env prefix is `PNPM_CONFIG_*`) |
-| uv | `UV_EXCLUDE_NEWER="14 days"` |
+| Bun 1.3+ | `[install]` `minimumReleaseAge = 1209600` (seconds) in `bunfig.toml` (with optional `minimumReleaseAgeExcludes` for approved exemptions) |
+| uv (≥ 0.9.17) | `UV_EXCLUDE_NEWER="14 days"` (or `exclude-newer = "14 days"` in `uv.toml`/`pyproject.toml`; versions `< 0.9.17` require an ISO timestamp) |
 | pip 26.1+ | `PIP_UPLOADED_PRIOR_TO="P14D"` |
-| Cargo / Go | no native gate: commit the lockfile, pass `--locked` (Cargo) / keep `go.sum` and `-mod=readonly` (Go), and require human review before re-resolving; gate automated bumps with Renovate/Dependabot release-age policy |
+| Cargo (Rust 1.100+) | `[registry] global-min-publish-age = "14 days"` in `.cargo/config.toml` or `CARGO_REGISTRY_GLOBAL_MIN_PUBLISH_AGE="14 days"` (pair with `[resolver] incompatible-publish-age = "deny"` and `--locked`) |
+| Cargo (< 1.100) / Go | no native gate: commit the lockfile, pass `--locked` (Cargo) / keep `go.sum` and `-mod=readonly` (Go), and require human review before re-resolving; gate automated bumps with Renovate/Dependabot release-age policy |
 
 At upgrade-decision time, `npm-check-updates --cooldown 14` (pin the `ncu` version)
 gates which upgrades are even offered.
-To check one version’s age: `npm view <pkg> time.<ver>`.
+To check one version’s age: `npm view <pkg> "time[<ver>]"`.
 
 ## The Other Install Rules
 
@@ -69,9 +71,9 @@ To check one version’s age: `npm view <pkg> time.<ver>`.
    name is spelled correctly (typosquats are common), and the version clears the
    cool-off (or is lockfile-pinned, or has a stated exception).
 2. **Disable install/lifecycle scripts by default**—the primary exfiltration vector in
-   worm-class attacks (`NPM_CONFIG_IGNORE_SCRIPTS=true`; pnpm `ignoreScripts: true` +
-   `allowBuilds` allowlist; refuse PyPI sdist builds with
-   `UV_NO_BUILD`/`PIP_ONLY_BINARY`).
+   worm-class attacks (`NPM_CONFIG_IGNORE_SCRIPTS=true`; pnpm 11 `strictDepBuilds: true`
+   with a boolean-map `allowBuilds` allowlist, or `ignoreScripts: true` to block all
+   scripts; refuse PyPI sdist builds with `UV_NO_BUILD=1` / `PIP_ONLY_BINARY=:all:`).
 3. **Commit lockfiles; install frozen.** `pnpm install --frozen-lockfile` / `npm ci` /
    `--locked`. Never auto-update without review.
 4. **Audit after every install**—`pnpm audit` / `npm audit` / `pip-audit` /
@@ -123,9 +125,9 @@ scoped exception → confirm afterwards.*
 
 | Ecosystem | Verify command |
 | --- | --- |
-| npm | `npm view <pkg>@<ver> _npmUser maintainers time.<ver> dist.integrity dist.tarball` |
-| PyPI | `uv pip index versions <pkg>` and inspect the file hashes on `https://pypi.org/project/<pkg>/<ver>/#files` (or `pip download --no-deps --no-binary :all:` then check the hash) |
-| Cargo | `cargo info <pkg>@<ver>` (owners, published-at); crates.io is immutable + checksummed in `Cargo.lock` |
+| npm | `npm view <pkg>@<ver> _npmUser maintainers "time[<ver>]" dist.integrity dist.tarball` |
+| PyPI | Query PyPI’s JSON API (`curl -fsSL https://pypi.org/pypi/<pkg>/<ver>/json`) for `upload_time_iso_8601` and `digests.sha256` without running package code, or run `pip index versions <pkg>`; if hashing locally, download only a wheel with `pip download --no-deps --only-binary :all: <pkg>==<ver>` (never `--no-binary :all:`, which executes untrusted sdist build hooks) |
+| Cargo | `cargo info <pkg>@<ver>` for crate metadata, plus `cargo owner --list <pkg>` or `https://crates.io/api/v1/crates/<pkg>/owners` and `/<ver>` for owners, `created_at`, and checksum (`Cargo.lock` verifies checksums) |
 | Go | `go list -m -json <module>@<ver>` (the proxy returns the checksum DB entry) |
 
 For a package **you maintain** (the dogfood case), the strongest check is that the
@@ -136,11 +138,15 @@ source.
 **2. Install the approved version with the narrowest supported override:**
 
 ```bash
-# npm — verified tarball URL selects the top-level artifact directly
-npm install -g --ignore-scripts https://registry.npmjs.org/<pkg>/-/<pkg>-X.Y.Z.tgz
+# npm — download the exact `dist.tarball` URL from `npm view` (for scoped packages:
+# https://registry.npmjs.org/@<scope>/<name>/-/<name>-X.Y.Z.tgz), verify its SHA-512
+# against `dist.integrity`, then install the verified local archive
+npm install -g --ignore-scripts ./<name>-X.Y.Z.tgz
 
-# npm — git ref (strongest for packages you maintain: the source is auditable)
-npm install -g --ignore-scripts git+https://github.com/<org>/<repo>#vX.Y.Z
+# npm — pinned 40-hex commit SHA (never a mutable #vX.Y.Z tag); note that
+# `--ignore-scripts` skips `prepare` build steps, so use this only when the repo ships
+# prebuilt artifacts or after building from an audited local checkout
+npm install -g --ignore-scripts git+https://github.com/<org>/<repo>#<40-hex-commit-sha>
 
 # uv — pin the approved version and exempt only the named package
 uv pip install --no-build "<pkg>==X.Y.Z" --exclude-newer-package "<pkg>=false"
@@ -256,35 +262,49 @@ Applies to **any** repo, not just new monorepos—drop these into an existing pr
 **Lifecycle-script hygiene (the highest-value control).** Block install/build scripts by
 default and allowlist only what you trust:
 
-- **pnpm 11**: declare allowed packages in `pnpm-workspace.yaml`; keep
+- **pnpm 11**: declare allowed packages as a boolean map under `allowBuilds` in
+  `pnpm-workspace.yaml` with `strictDepBuilds: true` (pnpm 11’s default); keep
   `blockExoticSubdeps` on.
-  Everything else installs with no `postinstall`/`preinstall`.
+  Everything else installs with no `postinstall`/`preinstall`. Do not combine
+  `ignoreScripts: true` with `allowBuilds`—`ignoreScripts: true` disables all scripts,
+  including allowlisted ones; use it only when blocking every dependency script.
   ```yaml
   # pnpm-workspace.yaml
   minimumReleaseAge: 20160 # 14 days in minutes (pnpm 11 default is 1440 = 1 day)
+  strictDepBuilds: true
   allowBuilds:
-    - esbuild
-    - sharp
+    esbuild: true
+    sharp: true
   ```
-- **Bun**: blocks lifecycle scripts by default via an internal allowlist; extend it with
-  `trustedDependencies` in `package.json`. Bun has **no native release-age gate** yet,
-  so enforce the cool-off at the upgrade-tool layer (below).
+- **Bun 1.3+**: blocks lifecycle scripts by default via an internal allowlist (extend it
+  with `trustedDependencies` in `package.json`), and natively enforces a resolution-time
+  cool-off in `bunfig.toml` (in seconds):
+  ```toml
+  # bunfig.toml
+  [install]
+  minimumReleaseAge = 1209600 # 14 days in seconds
+  # minimumReleaseAgeExcludes = ["my-cli"] # approved first-party/exception entries only
+  ```
   ```json
   { "trustedDependencies": ["esbuild", "sharp"] }
   ```
 - **npm**: `NPM_CONFIG_IGNORE_SCRIPTS=true` (or `.npmrc` `ignore-scripts=true`).
 
-**Release-age gate** (resolution time): pnpm `minimumReleaseAge` (above); npm
-`NPM_CONFIG_BEFORE` / `NPM_CONFIG_MIN_RELEASE_AGE` (npm 11.10+); Bun none.
+**Release-age gate** (resolution time): pnpm `minimumReleaseAge: 20160` (minutes); Bun
+1.3+ `minimumReleaseAge = 1209600` (seconds); npm `NPM_CONFIG_BEFORE` /
+`NPM_CONFIG_MIN_RELEASE_AGE` (npm 11.10+).
 
 **Upgrade-time check** (complements resolution-time gating): `npm-check-updates`
-`--cooldown` works on npm/pnpm/Bun/yarn projects.
-Pin the `ncu` version.
+`--cooldown 14` works on npm/pnpm/Bun/yarn projects.
+Install `npm-check-updates` as a pinned devDependency (or run an exact pinned version
+manually); do not use `ncu --errorLevel 2` as a CI age gate, because `--cooldown 14`
+filters out young versions and `--errorLevel 2` exits non-zero whenever *aged* upgrades
+exist (pressuring unnecessary upgrades against Rule 5 rather than detecting young
+installed versions).
 
 ```bash
-pnpm dlx npm-check-updates@<ver> --cooldown 14                 # or: bunx / npx
-pnpm dlx npm-check-updates@<ver> --cooldown 14 --errorLevel 2  # CI: non-zero if fresh upgrades exist
-npm view <pkg> time.<version>                                  # one version's publish time; if < 14d, wait
+pnpm exec ncu --cooldown 14 --errorLevel 1      # list aged upgrades only (exits 0)
+npm view <pkg> "time[<version>]"                # one version's publish time; if < 14d, wait
 ```
 
 **Lockfile discipline**: always commit the lockfile (`pnpm-lock.yaml` / `bun.lock` /
@@ -296,49 +316,89 @@ One root lockfile in a monorepo.
 **Provenance**: prefer deps that publish
 [npm provenance attestations](https://docs.npmjs.com/generating-provenance-statements)
 (TypeScript, Vitest, Prettier, ESLint do).
-Run `pnpm audit signatures` / `npm audit signatures` periodically.
-A provenance badge is necessary, not sufficient—the @antv worm forged one.
+Run `pnpm audit signatures` (pnpm 11.1+) / `npm audit signatures` periodically.
+A provenance badge is necessary, not sufficient—the May 2026 Mini Shai-Hulud / `@antv`
+incident shipped from a compromised CI/OIDC pipeline with a cryptographically valid
+provenance attestation.
 
 **CI audit gate** (alongside lint/test):
 
 ```yaml
 audit:
   runs-on: ubuntu-latest
+  permissions:
+    contents: read
+  timeout-minutes: 10
+  env:
+    NPM_CONFIG_IGNORE_SCRIPTS: 'true'
   steps:
     - uses: actions/checkout@<40-hex-sha> # v6 — a tag is mutable; the SHA is the pin
+      with:
+        persist-credentials: false
     - run: pnpm install --frozen-lockfile # or: bun install --frozen-lockfile / npm ci
     - run: pnpm audit --audit-level=moderate # or: bun audit / npm audit
-    - run: pnpm audit signatures # provenance check where supported
-    - run: pnpm dlx npm-check-updates@<ver> --cooldown 14 --errorLevel 0
-      # errorLevel 0 logs but doesn't fail — flip to 2 once the backlog is cleared
+    - run: pnpm audit signatures # requires pnpm 11.1+ (or: npm audit signatures)
+    - run: node scripts/check-package-age.mjs # fail if lockfile contains <14d packages
 ```
 
-**Pre-push age guard**—a zero-dependency Node script wired into lefthook/husky:
+**Pre-push and CI lockfile age guard**—a zero-dependency Node script wired into
+lefthook/husky and CI. Check exact **resolved lockfile versions** (not `package.json`
+ranges, which miss transitive dependencies and check range floors), encode scoped
+package names, and **fail closed** on non-OK HTTP responses or missing publish
+timestamps:
 
-```ts
-#!/usr/bin/env tsx
-// Fails if any direct dependency was published < 14 days ago.
-import pkg from '../package.json' with { type: 'json' };
+```js
+#!/usr/bin/env node
+// Fails closed if any resolved package in package-lock.json was published < 14 days ago.
+// For pnpm-lock.yaml or bun.lock, parse resolved name@version entries from that lockfile.
+import { readFileSync } from 'node:fs';
+
 const COOLDOWN_MS = 14 * 24 * 60 * 60 * 1000;
+const EXCEPTIONS = new Set([
+  // Record approved exceptions with CVE/review context here or in a tracked policy file:
+  // 'example-pkg@1.2.3',
+]);
+
+const lock = JSON.parse(readFileSync('package-lock.json', 'utf8'));
+const resolved = new Map();
+for (const [pkgPath, entry] of Object.entries(lock.packages ?? {})) {
+  if (!pkgPath || !entry.version) continue;
+  const name = entry.name ?? pkgPath.replace(/^.*node_modules\//, '');
+  resolved.set(`${name}@${entry.version}`, { name, version: entry.version });
+}
+
 const now = Date.now();
 let violations = 0;
-for (const [name, spec] of Object.entries({ ...pkg.dependencies, ...pkg.devDependencies })) {
-  const version = String(spec).replace(/^[\^~=<>]+/, '');
-  const meta = await (await fetch(`https://registry.npmjs.org/${name}`)).json();
+for (const [id, { name, version }] of resolved) {
+  if (EXCEPTIONS.has(id)) continue;
+  const res = await fetch(`https://registry.npmjs.org/${encodeURIComponent(name)}`);
+  if (!res.ok) {
+    console.error(`✗ ${id}: registry lookup failed (HTTP ${res.status})`);
+    violations++;
+    continue;
+  }
+  const meta = await res.json();
   const publishedAt = meta.time?.[version];
-  if (!publishedAt) continue;
-  if (now - new Date(publishedAt).getTime() < COOLDOWN_MS) {
-    console.error(`✗ ${name}@${version} is < 14 days old`);
+  const publishedMs = publishedAt ? Date.parse(publishedAt) : Number.NaN;
+  if (Number.isNaN(publishedMs)) {
+    console.error(`✗ ${id}: missing or invalid publish timestamp`);
+    violations++;
+    continue;
+  }
+  if (now - publishedMs < COOLDOWN_MS) {
+    console.error(`✗ ${id} was published ${publishedAt} (< 14 days ago)`);
     violations++;
   }
 }
 process.exit(violations > 0 ? 1 : 0);
 ```
 
-**Exception bookkeeping**: when you pin a fresh version under the exception process,
-leave a marker next to the pin (JSONC comment in `package.json`, or a `CHANGELOG.md`
-note for strict JSON parsers):
-`// Exception: CVE-2026-XXXX patch within 14d window. Reviewed <date>.`
+**Exception bookkeeping**: `package.json` is strict JSON—never add `//` comments to it,
+which break `npm`, `pnpm`, and Node.
+Record approved exceptions in the commit/PR message, `SUPPLY-CHAIN-SECURITY.md` (or
+`CHANGELOG.md`), and the repo’s age-guard exception list—or as YAML/TOML comments beside
+the matching entry in `pnpm-workspace.yaml` (`minimumReleaseAgeExclude`), `bunfig.toml`
+(`minimumReleaseAgeExcludes`), or `uv.toml` (`exclude-newer-package`).
 
 ## Untrusted Repos and Modes
 
@@ -359,8 +419,10 @@ note for strict JSON parsers):
 A cool-off plus disabled scripts neutralizes the dominant **fast-yanked-incident**
 pattern. It does **not** stop: long-lived typosquats that survive past the window; a
 lockfile that already captured a bad version; payloads that fire on import/build rather
-than install; or **publish-pipeline compromises** (the May 2026 @antv worm shipped from
-legitimate CI with a forged “verified” provenance badge—a green badge is not proof).
+than install; or **publish-pipeline compromises** (the May 2026 Mini Shai-Hulud /
+`@antv` incident shipped from a compromised CI/OIDC pipeline with a cryptographically
+valid provenance attestation—a green badge proves only which workflow published the
+artifact, not that its build or source was uncompromised).
 Those need lockfile review, typosquat checks, build-time controls, and—if you publish
 packages—the publish-side controls in the guidebook’s `hardening-ci-cd.md` (OIDC trusted
 publishing, staged publishing, SHA-pinned actions, runner egress limits, provenance

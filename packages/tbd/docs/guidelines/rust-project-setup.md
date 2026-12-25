@@ -103,6 +103,8 @@ rust-version = "1.85"
 license = "MIT OR Apache-2.0"
 
 [workspace.lints.rust]
+# Minimal excerpt; see `rust-lint-format-rules` for the full `[workspace.lints]` floor
+# (`pedantic`, `unwrap_used`, `missing_docs`, `unsafe_code`, `warnings`).
 unsafe_code = "deny"
 ```
 
@@ -239,15 +241,39 @@ native build tooling, or transitive dependencies.
 Treat additions and upgrades as code changes.
 
 - Apply the repository’s cool-off period before adopting a new release.
+  On Cargo 1.100+ (Rust 1.100+), enforce it natively in `.cargo/config.toml` (or via
+  `CARGO_REGISTRY_GLOBAL_MIN_PUBLISH_AGE="14 days"` and
+  `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE="deny"` in the environment):
+
+  ```toml
+  # .cargo/config.toml (Cargo 1.100+)
+  [registry]
+  global-min-publish-age = "14 days"
+
+  [resolver]
+  incompatible-publish-age = "deny"
+  ```
+
+  On Cargo versions below 1.100, Cargo has no native release-age resolver gate: keep
+  `--locked` on every CI Cargo command and verify publish ages of newly added or
+  upgraded crates before updating `Cargo.lock`.
+
 - Record a concrete reason for adding or upgrading a crate.
+
 - Read new or changed `build.rs` scripts and proc-macro source.
+
 - Review the exact source diff and release notes for an upgrade.
+
 - Minimize enabled features and default features.
+
 - Prefer registry sources; justify git dependencies and pin them to immutable commits.
+
 - Use `cargo-deny` by default for advisory, license, source, and duplicate-version
   policy. Add OSV or another scanner when it covers ecosystems or evidence outside the
   Cargo graph.
+
 - Use `cargo tree` to understand ownership of transitive dependencies.
+
 - Use an unused-dependency tool as supporting evidence, then verify removals by build
   and test.
 

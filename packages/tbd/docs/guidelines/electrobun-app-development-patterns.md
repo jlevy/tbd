@@ -6,7 +6,7 @@ category: desktop
 ---
 # Electrobun App Development Patterns
 
-**Last Updated:** 2026-11-08
+**Last Updated:** 2026-12-25
 
 ## Executive Summary
 
@@ -30,11 +30,13 @@ Three findings determine whether you should use it, and all three are verifiable
 repositories:
 
 - **The updater checks integrity, not authenticity.** Since 2.0.6 it requires HTTPS and
-  can check a SHA-256 digest of the update archive, but the digest is optional and comes
-  from the same host as the payload, so it detects corruption, not tampering.
+  can check a SHA-256 digest of the update archive (moved to a fixed-name
+  `*-checksum.json` sidecar in 2.0.7), but the digest is optional and comes from the
+  same host as the payload, so it detects corruption, not tampering.
   There is no signature, no key compiled into the app, and no check of the staged
   bundle’s code signature; on macOS the updater strips the quarantine flag from what it
-  downloaded. Anyone who controls your update host can run code on every installed copy.
+  downloaded (still unchanged in 2.0.8). Anyone who controls your update host can run
+  code on every installed copy.
   Details and evidence are in
   [The Updater](#the-updater-checks-integrity-not-authenticity).
 
@@ -43,10 +45,12 @@ repositories:
   bridge” is not available.
   There is also no `contextIsolation` equivalent.
 
-- **The bus factor is one.** All 481 commits on `main` between 2026-08-16 and 2026-11-08
-  are by one account, no pull request was merged in that period, 54 issues were opened
-  and 5 closed, private vulnerability reporting is disabled, and the two open security
-  reports (#515, #518) have no maintainer comment.
+- **The bus factor is one.** In the 2026-11-08 audit window, all 481 commits on `main`
+  between 2026-08-16 and 2026-11-08 were by one account, no pull request was merged in
+  that period, and 54 issues were opened while 5 closed.
+  By 2026-12-25, private vulnerability reporting had been enabled and issues #515, #518,
+  and #589 were closed (with #518 and #589 fixed in 2.0.8), but there is still no
+  `SECURITY.md` and governance remains single-maintainer.
 
 **Recommendation in one line:** reasonable for internal tools, prototypes, and apps you
 distribute to a trusted audience without the built-in updater; not currently a
@@ -77,27 +81,29 @@ before relying on anything below.
 
 ### Last Researched Versions
 
-Observed 2026-11-08 by querying the npm registry and the GitHub REST API, and by reading
-(not running) clones of `blackboardsh/electrobun` at tag `v2.0.6` (commit `c9e637c4`)
-and `blackboardsh/hutch` at tag `v0.29.0` (commit `a2c9255e`), the Hutch version that
-2.0.6 pins in `package/hutch.config.ts`. Commits on `main` after 2.0.6 were read through
-the GitHub commits API.
+Version table, release ages, security-issue statuses, and updater/extractor checks
+refreshed 2026-12-25 by querying the npm registry and GitHub API against
+`blackboardsh/electrobun` tag `v2.0.8` (published 2026-12-01). Deep source line
+citations below (`path:line` and `hutch/path:line`) were originally verified on
+2026-11-08 against clones of `blackboardsh/electrobun` at tag `v2.0.6` (commit
+`c9e637c4`) and `blackboardsh/hutch` at tag `v0.29.0` (commit `a2c9255e`), with 2.0.7
+and 2.0.8 changes verified against the `v2.0.8` tag.
 
 **Citation convention:** a bare `path:line` refers to `blackboardsh/electrobun` at
-`v2.0.6`; `hutch/path:line` refers to `blackboardsh/hutch` at `v0.29.0`. `docs/…/`
-abbreviates `docs/src/content/docs/electrobun/`, and a file named once in full is
-shortened to its filename afterward.
+`v2.0.6` unless noted as `v2.0.8`; `hutch/path:line` refers to `blackboardsh/hutch` at
+`v0.29.0`. `docs/…/` abbreviates `docs/src/content/docs/electrobun/`, and a file named
+once in full is shortened to its filename afterward.
 Sizes use MB = 10^6 bytes.
 
 | Thing | Version | Check For Updates |
 | --- | --- | --- |
-| **electrobun (stable)** | 2.0.6 | [npmjs.com/package/electrobun](https://www.npmjs.com/package/electrobun)—`latest`, published **2026-11-04**. Stable releases since 2026-08-16: 2.0.1 (08-22), 2.0.2 (09-29), 2.0.4 (10-18), 2.0.5 (10-26), 2.0.6 (11-04). There is no 2.0.0 or 2.0.3 stable. |
-| **electrobun (beta)** | 2.0.7-beta.7 | Same registry, `beta` tag—published 2026-11-08. 78 versions were published between 2026-08-16 and 2026-11-08, and 374 since 2024-08-08. |
-| **14-day cool-off** | Newest stable outside it: **2.0.4** | On 2026-11-08 a release is eligible if its UTC publish date is on or before 2026-10-25. 2.0.5 (published 2026-10-26) and 2.0.6 (2026-11-04) are inside the window; 2.0.5 becomes eligible on 2026-11-09 and 2.0.6 on 2026-11-18. See [Choosing a Version Under a Cool-Off](#choosing-a-version-under-a-cool-off). |
-| **Hutch (build CLI)** | 0.29.0 | Paired per release by the `// @hutch cli=0.29.0 cottontail=0.7.3` pragma in `package/hutch.config.ts`. Hutch archives are attached to Electrobun GitHub releases; the Hutch repository has no releases of its own. |
-| **Bundled Bun** (default runtime) | 1.4.4 | `package/src/shared/bun-version.ts`; upstream release published 2026-10-22. |
+| **electrobun (stable)** | **2.0.8** | [npmjs.com/package/electrobun](https://www.npmjs.com/package/electrobun)—`latest`, published **2026-12-01**. Stable 2.x releases: 2.0.1 (08-22), 2.0.2 (09-29), 2.0.4 (10-18), 2.0.5 (10-26), 2.0.6 (11-04), 2.0.7 (11-20), 2.0.8 (12-01). There is no 2.0.0 or 2.0.3 stable. |
+| **electrobun (beta)** | 2.0.9-beta.52 | Same registry, `beta` tag—published 2026-12-24. |
+| **14-day cool-off** | Newest stable outside it: **2.0.8** | On 2026-12-25 a release is eligible if its UTC publish date is on or before 2026-12-11. **2.0.5 (10-26), 2.0.6 (11-04), 2.0.7 (11-20), and 2.0.8 (12-01) have all cleared the 14-day window.** Pin 2.0.8 directly. See [Choosing a Version Under a Cool-Off](#choosing-a-version-under-a-cool-off). |
+| **Hutch (build CLI)** | 0.31.0 | Paired per release by the `// @hutch cli=0.31.0 cottontail=0.7.3` pragma in `package/hutch.config.ts` at `v2.0.8`. Hutch archives are attached to Electrobun GitHub releases; the Hutch repository has no releases of its own. |
+| **Bundled Bun** (default runtime) | 1.4.4 | `package/src/shared/bun-version.ts` at `v2.0.8`; upstream release published 2026-10-22. |
 | **Cottontail** (experimental runtime) | 0.7.3 | The pragma above. |
-| **Bundled CEF** | 156.0.7+g47dbc1d (Chromium 156.0.8078.17) | `package/src/shared/cef-version.ts`. Shipped as a separate archive, downloaded only when `bundleCEF` is set. |
+| **Bundled CEF** | 156.0.7+g47dbc1d (Chromium 156.0.8078.17) | `package/src/shared/cef-version.ts` at `v2.0.8`. Shipped as a separate archive, downloaded only when `bundleCEF` is set. |
 | **macOS support** | 14+, arm64 and x64 | README platform table; `package/scripts/macos-release.js:1` sets `MACOS_DEPLOYMENT_TARGET = "14.0"`. Intel builds returned in 2.0.5 ([#560](https://github.com/blackboardsh/electrobun/issues/560)). |
 | **Windows support** | 11+, x64 (official), ARM64 (beta) | README platform table. Requires the Evergreen WebView2 runtime, which is **not** bundled. |
 | **Linux support** | Ubuntu 24.04+, x64 and arm64 | Needs GTK3, WebKitGTK 4.1, Ayatana AppIndicator, librsvg. Other distributions are community-supported. |
@@ -109,19 +115,18 @@ Sizes use MB = 10^6 bytes.
    Apply the 14-day cool-off from `tbd guidelines supply-chain-hardening`, and recheck
    which security fixes the newest release outside the window lacks.
 
-2. **Recheck the updater.** Search `package/src/sdks/main/core/Updater.ts` and
-   `package/src/extractor/` for a signature checked against a key compiled into the app,
-   and for a code-signature or Team ID comparison of the staged bundle.
-   Check whether the archive digest is still optional.
+2. **Recheck the updater.** Search `package/src/sdks/main/core/Updater.ts`,
+   `package/src/core/`, and `package/src/extractor/` for a signature checked against a
+   key compiled into the app, and for a code-signature or Team ID comparison of the
+   staged bundle. Check whether the archive digest is still optional.
    These questions govern the recommendation in this document.
 
-3. **Recheck security reporting and the open security issues**, particularly
-   [#515](https://github.com/blackboardsh/electrobun/issues/515) (notarization
-   credentials), [#518](https://github.com/blackboardsh/electrobun/issues/518) (RPC
-   transport), and [#589](https://github.com/blackboardsh/electrobun/issues/589) (cookie
-   flags), and whether private vulnerability reporting
-   (`GET /repos/blackboardsh/electrobun/private-vulnerability-reporting`) or a
-   `SECURITY.md` now exists.
+3. **Recheck security reporting and security issues.** Private vulnerability reporting
+   (`GET /repos/blackboardsh/electrobun/private-vulnerability-reporting`) is now enabled
+   and [#515](https://github.com/blackboardsh/electrobun/issues/515),
+   [#518](https://github.com/blackboardsh/electrobun/issues/518) (fixed in 2.0.8), and
+   [#589](https://github.com/blackboardsh/electrobun/issues/589) (fixed in 2.0.8) are
+   closed; recheck whether a `SECURITY.md` or published advisories now exist.
 
 4. **Recheck the runtime default**: the `@default` on `build.mainProcess` in
    `package/src/config/ElectrobunConfig.ts`. It changed twice between 2026-08-22 and
@@ -377,7 +382,7 @@ const rpc = BrowserView.defineRPC<BunnyRPC>({
 Webview side, importing the same type:
 
 ```ts
-import Electrobun, { Electroview } from 'electrobun/view';
+import { Electroview } from 'electrobun/view';
 import type { BunnyRPC } from '../bun/index';
 
 const rpc = Electroview.defineRPC<BunnyRPC>({
@@ -385,19 +390,22 @@ const rpc = Electroview.defineRPC<BunnyRPC>({
   handlers: { requests: {}, messages: {} },
 });
 
-const electrobun = new Electrobun.Electroview({ rpc });
+const electrobun = new Electroview({ rpc });
 ```
 
 Underneath, traffic runs over a **loopback WebSocket** (`ws://127.0.0.1`, a port in
 50000–65535) encrypted per webview with AES-256-GCM, with a native `postMessage` bridge
-as the fallback (`package/src/browser/index.ts:245-257`). Every webview also gets a
-built-in `evaluateJavascriptWithResponse` request.
+as the fallback (`package/src/browser/index.ts:245-257`); since 2.0.8,
+`runtime.rpcTransport: "native"` uses native WebView messaging without opening the
+localhost listener at all.
+Every webview also gets a built-in `evaluateJavascriptWithResponse` request.
 
 ### The Development Loop
 
-`hutch electrobun init` scaffolds from about 30 official templates;
-`npx electrobun init` and `bunx electrobun init` do the same through the npm bootstrap,
-which downloads the paired Hutch.
+`hutch electrobun init` scaffolds from about 30 official templates; pinned
+`npx electrobun@<version> init` and `bunx electrobun@<version> init` (e.g.,
+`npx electrobun@2.0.8 init`, never unpinned per `tbd guidelines supply-chain-hardening`
+Rule 6) do the same through the npm bootstrap, which downloads the paired Hutch.
 `hutch run dev` then builds, launches, watches, and relaunches the app on change.
 
 Two loops exist (`docs/…/guides/hot-reloading.mdx`):
@@ -441,11 +449,12 @@ shutdown. Under Bun that is
 `proc.stdin.write(secret + "\n")` and `proc.stdin.flush()` without calling
 `proc.stdin.end()`, then reading `proc.stdout` until the ready line arrives.
 Of the contract’s client-authentication options, prefer the single-use exchange code at
-a one-time URL, so the server sets its own cookie: setting one directly through
-`Session.cookies.set()` drops `httpOnly` on macOS
-([#589](https://github.com/blackboardsh/electrobun/issues/589)). For a Python backend,
-see `tbd guidelines desktop-python-runtime-patterns`. If the backend answers only the
-main process, newline-delimited JSON over stdio avoids binding a port at all.
+a one-time URL, so the server sets its own cookie directly (in Electrobun versions
+before 2.0.8, `Session.cookies.set()` dropped `httpOnly` on macOS,
+[#589](https://github.com/blackboardsh/electrobun/issues/589), fixed in 2.0.8). For a
+Python backend, see `tbd guidelines desktop-python-runtime-patterns`. If the backend
+answers only the main process, newline-delimited JSON over stdio avoids binding a port
+at all.
 
 Two Electrobun-specific facts:
 
@@ -467,10 +476,11 @@ at the cost of writing your window management in that language.
 ## 4. Security Baseline
 
 This section is longer than the equivalent in the Electron guideline because Electrobun
-does not ship a comparable set of defaults, and because **the framework has no security
-documentation and no security policy**: no `SECURITY.md`, private vulnerability
-reporting disabled, and no published advisories (GitHub API, 2026-11-08). That absence
-is itself the most important thing to know before choosing it.
+does not ship a comparable set of defaults, and because **the framework still has no
+`SECURITY.md` and no published advisories** (GitHub API, 2026-12-25; private
+vulnerability reporting was enabled after the 2026-11-08 review).
+That absence of a documented security model is itself one of the most important things
+to know before choosing it.
 
 ### What Electrobun Gets Right
 
@@ -523,20 +533,25 @@ reachable from page JavaScript and can be overwritten, and the per-webview key s
 imported as an extractable key (`:36-41`). The encryption protects the transport against
 other local processes; it does not protect the bridge from the page itself.
 
-### The Transport and Other Open Issues
+### Transport Hardening and Resolved Issues (2.0.8)
 
-Open issue [#518](https://github.com/blackboardsh/electrobun/issues/518) (open since
-2026-08-09, no maintainer comment) reports that the WebSocket upgrade is authenticated
-only by a small sequential webview ID, so a local process can displace a webview’s
-socket, and that frames up to 500 MB are accepted.
-Both are present in 2.0.6: `websocket_payload_limit = 1024 * 1024 * 500`
-(`package/src/core/main.zig:119`). The report rates the impact as local denial of
-service and transport hijack, not RPC forgery, because the key is not exposed to other
-processes. The core starts this listener whenever the webview runtime is configured
-(`core/main.zig:1676`), so an app with only sandboxed views still listens.
+Two issues open in 2.0.6 were **fixed in 2.0.8** (2026-12-01), making 2.0.8 the minimum
+sensible floor if you adopt Electrobun:
 
-Open issue [#589](https://github.com/blackboardsh/electrobun/issues/589) (2026-10-20):
-on macOS `Session.cookies.set()` drops `httpOnly` and ignores `sameSite`.
+- **[#518](https://github.com/blackboardsh/electrobun/issues/518) (RPC WebSocket
+  transport):** In 2.0.6, upgrades were authenticated only by a small sequential webview
+  ID and frames up to 500 MB were accepted
+  (`websocket_payload_limit = 1024 * 1024 * 500`). In 2.0.8, local RPC WebSocket
+  upgrades require independent random per-view tokens, reject replacement connections,
+  and enforce a 32 MiB wire limit with 64 MiB outgoing buffer budgets.
+  Setting `runtime.rpcTransport: "native"` avoids opening the localhost RPC listener
+  altogether.
+- **[#589](https://github.com/blackboardsh/electrobun/issues/589) (macOS cookies):** On
+  2.0.6, `Session.cookies.set()` dropped `httpOnly` and ignored `sameSite` on macOS;
+  2.0.8 preserves both flags.
+
+The structural limitations above—sandbox/RPC exclusivity, absent `contextIsolation`, and
+no cryptographic signature verification in the updater—remain unchanged in 2.0.8.
 
 ### Practical Rules
 
@@ -555,8 +570,9 @@ framework:
 - **Set a Content-Security-Policy yourself.** The framework offers no guidance and no
   default.
 - **Use navigation rules** to pin the app to its own `views://` origin.
-- **Do not rely on cookie flags set through `Session.cookies` on macOS** until #589 is
-  fixed; set security-relevant cookies from the server.
+- **On Electrobun `< 2.0.8`, do not rely on cookie flags set through `Session.cookies`
+  on macOS** (#589 was fixed in 2.0.8); setting security-relevant cookies from the
+  server remains good practice.
 - **Be deliberate about `bundleCEF`.** CEF and the system webviews have different
   security update cadences: system webviews are patched by the OS vendor, while bundled
   CEF is only as current as your last release.
@@ -577,9 +593,10 @@ own runner, and cross-compiling from Apple Silicon to Intel is not supported.
 | **Windows** | Zip holding a setup executable and a hidden payload. | `%LOCALAPPDATA%` |
 | **Linux** | `.tar.gz` holding a self-extracting `installer`. Optional Flatpak config emits a payload and a `flatpak-builder` manifest; Hutch does not run `flatpak-builder`. | `$XDG_DATA_HOME`, default `~/.local/share` |
 
-Every release build also emits the update feed: `<channel>-<os>-<arch>-update.json`, a
-`.tar.zst` of the app, and, when `release.baseUrl` reaches a previous release, a
-`.patch` against it.
+Every release build also emits the update feed: `<channel>-<os>-<arch>-update.json` and
+(since 2.0.7, replacing 2.0.6’s brief `*-update-v2.json`) a fixed-name
+`<channel>-<os>-<arch>-checksum.json` integrity sidecar, a `.tar.zst` of the app, and,
+when `release.baseUrl` reaches a previous release, a `.patch` against it.
 Installed apps keep a small archive recipe rather than a full tar; the updater
 reconstructs the original tar in memory for delta patching.
 
@@ -660,46 +677,48 @@ Windows applies updates after exit through Task Scheduler.
 It runs only when app code calls it: nothing in the SDK checks for updates on its own
 (no callers outside `Updater.ts`).
 
-**What 2.0.6 verifies:**
+**What 2.0.6–2.0.8 verify:**
 
 - **Transport.** HTTPS is mandatory except for loopback HTTP in local development: for
-  the base URL (`package/src/sdks/main/core/Updater.ts:2235-2242`), for every download
+  the base URL (`package/src/sdks/main/core/Updater.ts:2235-2242` at v2.0.6; moved into
+  the shared Zig core in 2.0.7), for every download
   (`package/src/extractor/prepare_update_http.zig:13-33`), and for redirects, which
   cannot downgrade from HTTPS and, on loopback, must keep the same host and port
   (`prepare_update_http.zig:117-136`). Before 2.0.6 the updater fetched whatever scheme
   the base URL used.
 - **Manifest identity.** The manifest’s identifier, channel, platform, and architecture
-  must match the app, and its version and hash must be well-formed
-  (`Updater.ts:438-482`).
-- **An optional archive digest.** `artifact.tarSha256` and `artifact.tarSize` describe
-  the uncompressed tar and are validated only if present (`Updater.ts:484-498`). The
-  updater first requests `*-update-v2.json` and, **on a 404, falls back to the legacy
-  `*-update.json`, which carries no digest** (`Updater.ts:1814-1830`, commented “only
-  absence permits legacy use”); only the v2 document must carry one
-  (`Updater.ts:1848-1850`).
+  must match the app, and its version and hash must be well-formed.
+- **An optional archive digest.** `tarSha256` and `tarSize` describe the uncompressed
+  tar and are validated only if present.
+  In 2.0.6 the updater requested `*-update-v2.json` and fell back on 404 to
+  `*-update.json` without a digest.
+  In 2.0.7, Hutch stopped emitting `*-update-v2.json` and moved the digest to a
+  fixed-name `<channel>-<os>-<arch>-checksum.json` sidecar beside
+  `<channel>-<os>-<arch>-update.json` (falling back on 404 to older hash-named
+  `<channel>-<os>-<arch>-<hash>-checksum.json` sidecars, and still proceeding without a
+  digest when neither sidecar exists).
 - **When the digest is checked.** After the archive has been streamed, decompressed
-  (with zstd frame checksums disabled, `prepare_update.zig:544`), and extracted into the
-  staging folder: `validateFinal()` compares size and digest against the reconstructed
-  tar (`package/src/extractor/prepare_update.zig:473-477`, called at `:520` for patch
-  chains and `:558` for full downloads).
+  (with zstd frame checksums disabled, `verify_checksum = false` in `extractor/main.zig`
+  at v2.0.8), and extracted into the staging folder: `validateFinal()` compares size and
+  digest against the reconstructed tar.
   The extractor therefore parses unverified input before any check.
 
-**What it does not verify:**
+**What it still does not verify (verified at v2.0.8):**
 
-- **No signature of any kind.** Searching `Updater.ts` and `package/src/extractor/` for
-  `ed25519`, `ecdsa`, `rsa`, `publickey`, `minisign`, `signify`, `gpg`, `pgp`,
-  `verifySignature`, `SecStaticCode`, `SecRequirement`, `codesign`, and `spctl` finds
-  only test URLs, a Windows manifest `publicKeyToken`, and comments about preserving
-  signatures. There is no key compiled into the app, no key path, and no algorithm.
+- **No signature of any kind.** Searching `Updater.ts`, `UpdaterClient.ts`, and
+  `package/src/extractor/` for `ed25519`, `ecdsa`, `rsa`, `publickey`, `minisign`,
+  `signify`, `gpg`, `pgp`, `verifySignature`, `SecStaticCode`, `SecRequirement`,
+  `codesign`, and `spctl` finds no update-signature verification.
+  There is no key compiled into the app, no key path, and no algorithm.
 - **The digest authenticates nothing.** It comes from the same unauthenticated host as
   the payload, so whoever controls the host serves a matching digest, or none.
   The project’s own docs agree: the digest “is not a signature of the manifest”
   (`docs/…/guides/updates.mdx:72-76`).
 - **No code-signature or Team ID check of the staged app.** On macOS the apply step
-  strips quarantine from the staged bundle (`extractor/main.zig:7437`), then compares
-  only `Resources/version.json` *inside the downloaded payload* against values that came
-  from the manifest (`validateApplyUpdateBundleIdentity()`, `:7094`, called at
-  `:7440-7445`), then swaps.
+  strips quarantine from the staged bundle (`extractor/main.zig:7811` at v2.0.8), then
+  compares only `Resources/version.json` *inside the downloaded payload* against values
+  that came from the manifest (`validateApplyUpdateBundleIdentity()`, `:7467`, called at
+  `:7814` at v2.0.8), then swaps.
   Nothing runs `codesign --verify` or compares the staged app’s Team ID with the
   installed one. The docs advise signing apps “with the platform’s normal code-signing
   system when authenticity is required,” but the updater never checks that signature.
@@ -707,9 +726,9 @@ It runs only when app code calls it: nothing in the SDK checks for updates on it
   [Quarantine and Gatekeeper](https://github.com/jlevy/tbd/blob/main/packages/tbd/docs/guidelines/macos-webview-shell-patterns.md#quarantine-and-gatekeeper).
 
 Evidence permalinks:
-[the manifest fallback](https://github.com/blackboardsh/electrobun/blob/v2.0.6/package/src/sdks/main/core/Updater.ts#L1814-L1850),
-[the digest check](https://github.com/blackboardsh/electrobun/blob/v2.0.6/package/src/extractor/prepare_update.zig#L473-L477),
-[the macOS apply step](https://github.com/blackboardsh/electrobun/blob/v2.0.6/package/src/extractor/main.zig#L7425-L7445).
+[the v2.0.6 manifest fallback](https://github.com/blackboardsh/electrobun/blob/v2.0.6/package/src/sdks/main/core/Updater.ts#L1814-L1850),
+[the v2.0.6 digest check](https://github.com/blackboardsh/electrobun/blob/v2.0.6/package/src/extractor/prepare_update.zig#L473-L477),
+[the v2.0.8 macOS apply step](https://github.com/blackboardsh/electrobun/blob/v2.0.8/package/src/extractor/main.zig#L7800-L7820).
 
 The consequence is direct.
 Anyone who can publish to your update host—a compromised bucket, CDN, or account—can
@@ -718,20 +737,12 @@ HTTPS since 2.0.6 closes the network path, not the host path.
 For comparison, Squirrel.Mac refuses an update that does not satisfy the running app’s
 code-signing requirement, Sparkle requires an EdDSA signature made with a key you hold,
 and Tauri’s updater requires a signature verified against a public key in the app.
-
-**On `main` after 2.0.6 (unreleased), the manifest format changed twice in four days.**
-Commit `dd47ea3b` (2026-11-06) dropped the v2 manifest and put the digest fields into
-`*-update.json`; commit `2947a5f5` (2026-11-08) moved them to a hash-named sidecar,
-`<channel>-<os>-<arch>-<hash>-checksum.json`, after the first change broke updates for
-installed clients whose parsers reject unknown fields.
-A 404 on the sidecar still proceeds without a digest.
-The unreleased Managed Deploys service (commit `504139fa`, below) publishes through
-Blackboard’s hosted API and adds no signing step.
-Recheck all of this at the next stable release.
+Electrobun 2.0.7’s Managed Deploys preview (publishing through Blackboard’s hosted Dash
+service) adds no signing step either.
 
 **If you ship Electrobun today, do not call the updater, and distribute updates through
-a channel that verifies authenticity.** The unreleased `release.updateAuthority` option
-(`"direct" | "external" | "none"`, on `main`) disables it explicitly.
+a channel that verifies authenticity.** Set `release.updateAuthority` to `"external"` or
+`"none"` (available since 2.0.7) to disable direct updates explicitly.
 
 ### Code Signing
 
@@ -770,10 +781,10 @@ macOS details that affect a shipping app:
 - **Notarization credentials.** Hutch accepts an App Store Connect API key
   (`ELECTROBUN_APPLEAPIKEYPATH`, `ELECTROBUN_APPLEAPIKEY`, `ELECTROBUN_APPLEAPIISSUER`)
   or an Apple ID with an app-specific password (`ELECTROBUN_APPLEID`,
-  `ELECTROBUN_APPLEIDPASS`, `ELECTROBUN_TEAMID`). The Apple ID path passes the password
-  on the `notarytool` command line (`hutch/src/electrobun.zig:2622-2631`), where other
-  processes of the same user can read it; this is open issue #515 (open since
-  2026-08-04). Use the API key.
+  `ELECTROBUN_APPLEIDPASS`, `ELECTROBUN_TEAMID`). In Hutch 0.29.0 the Apple ID path
+  passed the password on the `notarytool` command line
+  (`hutch/src/electrobun.zig:2622-2631`), where other processes of the same user can
+  read it (reported in #515, closed 2026-11-11). Use the API key.
 
 The Windows position is the sharpest practical problem after the updater: an unsigned
 Windows binary is an immediate friction point for any non-technical audience.
@@ -925,12 +936,12 @@ npm registry.
   were opened and 5 closed.
   Most historical closures came from one bulk pass: the 2.0 reconciliation “resolved 138
   issues and 47 pull requests” (`changelog/v2-x.mdx`).
-- **No security process.** No `SECURITY.md`, private vulnerability reporting disabled
-  (`{"enabled":false}`), and no published advisories.
-  [#515](https://github.com/blackboardsh/electrobun/issues/515) (since 2026-08-04) and
-  [#518](https://github.com/blackboardsh/electrobun/issues/518) (since 2026-08-09) have
-  no maintainer comment, and the code each describes is unchanged in 2.0.6 and Hutch
-  0.29.0.
+- **Minimal security process.** Private vulnerability reporting was enabled after the
+  2026-11-08 review (`{"enabled":true}` on 2026-12-25) and issues
+  [#515](https://github.com/blackboardsh/electrobun/issues/515) (closed 2026-11-11),
+  [#518](https://github.com/blackboardsh/electrobun/issues/518) (fixed in 2.0.8), and
+  [#589](https://github.com/blackboardsh/electrobun/issues/589) (fixed in 2.0.8) were
+  addressed, but there is still no `SECURITY.md` and no published advisories.
 - **Long-open platform bugs**, including a Windows Dev Drive crash
   ([#490](https://github.com/blackboardsh/electrobun/issues/490)), white bands during
   Windows resize ([#484](https://github.com/blackboardsh/electrobun/issues/484)), and
@@ -1067,7 +1078,8 @@ both of these hold:
 - Updates carry a signature verified against a key compiled into the app, or the updater
   verifies the staged bundle’s code signature and Team ID against the installed app.
 - The contributor base broadens: merged outside pull requests, a second maintainer with
-  release access, and private vulnerability reporting enabled.
+  release access, and a published security policy (`SECURITY.md`) with advisories
+  (private vulnerability reporting is now enabled).
 
 HTTPS-only updates and an auditable, open-source signing pipeline are real improvements,
 but neither addresses who can publish an update.
@@ -1076,37 +1088,30 @@ but neither addresses who can publish an update.
 
 `tbd guidelines supply-chain-hardening` forbids installing a version younger than 14
 days without a recorded exception that a human signs off.
-For Electrobun that rule can leave you on a release that lacks a fix you need.
-As observed 2026-11-08, a release is eligible if its UTC publish date is on or before
-2026-10-25:
+As observed 2026-12-25, a release is eligible if its UTC publish date is on or before
+2026-12-11:
 
-| Release | Published | Age | Cool-off | Changes relevant to this choice |
+| Release | Published | Age (on 2026-12-25) | Cool-off | Changes relevant to this choice |
 | --- | --- | --- | --- | --- |
-| 2.0.6 | 2026-11-04 | 4 days | Eligible from 2026-11-18 | HTTPS-only updater and optional archive digest; macOS native bridge restricted to the main frame; new native UI engine. |
-| 2.0.5 | 2026-10-26 | 13 days | Eligible from 2026-11-09 | Bun 1.4.4, which rejects certificate chains containing the compromised eMudhra and emSign keys ([oven-sh/bun#46300](https://github.com/oven-sh/bun/pull/46300)); matching TLS fixes in Hutch 0.28.2’s download client and in Cottontail; Intel Macs. |
-| 2.0.4 | 2026-10-18 | 21 days | Eligible | Bun default; bundles Bun 1.4.0 and Hutch 0.28.1; the updater accepts plain-HTTP update hosts and carries no archive digest. |
+| **2.0.8** | 2026-12-01 | 24 days | **Eligible** | Pairs with Hutch 0.31.0; fixes local RPC WebSocket auth and limits (#518), adds `runtime.rpcTransport: "native"`, fixes macOS `Session.cookies` flags (#589), adds unattended installers and same-OS cross-arch builds. |
+| 2.0.7 | 2026-11-20 | 35 days | Eligible | Shared Zig native updater; stabilizes `<channel>-<os>-<arch>-update.json` + fixed-name `*-checksum.json` sidecar; adds `release.updateAuthority` and Managed Deploys / Insights previews. |
+| 2.0.6 | 2026-11-04 | 51 days | Eligible | HTTPS-only updater and optional archive digest; macOS native bridge restricted to the main frame; new native UI engine. |
+| 2.0.5 | 2026-10-26 | 60 days | Eligible | Bun 1.4.4, which rejects certificate chains containing the compromised eMudhra and emSign keys ([oven-sh/bun#46300](https://github.com/oven-sh/bun/pull/46300)); matching TLS fixes in Hutch 0.28.2’s download client and in Cottontail; Intel Macs. |
+| 2.0.4 | 2026-10-18 | 68 days | Eligible (do not ship) | Bun default; bundles Bun 1.4.0 (missing the certificate-revocation fix) and Hutch 0.28.1; updater accepts plain-HTTP hosts. |
 
-The tension: 2.0.4, the newest stable outside the window, predates both the HTTPS-only
-updater and the certificate-revocation fix.
-Its Bun main process trusts chains containing the compromised keys, and its Hutch
-downloads toolchains with the same gap.
+The recommendation on 2026-12-25:
 
-The recommendation:
-
-- **Do not ship 2.0.4 to users.** The certificate fix applies to every app whose Bun
-  main process makes outbound TLS connections, and to every build that downloads
-  toolchains. Pin 2.0.5 once it clears the window, or take it now under a recorded
-  exception that cites the certificate compromise.
-- **Do not take 2.0.6 early for the updater hardening.** It matters only if you call the
-  built-in updater, which this guideline recommends against.
-  Move to 2.0.6 when it clears, or earlier under an exception if your app embeds frames
-  and needs the main-frame bridge restriction.
-- **2.0.4 is acceptable** only for local prototypes whose main process makes no outbound
-  TLS connections and that never use the updater.
-- **The general rule for later releases:** when the newest release outside the window
-  lacks a security fix that applies to your app, take a recorded exception for the
-  oldest release that has the fix, rather than shipping the known-vulnerable one or
-  jumping to the newest.
+- **Pin `2.0.8` directly.** `2.0.5`, `2.0.6`, `2.0.7`, and `2.0.8` have all long cleared
+  the 14-day cool-off, so no exception is needed.
+  Pinning `2.0.8` picks up the Bun 1.4.4 certificate-revocation fix, the main-frame
+  bridge restriction, `release.updateAuthority`, the fixed-name checksum sidecar, and
+  the #518/#589 security fixes.
+- **Do not ship 2.0.4 or earlier**, which lack the Bun certificate-revocation fix and
+  later security hardening.
+- **The general rule for later releases:** when a future stable release lands inside the
+  14-day window, stay on the newest eligible release unless the newer release carries a
+  security fix that applies to your app; in that case, take a recorded exception for the
+  oldest release that has the fix rather than jumping blindly to `latest` or `beta`.
 
 ### If You Adopt It
 
@@ -1114,7 +1119,7 @@ The recommendation:
    `electrobun.version` in `hutch.config.ts`, and `build.mainProcess`.
 2. **Skip the built-in updater.** Never call the `Updater` APIs; nothing checks for
    updates unless your code does.
-   On a release that has `release.updateAuthority`, set it to `"external"`.
+   Set `release.updateAuthority` to `"external"` (supported since 2.0.7).
 3. **Ship updates through an external signed channel**: Sparkle with EdDSA-signed update
    archives, which also checks the update’s Apple code signature, or a notarized
    [Homebrew cask](https://docs.brew.sh/Cask-Cookbook).
@@ -1155,8 +1160,9 @@ The recommendation:
 - [Build configuration](https://docs.electrobun.dev/electrobun/apis/cli/build-configuration/)
 - [Updates](https://docs.electrobun.dev/electrobun/guides/updates/)
 - [Code signing](https://docs.electrobun.dev/electrobun/guides/code-signing/)
-- [Electrobun source](https://github.com/blackboardsh/electrobun) and
-  [v2.0.6 tag](https://github.com/blackboardsh/electrobun/tree/v2.0.6)
+- [Electrobun source](https://github.com/blackboardsh/electrobun),
+  [v2.0.6 tag](https://github.com/blackboardsh/electrobun/tree/v2.0.6), and
+  [v2.0.8 tag](https://github.com/blackboardsh/electrobun/tree/v2.0.8)
 - [Hutch source](https://github.com/blackboardsh/hutch) and
   [v0.29.0 tag](https://github.com/blackboardsh/hutch/tree/v0.29.0)
 - [v1 announcement](https://blackboard.sh/blog/electrobun-v1/)
@@ -1167,14 +1173,14 @@ The recommendation:
 - [#483: argv passing on Linux and Windows](https://github.com/blackboardsh/electrobun/issues/483)
 - [#484: Windows white bands during resize](https://github.com/blackboardsh/electrobun/issues/484)
 - [#490: Windows Dev Drive path corruption crash](https://github.com/blackboardsh/electrobun/issues/490)
-- [#515: code signing setup exposes a personal Apple ID credential](https://github.com/blackboardsh/electrobun/issues/515)
-- [#518: RPC WebSocket transport hardening](https://github.com/blackboardsh/electrobun/issues/518)
+- [#515: code signing setup exposes a personal Apple ID credential (closed 2026-11-11)](https://github.com/blackboardsh/electrobun/issues/515)
+- [#518: RPC WebSocket transport hardening (fixed in 2.0.8)](https://github.com/blackboardsh/electrobun/issues/518)
 - [#520: Bun FFI eager symbol binding breaks non-macOS loading](https://github.com/blackboardsh/electrobun/issues/520)
 - [#540: first-launch self-extraction loses direct process invocation](https://github.com/blackboardsh/electrobun/issues/540)
 - [#550: macOS webview freezes after sleep](https://github.com/blackboardsh/electrobun/issues/550)
 - [#551: file associations cannot use an existing UTI](https://github.com/blackboardsh/electrobun/issues/551)
 - [#560: Intel Mac builds restored (closed)](https://github.com/blackboardsh/electrobun/issues/560)
-- [#589: macOS cookies drop httpOnly and ignore sameSite](https://github.com/blackboardsh/electrobun/issues/589)
+- [#589: macOS cookies drop httpOnly and ignore sameSite (fixed in 2.0.8)](https://github.com/blackboardsh/electrobun/issues/589)
 - [#597: macOS deployment target 14.0](https://github.com/blackboardsh/electrobun/issues/597)
 - [#599: size of the bundled Bun runtime](https://github.com/blackboardsh/electrobun/issues/599)
 
