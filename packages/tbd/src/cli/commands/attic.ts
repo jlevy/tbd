@@ -20,7 +20,9 @@ import { formatTimestampAgo } from '../../lib/format-utils.js';
 import { now } from '../../utils/time-utils.js';
 import type { AtticEntry } from '../../lib/types.js';
 import { AtticEntrySchema } from '../../lib/schemas.js';
+import { resolveIssueBodyLimits } from '../../lib/issue-body-limits.js';
 import { loadDataContext, withDataSyncContext } from '../lib/data-context.js';
+import { emitIssueBodyWarnings, validateIssueBodyFields } from '../lib/issue-input-validation.js';
 import { AMBIGUOUS_REVIEW_REBLOCK, writeAtticEntryFile } from '../../file/attic-entry.js';
 
 /** Parse attic entry filename into its filterable components. */
@@ -291,6 +293,7 @@ class AtticRestoreHandler extends BaseCommand {
 
           // Restore the field value
           const field: keyof typeof issue = entry.field;
+          let bodyWarnings: ReturnType<typeof validateIssueBodyFields> = [];
           if (field === 'description' || field === 'notes' || field === 'title') {
             const restored = decodeAtticTextValue(entry.lost_value);
             const current = issue[field];
@@ -308,6 +311,12 @@ class AtticRestoreHandler extends BaseCommand {
                 issue = withoutNotes;
               }
             } else {
+              if (field === 'description' || field === 'notes') {
+                bodyWarnings = validateIssueBodyFields(
+                  { [field]: restored },
+                  resolveIssueBodyLimits(config),
+                );
+              }
               (issue as Record<string, unknown>)[field] = restored;
             }
 
@@ -334,6 +343,7 @@ class AtticRestoreHandler extends BaseCommand {
           issue.version += 1;
 
           await writeIssue(dataSyncDir, issue);
+          emitIssueBodyWarnings(bodyWarnings, this.output);
 
           displayId = this.ctx.debug
             ? formatDebugId(normalizedId, mapping, config.display.id_prefix)

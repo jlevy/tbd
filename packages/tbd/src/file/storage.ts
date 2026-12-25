@@ -8,17 +8,19 @@
  * See: tbd-design.md §3.2 Storage Layer
  */
 
-import { readFile, unlink, readdir } from 'node:fs/promises';
+import { open, unlink, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { writeFile } from 'atomically';
 
 import type { Issue } from '../lib/types.js';
 import { IssueSchema } from '../lib/schemas.js';
+import { MAX_ISSUE_FILE_BYTES } from '../lib/settings.js';
 import { ZodError } from 'zod';
 
 import { formatUnknownError, formatZodError } from '../utils/zod-error-utils.js';
 import { parseIssue, serializeIssue } from './parser.js';
 import {
+  BoundedFileError,
   assertRealDirectories,
   decodeUtf8Fatal,
   readBoundedRegularFileSnapshot,
@@ -31,8 +33,8 @@ import {
  */
 const ISSUE_READ_BATCH_SIZE = 200;
 
-/** Raw record bound for guarded issue reads and writes. */
-export const REVIEW_MAX_ISSUE_BYTES = 8 * 1024 * 1024;
+/** Raw record bound for issue reads and writes (8 MiB). */
+export const REVIEW_MAX_ISSUE_BYTES = MAX_ISSUE_FILE_BYTES;
 
 /**
  * Parse or read failure for an issue file.
@@ -68,12 +70,61 @@ function getIssuePath(baseDir: string, id: string): string {
 }
 
 /**
+ * Read one issue file without buffering more than `maxBytes` into memory.
+ *
+ * Uses one open + fstat + read sequence so normal issue files take a single read
+ * syscall while oversized/corrupt files are rejected before allocating their payload.
+ */
+async function readIssueFileWithinLimit(
+  filePath: string,
+  maxBytes: number,
+  strictUtf8: boolean,
+  label: string,
+): Promise<string> {
+  const handle = await open(filePath, 'r');
+  try {
+    const metadata = await handle.stat();
+    if (metadata.size > maxBytes) {
+      throw new BoundedFileError('too-large', `File exceeds ${maxBytes} bytes: ${filePath}`);
+    }
+    const initialChunkSize = Math.min(Math.max(metadata.size, 8 * 1024), maxBytes + 1);
+    const chunks: Buffer[] = [];
+    let total = 0;
+    while (true) {
+      const remaining = maxBytes + 1 - total;
+      if (remaining <= 0) {
+        throw new BoundedFileError('too-large', `File exceeds ${maxBytes} bytes: ${filePath}`);
+      }
+      const buffer = Buffer.allocUnsafe(Math.min(initialChunkSize, remaining));
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
+      if (bytesRead === 0) {
+        break;
+      }
+      total += bytesRead;
+      if (total > maxBytes) {
+        throw new BoundedFileError('too-large', `File exceeds ${maxBytes} bytes: ${filePath}`);
+      }
+      chunks.push(buffer.subarray(0, bytesRead));
+    }
+    const bytes = chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks, total);
+    return strictUtf8 ? decodeUtf8Fatal(bytes, label) : bytes.toString('utf-8');
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
  * Read an issue from the worktree.
- * @throws If the issue file doesn't exist or is invalid.
+ * @throws If the issue file doesn't exist, exceeds `MAX_ISSUE_FILE_BYTES`, or is invalid.
  */
 export async function readIssue(baseDir: string, id: string): Promise<Issue> {
   const filePath = getIssuePath(baseDir, id);
-  const content = await readFile(filePath, 'utf-8');
+  const content = await readIssueFileWithinLimit(
+    filePath,
+    MAX_ISSUE_FILE_BYTES,
+    false,
+    `Issue ${id}`,
+  );
   return parseIssue(content);
 }
 
@@ -128,8 +179,11 @@ export async function writeIssue(
   if (expected !== undefined && validIssue.id !== expected.id) {
     throw new Error('Cannot publish an issue under a different selected ID');
   }
-  const limit = expected?.maxBytes ?? maxNewIssueBytes;
-  if (limit !== undefined && Buffer.byteLength(content, 'utf8') > limit) {
+  const limit = Math.min(
+    expected?.maxBytes ?? maxNewIssueBytes ?? MAX_ISSUE_FILE_BYTES,
+    MAX_ISSUE_FILE_BYTES,
+  );
+  if (Buffer.byteLength(content, 'utf8') > limit) {
     throw new Error(`Serialized issue exceeds ${limit} bytes`);
   }
   if (expected !== undefined) {
@@ -192,9 +246,12 @@ export async function listIssues(
                   (await readBoundedRegularFileSnapshot(filePath, maxBytes)).bytes,
                   `Issue file ${file}`,
                 )
-              : options.strictUtf8 === true
-                ? decodeUtf8Fatal(await readFile(filePath), `Issue file ${file}`)
-                : await readFile(filePath, 'utf-8');
+              : await readIssueFileWithinLimit(
+                  filePath,
+                  MAX_ISSUE_FILE_BYTES,
+                  options.strictUtf8 === true,
+                  `Issue file ${file}`,
+                );
           return { file, content };
         } catch (error) {
           return { file, error: formatUnknownError(error) };

@@ -28,7 +28,9 @@ import {
 } from '../lib/bulk.js';
 import { issueNotFoundHint } from '../lib/id-suggestions.js';
 import { IssueHold } from '../../lib/schemas.js';
+import { resolveIssueBodyLimits } from '../../lib/issue-body-limits.js';
 import type { IssueHoldType } from '../../lib/types.js';
+import { emitIssueBodyWarnings, validateIssueBodyFields } from '../lib/issue-input-validation.js';
 
 interface HoldOptions {
   until?: string;
@@ -130,6 +132,7 @@ class HoldHandler extends BaseCommand {
             return;
           }
 
+          const bodyLimits = resolveIssueBodyLimits(config);
           for (const { input, issue } of toMutate) {
             const displayId = this.ctx.debug
               ? formatDebugId(issue.id, mapping, config.display.id_prefix)
@@ -146,7 +149,11 @@ class HoldHandler extends BaseCommand {
             issue.version += 1;
             issue.updated_at = now();
             try {
+              const bodyWarnings = options.reason
+                ? validateIssueBodyFields({ notes: issue.notes }, bodyLimits, { label: displayId })
+                : [];
               await writeIssue(dataSyncDir, issue);
+              emitIssueBodyWarnings(bodyWarnings, this.output);
             } catch (error) {
               const message = error instanceof Error ? error.message : String(error);
               outcomes.set(input, {

@@ -25,6 +25,7 @@ import {
   CONFIG_FIELD_ORDER,
   LOCAL_STATE_FIELD_ORDER,
 } from '../lib/schemas.js';
+import { DEFAULT_BODY_WARN_BYTES, DEFAULT_MAX_BODY_BYTES } from '../lib/settings.js';
 import { CONFIG_FILE, STATE_FILE, SYNC_BRANCH } from '../lib/paths.js';
 import {
   CURRENT_FORMAT,
@@ -95,6 +96,10 @@ function createDefaultConfig(version: string, prefix: string, fallbackVersion?: 
     settings: {
       auto_sync: false,
       doc_auto_sync_hours: 24,
+    },
+    limits: {
+      max_body_bytes: DEFAULT_MAX_BODY_BYTES,
+      body_warn_bytes: DEFAULT_BODY_WARN_BYTES,
     },
   });
 }
@@ -314,6 +319,15 @@ export async function writeConfig(baseDir: string, config: Config): Promise<void
 # tbd_fallback_version is the one exact registry fallback for format-incompatible launchers.
 `;
     content = content.replace('tbd_upgrades:', upgradesComment + 'tbd_upgrades:');
+  }
+
+  if (config.limits) {
+    const limitsComment = `# Issue body size limits (UTF-8 bytes per description or notes section).
+# Adjust with \`tbd config set limits.max_body_bytes <bytes>\` (default: 262144 = 256 KiB;
+# max: 8388608 = 8 MiB) and \`limits.body_warn_bytes\` (default: 65536 = 64 KiB; 0 disables).
+# Enforced on write only; reads accept up to 8 MiB. Clients <= v0.14.0 enforce 50,000 chars.
+`;
+    content = content.replace(/^limits:/m, limitsComment + 'limits:');
   }
 
   if (config.docs_cache && Object.keys(config.docs_cache).length > 0) {

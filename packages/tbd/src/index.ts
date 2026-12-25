@@ -15,8 +15,10 @@ declare const __TBD_VERSION__: string;
 export const VERSION: string =
   typeof __TBD_VERSION__ !== 'undefined' ? __TBD_VERSION__ : 'development';
 
-// Re-export schemas for library consumers
+// Re-export schemas, settings, and limits helpers for library consumers
 export * from './lib/schemas.js';
+export * from './lib/settings.js';
+export * from './lib/issue-body-limits.js';
 export * from './lib/types.js';
 
 // Re-export core operations (these should be node-free)

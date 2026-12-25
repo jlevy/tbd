@@ -23,7 +23,14 @@ import { KNOWN_KINDS_TEXT } from '../../lib/kinds.js';
 import { parsePriority } from '../../lib/priority.js';
 import { now } from '../../utils/time-utils.js';
 import { resolveSpecArg, getPathErrorMessage } from '../../lib/project-paths.js';
-import { parseDateOption, validateIssueTitle } from '../lib/issue-input-validation.js';
+import { MAX_ISSUE_FILE_BYTES } from '../../lib/settings.js';
+import { resolveIssueBodyLimits } from '../../lib/issue-body-limits.js';
+import {
+  emitIssueBodyWarnings,
+  parseDateOption,
+  validateIssueBodyFields,
+  validateIssueTitle,
+} from '../lib/issue-input-validation.js';
 import {
   withDataSyncContext,
   notifyWorktreeRepaired,
@@ -79,6 +86,7 @@ class CreateHandler extends BaseCommand {
       value: options.description,
       fileName: options.descriptionFile === undefined ? '--file' : '--description-file',
       file: options.descriptionFile ?? options.file,
+      maxBytes: MAX_ISSUE_FILE_BYTES,
     };
     validateBodyInput(descriptionInput);
     validateBodyStdin(
@@ -103,12 +111,14 @@ class CreateHandler extends BaseCommand {
     }
 
     if (this.ctx.dryRun) {
-      const {
-        config: { tbd_format: format },
-      } = await previewDataSyncContext(tbdRoot);
-      if (!kindAllowedOnFormat(kind, format)) {
-        throw new ValidationError(kindFormatMessage(kind, format));
+      const { config } = await previewDataSyncContext(tbdRoot);
+      if (!kindAllowedOnFormat(kind, config.tbd_format)) {
+        throw new ValidationError(kindFormatMessage(kind, config.tbd_format));
       }
+      emitIssueBodyWarnings(
+        validateIssueBodyFields({ description }, resolveIssueBodyLimits(config)),
+        this.output,
+      );
     }
     if (
       this.checkDryRun('Would create issue', {
@@ -143,6 +153,10 @@ class CreateHandler extends BaseCommand {
           if (!kindAllowedOnFormat(kind, config.tbd_format)) {
             throw new ValidationError(kindFormatMessage(kind, config.tbd_format));
           }
+          const bodyWarnings = validateIssueBodyFields(
+            { description },
+            resolveIssueBodyLimits(config),
+          );
 
           shortId = generateUniqueShortId(mapping);
           addIdMapping(mapping, ulid, shortId);
@@ -233,6 +247,7 @@ class CreateHandler extends BaseCommand {
             definition === undefined ? undefined : REVIEW_MAX_ISSUE_BYTES,
           );
           await saveIdMapping(dataSyncDir, mapping);
+          emitIssueBodyWarnings(bodyWarnings, this.output);
 
           // Wire blockers: each edge lives on the blocker's issue file. The
           // new issue is durable at this point, so a blocker-write failure is

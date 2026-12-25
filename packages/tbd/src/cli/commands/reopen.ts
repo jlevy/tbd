@@ -32,6 +32,8 @@ import {
   type BulkItemResult,
 } from '../lib/bulk.js';
 import { resolveBodyInput } from '../lib/body-input.js';
+import { resolveIssueBodyLimits } from '../../lib/issue-body-limits.js';
+import { emitIssueBodyWarnings, validateIssueBodyFields } from '../lib/issue-input-validation.js';
 import { issueNotFoundHint } from '../lib/id-suggestions.js';
 import {
   impactJson,
@@ -182,6 +184,7 @@ class ReopenHandler extends BaseCommand {
 
           // Apply. A write failure mid-batch is captured as a `failed` result
           // (bulk) so the caller still learns exactly what was written.
+          const bodyLimits = resolveIssueBodyLimits(config);
           for (const { input, issue } of toMutate) {
             const displayId = this.ctx.debug
               ? formatDebugId(issue.id, mapping, config.display.id_prefix)
@@ -206,7 +209,11 @@ class ReopenHandler extends BaseCommand {
             }
 
             try {
+              const bodyWarnings = reason
+                ? validateIssueBodyFields({ notes: issue.notes }, bodyLimits, { label: displayId })
+                : [];
               await writeIssue(dataSyncDir, issue);
+              emitIssueBodyWarnings(bodyWarnings, this.output);
             } catch (error) {
               if (!isBulk) {
                 throw error;

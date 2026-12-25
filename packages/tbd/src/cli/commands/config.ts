@@ -5,9 +5,11 @@
  */
 
 import { Command } from 'commander';
+import { ZodError } from 'zod';
 
 import { BaseCommand } from '../lib/base-command.js';
 import { requireInit, ValidationError } from '../lib/errors.js';
+import { formatZodError } from '../../utils/zod-error-utils.js';
 import { readConfig, readConfigWithMigration, writeConfig } from '../../file/config.js';
 import {
   assertSharedDataSyncLockWritable,
@@ -52,6 +54,9 @@ class ConfigShowHandler extends BaseCommand {
       console.log(`  ${colors.dim('id_prefix:')} ${config.display.id_prefix}`);
       console.log(colors.dim('settings:'));
       console.log(`  ${colors.dim('auto_sync:')} ${config.settings.auto_sync}`);
+      console.log(colors.dim('limits:'));
+      console.log(`  ${colors.dim('max_body_bytes:')} ${config.limits.max_body_bytes}`);
+      console.log(`  ${colors.dim('body_warn_bytes:')} ${config.limits.body_warn_bytes}`);
     });
   }
 }
@@ -79,7 +84,15 @@ class ConfigSetHandler extends BaseCommand {
       } catch {
         throw new ValidationError(`Invalid key: ${key}`);
       }
-      const validated = ConfigSchema.parse(config);
+      let validated;
+      try {
+        validated = ConfigSchema.parse(config);
+      } catch (error) {
+        if (error instanceof ZodError) {
+          throw new ValidationError(`Invalid value for ${key}: ${formatZodError(error)}`);
+        }
+        throw error;
+      }
       if (this.checkDryRun('Would set config', { key, value })) {
         return;
       }
@@ -109,9 +122,11 @@ class ConfigSetHandler extends BaseCommand {
       return false;
     }
     // Parse number
-    const num = Number(value);
-    if (!isNaN(num)) {
-      return num;
+    if (value.trim() !== '') {
+      const num = Number(value);
+      if (!isNaN(num)) {
+        return num;
+      }
     }
     // Return as string
     return value;

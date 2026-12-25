@@ -65,7 +65,14 @@ import { formatZodError } from '../../utils/zod-error-utils.js';
 import { decodeUtf8Fatal } from '../../file/bounded-file.js';
 import { resolveToInternalId, type IdMapping } from '../../file/id-mapping.js';
 import { resolveSpecArg, getPathErrorMessage } from '../../lib/project-paths.js';
-import { parseDateOption, validateIssueTitle } from '../lib/issue-input-validation.js';
+import { MAX_ISSUE_FILE_BYTES } from '../../lib/settings.js';
+import { resolveIssueBodyLimits } from '../../lib/issue-body-limits.js';
+import {
+  emitIssueBodyWarnings,
+  parseDateOption,
+  validateIssueBodyFields,
+  validateIssueTitle,
+} from '../lib/issue-input-validation.js';
 import { checkParentAssignment, describeHierarchyProblem } from '../../lib/issue-hierarchy.js';
 import { withDataSyncContext } from '../lib/data-context.js';
 import {
@@ -191,12 +198,14 @@ export class UpdateHandler extends BaseCommand {
         value: options.description,
         fileName: '--description-file',
         file: options.descriptionFile,
+        maxBytes: MAX_ISSUE_FILE_BYTES,
       };
       const notesInput = {
         name: '--notes',
         value: options.notes,
         fileName: '--notes-file',
         file: options.notesFile,
+        maxBytes: MAX_ISSUE_FILE_BYTES,
       };
       const bodyInputs = options.fromFile ? [] : [descriptionInput, notesInput];
       for (const input of bodyInputs) {
@@ -383,6 +392,25 @@ export class UpdateHandler extends BaseCommand {
             : null;
           impactClosure?.unreadable.push(...chains.unreadable);
 
+          const bodyFieldsToCheck: { description?: string | null; notes?: string | null } = {};
+          if (
+            updates.description !== undefined &&
+            (!options.fromFile || (updates.description ?? null) !== (issue.description ?? null))
+          ) {
+            bodyFieldsToCheck.description = updates.description;
+          }
+          if (
+            updates.notes !== undefined &&
+            (!options.fromFile || (updates.notes ?? null) !== (issue.notes ?? null))
+          ) {
+            bodyFieldsToCheck.notes = updates.notes;
+          }
+          const bodyWarnings = validateIssueBodyFields(
+            bodyFieldsToCheck,
+            resolveIssueBodyLimits(config),
+            { label: displayId },
+          );
+
           if (
             this.checkDryRun('Would update issue', {
               id: internalId,
@@ -391,6 +419,7 @@ export class UpdateHandler extends BaseCommand {
               ...(impactClosure ? impactJson(impactReport(impactClosure, [internalId])) : {}),
             })
           ) {
+            emitIssueBodyWarnings(bodyWarnings, this.output);
             return;
           }
 
@@ -530,6 +559,7 @@ export class UpdateHandler extends BaseCommand {
           approveDecisionRelease(previous, issue, actor, issue.updated_at, explicitAnswer);
 
           await writeIssue(dataSyncDir, issue, snapshot);
+          emitIssueBodyWarnings(bodyWarnings, this.output);
           if (impactClosure !== null) {
             impact = impactReport(impactClosure, [issue.id]);
           }
@@ -968,6 +998,9 @@ export class UpdateHandler extends BaseCommand {
       }
 
       try {
+        if (bytes.byteLength > MAX_ISSUE_FILE_BYTES) {
+          throw new ValidationError(`File exceeds ${MAX_ISSUE_FILE_BYTES} bytes`);
+        }
         const content = decodeUtf8Fatal(bytes, 'Bead export');
         const { frontmatter, description, notes } = parseMarkdownWithFrontmatter(content);
 

@@ -277,6 +277,9 @@ display:
   id_prefix: test
 settings:
   auto_sync: false
+limits:
+  max_body_bytes: 262144
+  body_warn_bytes: 65536
 ? 0
 ```
 
@@ -306,6 +309,10 @@ $ tbd config show --json
     "auto_sync": false,
     "doc_auto_sync_hours": 24,
     "use_gh_cli": true
+  },
+  "limits": {
+    "max_body_bytes": 262144,
+    "body_warn_bytes": 65536
   }
 }
 ? 0

@@ -60,6 +60,8 @@ import type {
 } from '../../lib/types.js';
 import { now } from '../../utils/time-utils.js';
 import { kindAllowedOnFormat, kindFormatMessage } from '../../lib/tbd-format.js';
+import { resolveIssueBodyLimits } from '../../lib/issue-body-limits.js';
+import { validateIssueBodyFields } from './issue-input-validation.js';
 import { CLIError } from './errors.js';
 import { checkParentAssignment, describeHierarchyProblem } from '../../lib/issue-hierarchy.js';
 
@@ -609,6 +611,10 @@ export async function runEnabledIntegrations(
               `inbound.as_kind: ${kindFormatMessage(input.kind, config.tbd_format)}`,
             );
           }
+          validateIssueBodyFields(
+            { description: input.description },
+            resolveIssueBodyLimits(config),
+          );
           const issue: Issue = {
             type: 'is',
             id,

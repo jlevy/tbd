@@ -28,14 +28,9 @@ import {
   hasShortId,
   deriveShortIdFromUlid,
 } from '../../file/id-mapping.js';
-import {
-  ISSUE_BODY_MAX_LENGTH,
-  IssueId,
-  IssueSchema,
-  IssueStatus,
-  IssueTitle,
-  ShortId,
-} from '../../lib/schemas.js';
+import { IssueId, IssueSchema, IssueStatus, IssueTitle, ShortId } from '../../lib/schemas.js';
+import { resolveIssueBodyLimits, type IssueBodyLimits } from '../../lib/issue-body-limits.js';
+import { emitIssueBodyWarnings, validateIssueBodyFields } from '../lib/issue-input-validation.js';
 import { decisionUsesApproval, recordReviewTransition } from '../../lib/issue-review.js';
 import { answerApproved } from '../../lib/issue-selection.js';
 import type { Issue, IssueStatusType, IssueKindType, DependencyType } from '../../lib/types.js';
@@ -77,7 +72,6 @@ const optionalBeadsString = z
   .transform((value) => value ?? undefined);
 const optionalBeadsBody = z
   .string()
-  .max(ISSUE_BODY_MAX_LENGTH)
   .nullish()
   .transform((value) => value ?? undefined);
 const BeadsIssueSchema = z.object({
@@ -121,7 +115,11 @@ interface BeadsExport {
 }
 
 /** Read one complete snapshot of the export before any import or setup writes. */
-export async function readBeadsImportFile(filePath: string, format: string): Promise<BeadsExport> {
+export async function readBeadsImportFile(
+  filePath: string,
+  format: string,
+  limits: IssueBodyLimits = resolveIssueBodyLimits(),
+): Promise<BeadsExport> {
   let bytes: Buffer;
   try {
     bytes = await readFile(filePath);
@@ -156,7 +154,16 @@ export async function readBeadsImportFile(filePath: string, format: string): Pro
     }
   }
   validateBeadsKinds(issues, format);
+  validateBeadsBodies(issues, limits);
   return { bytes, issues };
+}
+
+function validateBeadsBodies(issues: BeadsIssue[], limits: IssueBodyLimits): void {
+  for (const bead of issues) {
+    validateIssueBodyFields({ description: bead.description, notes: bead.notes }, limits, {
+      label: bead.id,
+    });
+  }
 }
 
 function validateBeadsKinds(issues: BeadsIssue[], format: string): void {
@@ -398,6 +405,7 @@ class ImportHandler extends BaseCommand {
           file,
           options,
           config.tbd_format,
+          resolveIssueBodyLimits(config),
           sharedPaths.sharedTbdDir,
           source,
         );
@@ -412,6 +420,7 @@ class ImportHandler extends BaseCommand {
             file,
             options,
             config.tbd_format,
+            resolveIssueBodyLimits(config),
             sharedPaths.sharedTbdDir,
             source,
           );
@@ -678,17 +687,19 @@ class ImportHandler extends BaseCommand {
     filePath: string,
     options: ImportOptions,
     format: string,
+    limits: IssueBodyLimits,
     sharedTbdDir: string,
     source?: BeadsExport,
   ): Promise<void> {
-    const beadsIssues = (source ?? (await readBeadsImportFile(filePath, format))).issues;
+    const beadsIssues = (source ?? (await readBeadsImportFile(filePath, format, limits))).issues;
     if (beadsIssues.length === 0) {
       this.output.info('No valid issues found in file');
       return;
     }
 
-    // Preflight every kind before changing the configured prefix, mappings, or any issue.
+    // Preflight every kind and body limit before changing the configured prefix, mappings, or any issue.
     validateBeadsKinds(beadsIssues, format);
+    validateBeadsBodies(beadsIssues, limits);
     if (this.checkDryRun('Would import issues', { file: filePath })) {
       this.output.info(`Would import ${beadsIssues.length} issues from ${filePath}`);
       return;
@@ -757,6 +768,7 @@ class ImportHandler extends BaseCommand {
     let skipped = 0;
     let merged = 0;
     const writes: { beadsId: string; issue: Issue; existing: boolean }[] = [];
+    const bodyWarnings: ReturnType<typeof validateIssueBodyFields> = [];
 
     for (const beads of beadsIssues) {
       const tbdId = beadsTotbd[beads.id]!;
@@ -775,6 +787,11 @@ class ImportHandler extends BaseCommand {
 
       const converted = convertIssue(beads, tbdId, beadsTotbd);
       const issue = existing ? mergeImportedIssue(existing, converted) : converted;
+      bodyWarnings.push(
+        ...validateIssueBodyFields({ description: issue.description, notes: issue.notes }, limits, {
+          label: beads.id,
+        }),
+      );
       IssueSchema.parse(issue);
       writes.push({ beadsId: beads.id, issue, existing: existing !== undefined });
     }
@@ -795,6 +812,7 @@ class ImportHandler extends BaseCommand {
       }
     }
     await this.updateConfigPrefixIfNeeded(this.detectPrefixFromIssues(beadsIssues));
+    emitIssueBodyWarnings(bodyWarnings, this.output);
 
     const pendingCount = reservations.size;
     for (const { id } of beadsIssues) {

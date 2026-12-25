@@ -2,10 +2,55 @@
  * Global settings and configuration constants.
  *
  * Centralized location for project-wide defaults that may need tuning.
- * These are compile-time constants, not runtime configuration.
+ * Some defaults (such as issue body limits) can also be overridden per
+ * repository in `.tbd/config.yml`.
  */
 
 import type { DocumentOptions, SchemaOptions, ToStringOptions } from 'yaml';
+
+// =============================================================================
+// Issue Body Limits
+// =============================================================================
+
+/**
+ * Default hard write limit (in UTF-8 bytes) for a single issue body section
+ * (`description` or `notes`) when authoring or importing issues.
+ *
+ * Configurable per repository in `.tbd/config.yml` via `limits.max_body_bytes`
+ * (or `tbd config set limits.max_body_bytes <bytes>`).
+ *
+ * Why 256 KiB:
+ * - Clears GitHub's 65,536-character and Linear's ~200 KB description ceilings
+ *   so inbound tracker sync does not reject valid remote issues.
+ * - Blocks accidental multi-MB log or binary dumps from entering `tbd-sync`.
+ * - Enforced on write only; reads accept up to `MAX_ISSUE_FILE_BYTES` (8 MiB)
+ *   so raising or adjusting this setting never hides existing beads.
+ *
+ * Compatibility note: tbd clients <= v0.14.0 enforce a 50,000-character read
+ * cap on `description` and `notes`. Repositories with older clients should
+ * upgrade before authoring >50 KB bodies (or set `limits.max_body_bytes` to
+ * 50000 until all collaborators have upgraded).
+ */
+export const DEFAULT_MAX_BODY_BYTES = 256 * 1024;
+
+/**
+ * Default soft warning threshold (in UTF-8 bytes) for a single issue body
+ * section (`description` or `notes`) when authoring via the CLI.
+ *
+ * Configurable per repository in `.tbd/config.yml` via `limits.body_warn_bytes`
+ * (set to 0 to disable warnings).
+ *
+ * Writes above this threshold still succeed, emitting a stderr warning that
+ * nudges authors toward committed repository files (`--definition-path`, `docs`,
+ * or `spec_path`) for large living documents.
+ */
+export const DEFAULT_BODY_WARN_BYTES = 64 * 1024;
+
+/**
+ * Hard ceiling (in UTF-8 bytes) for raw issue file reads/writes and for the
+ * configurable `limits.max_body_bytes` setting (8 MiB).
+ */
+export const MAX_ISSUE_FILE_BYTES = 8 * 1024 * 1024;
 
 // =============================================================================
 // YAML Formatting

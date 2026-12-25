@@ -2,6 +2,11 @@
  * CLI validation helpers for user-provided issue fields.
  */
 
+import {
+  checkIssueBodyFields,
+  type IssueBodyLimitWarning,
+  type IssueBodyLimits,
+} from '../../lib/issue-body-limits.js';
 import { ISSUE_TITLE_MAX_LENGTH, IssueTitle } from '../../lib/schemas.js';
 import { formatZodError } from '../../utils/zod-error-utils.js';
 import { ValidationError } from './errors.js';
@@ -11,6 +16,36 @@ interface IssueTitleValidationOptions {
   emptyMessage: string;
   /** When true, whitespace-only titles are treated as empty. */
   rejectBlank?: boolean;
+}
+
+/**
+ * Validate CLI-provided issue body fields (`description` and/or `notes`) against
+ * the repository's configured limits.
+ *
+ * Throws `ValidationError` when a field exceeds `limits.maxBodyBytes`, and
+ * returns soft warnings for any field above `limits.bodyWarnBytes` so the caller
+ * can emit them via `this.output.warn(...)`.
+ */
+export function validateIssueBodyFields(
+  fields: { description?: string | null; notes?: string | null },
+  limits: IssueBodyLimits,
+  options?: { label?: string },
+): IssueBodyLimitWarning[] {
+  const { violations, warnings } = checkIssueBodyFields(fields, limits, options);
+  if (violations.length > 0) {
+    throw new ValidationError(violations.map((v) => v.message).join('\n'));
+  }
+  return warnings;
+}
+
+/** Emit any soft issue body limit warnings via a command's OutputManager. */
+export function emitIssueBodyWarnings(
+  warnings: readonly IssueBodyLimitWarning[],
+  output: { warn(message: string): void },
+): void {
+  for (const warning of warnings) {
+    output.warn(warning.message);
+  }
 }
 
 /**
