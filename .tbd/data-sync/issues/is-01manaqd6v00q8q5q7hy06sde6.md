@@ -5,7 +5,7 @@ title: Comprehensive late-2026 refresh of bundled engineering guidelines
 kind: epic
 status: in_progress
 priority: 1
-version: 15
+version: 16
 spec_path: docs/project/reviews/review-2026-12-25-engineering-guidelines-correctness-review.md
 delegate: antigravity-1c6dfd17@spud10.local
 labels: []
@@ -27,7 +27,11 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-25T00:48:29.402Z
-updated_at: 2026-12-25T13:58:29.962Z
+updated_at: 2026-12-25T19:15:34.876Z
 started_at: 2026-12-25T00:52:02.951Z
 ---
 Full correctness, security, currency, and cross-consistency refresh of all 48 bundled engineering guidelines and scripts/check-rust-gate.mjs based on docs/project/reviews/review-2026-12-25-engineering-guidelines-correctness-review.md (16 deduplicated Blockers, 44 High, 26 Medium groups, Low polish).
+
+## Notes
+
+PR #390 (https://github.com/jlevy/tbd/pull/390, branch docs/guidelines-correctness-review, HEAD d9ad5272) completed all 10 guideline-refresh and verification beads (tbd-ddnp, tbd-bjtq, tbd-hj02, tbd-pccv, tbd-qx5a, tbd-miz0, tbd-x73e, tbd-krm6, tbd-qv0h, tbd-hdn0) with full CI green (run 51833227376). Remaining open follow-up beads for out-of-scope CLI/script behavior changes: tbd-k0wi (wire or remove dead tbd sync --fix), tbd-8lu9 (ensure-gh-cli.sh offline exit-0), tbd-ki4s (check-package-age.mjs lockfile resolution).
