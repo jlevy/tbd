@@ -35,7 +35,7 @@ examples:
 | **TypeScript** | ^7.0.2 (7.1.2 too recent) | [github.com/microsoft/TypeScript/releases](https://github.com/microsoft/TypeScript/releases)—**7.0.2** (2026-07-08, 14-day eligible; 7.1.2 shipped 2026-12-17 and is under 14 days old). TypeScript 7.0 GA (Project Corsa native Go compiler) shipped July 2026. Since TS 6.0+, `compilerOptions.types` defaults to `[]` instead of auto-discovering `@types/*`, so Bun projects must set `"types": ["bun"]` alongside `@types/bun`. |
 | **Bunup** | ^0.16.32 | [npmjs.com/package/bunup](https://www.npmjs.com/package/bunup)—Build tool for TS libs (0.16.32 shipped 2026-06-01). Still 0.x; pin to a specific minor/patch version for stability. |
 | **Biome** | ^2.6.10 (2.6.12 too recent) | [biomejs.dev](https://biomejs.dev/)—Formatter + linter. **Pinned to 2.6.10 (2026-12-03) per the 14-day rule**; 2.6.12 (2026-12-22) is under 14 days old. Biome v2.0 removed `files.ignore` in favor of `files.includes` (use `!!` force-ignore for build/vendor paths so the `types`/`project` scanner skips them). v2.6.x includes the `types` rule domain (powering nursery promise rules), `html.experimentalFullSupportEnabled`, and experimental Markdown support. |
-| **@changesets/cli** | ^3.1.0 (3.2.0 too recent) | [github.com/changesets/changesets/releases](https://github.com/changesets/changesets/releases)—**Pinned to 3.1.0 (2026-11-27) per the 14-day rule**; 3.2.0 (2026-12-11) is within the 14-day window. Still lacks native Bun workspace publishing support; pack with `bun pm pack` and publish tarballs with `npm publish --provenance` as documented below. |
+| **@changesets/cli** | 3.1.0 (3.2.0 too recent) | [github.com/changesets/changesets/releases](https://github.com/changesets/changesets/releases)—**Pinned to 3.1.0 (2026-11-27) per the 14-day rule**; 3.2.0 (2026-12-11) is within the 14-day window. Still lacks native Bun workspace publishing support; pack with `bun pm pack` and publish tarballs with `npm publish --provenance` as documented below. |
 | **@types/bun** | ^1.4.5 (1.5.0 too recent) | [npmjs.com/package/@types/bun](https://www.npmjs.com/package/@types/bun)—Replaces deprecated `bun-types`. Track your pinned Bun version (1.4.5 shipped 2026-11-20; 1.5.0 shipped 2026-12-19) and set `"types": ["bun"]` in `tsconfig.json`. |
 | **tryscript** | ^0.4.0 | [npmjs.com/package/tryscript](https://www.npmjs.com/package/tryscript)—Golden/CLI testing via Markdown test files (0.4.0 shipped 2026-11-17). |
 | **flowmark** | 0.8.0 | [github.com/jlevy/flowmark](https://github.com/jlevy/flowmark)—Markdown auto-formatter (0.8.0 shipped 2026-09-04). Invoke pinned (`uvx --isolated --exclude-newer "14 days" flowmark@0.8.0` or a local pinned install; never `@latest`). |
@@ -866,7 +866,7 @@ Install it as a pinned `devDependency` and invoke the local binary via `bun run`
 unpinned `bunx publint`, which violates `supply-chain-hardening` Rule 6):
 
 ```bash
-bun add -d publint
+bun add -d --exact publint@0.3.25
 ```
 
 **Integration** (in each publishable package’s `package.json`):
@@ -874,8 +874,7 @@ bun add -d publint
 ```json
 {
   "scripts": {
-    "publint": "publint",
-    "prepack": "bun run build"
+    "publint": "publint"
   }
 }
 ```
@@ -916,7 +915,8 @@ two concrete friction points with Bun workspaces:
    intentionally rejects `--provenance`, `"provenance": true` in `publishConfig`, and
    `NPM_CONFIG_PROVENANCE=true`** with an error.
    Never wrap `bun publish` in `|| true`—that swallows the provenance failure, exits
-   `0`, runs `changeset tag`, and publishes an empty GitHub Release with nothing on npm.
+   `0`, runs `changeset git-tag`, and publishes an empty GitHub Release with nothing on
+   npm.
 
 The clean, provenance-safe pattern for Bun workspaces is to **pack tarballs with
 `bun pm pack`** (which resolves `workspace:*` and `catalog:` into standard semver
@@ -927,7 +927,7 @@ publishing.
 **Setup**:
 
 ```bash
-bun add -d @changesets/cli @changesets/changelog-github
+bun add -d --exact @changesets/cli@3.1.0 @changesets/changelog-github@2.0.1
 bun run changeset init
 ```
 
@@ -950,176 +950,119 @@ bun run changeset init
 simpler alternative that uses the built-in changelog generator without requiring the
 `@changesets/changelog-github` dependency.
 
-**Recommended scripts** (root `package.json`):
+**Root scripts.** The build job packs and checks the candidates.
+The publish job reads the downloaded `release-artifacts` directory.
+After Changesets bumps workspace versions,
+`bun install --lockfile-only --ignore-scripts` refreshes the lockfile.
 
 ```json
 {
   "scripts": {
     "changeset": "changeset",
-    "version-packages": "changeset version && bun install",
-    "pack-packages": "bun run scripts/publish-packages.ts --pack-only --out-dir release-artifacts",
-    "publish-packages": "bun run scripts/publish-packages.ts",
-    "release:changesets": "bun run build && bun run publint && bun run publish-packages && bun run changeset tag"
+    "version-packages": "changeset version && bun install --lockfile-only --ignore-scripts",
+    "pack-packages": "bun run scripts/publish-packages.ts pack-tag",
+    "pack:changesets": "bun run scripts/publish-packages.ts pack-changesets",
+    "publish-packages": "bun run scripts/publish-packages.ts publish",
+    "release:changesets": "bun run publish-packages && changeset git-tag"
   }
 }
 ```
 
-**Why `bun install` (never `bun update`) after `changeset version`**: When Changesets
-bumps workspace version numbers in `package.json` files, `bun install` updates
-`bun.lock` for the changed workspace metadata without upgrading external dependencies.
-Running `bun update` would resolve newer versions of third-party dependencies unreviewed
-at release time.
-
-**Why `scripts/publish-packages.ts` instead of a shell loop with `|| true`**: Per
-[`release-engineering-rules`](release-engineering-rules.md), release logic belongs in a
-checked-in, unit-tested program—never an inline shell loop that masks errors with
-`|| true`. The script:
-
-1. Discovers publishable (`private !== true`) workspace packages.
-2. Packs each package with `bun pm pack --destination <dir> --quiet` (resolving
-   `workspace:*` and `catalog:` cleanly).
-   In two-job CI pipelines, the read-only `build` job runs
-   `--pack-only --out-dir release-artifacts` and uploads the tarballs so the `publish`
-   job promotes those exact validated bytes.
-3. Queries the npm registry (`GET https://registry.npmjs.org/<name>/<version>`)
-   explicitly before publishing each package: skips **only** when HTTP `200` confirms
-   that exact version is already published, proceeds on HTTP `404`, and fails hard on
-   any other status or network error.
-4. Publishes each tarball with `npm publish <tarball> --provenance --access public`
-   (using Node.js OIDC trusted publishing) and fails immediately on any non-zero exit
-   code.
-5. **Decouples `changeset tag` from publishing**: `publish-packages` never calls
-   `changeset tag`. Only `release:changesets` (used by the Changesets workflow on
-   `main`) calls `bun run changeset tag` after publishing succeeds; tag-triggered `v*`
-   workflows already run from a git tag and must never invoke `changeset tag`.
-
-*(If a repository does not require npm provenance attestation, `bun publish --recursive`
-can replace the `bun pm pack` + `npm publish` step because it skips private and
-already-published packages and halts on the first error—still never with `|| true`.)*
-
-**Checked-in `scripts/publish-packages.ts`** (unit-test with mocked registry/process
-runners before your first release):
+**Checked-in `scripts/publish-packages.ts`.** This example targets public npm packages
+on the `latest` dist-tag.
+A root-only project packs `.`. In a workspace, the frozen `bun.lock` lists the
+directories that matched the declared workspace patterns.
+Commit the lockfile and run the helper at the repository root.
+For Changesets, fetch tags and select package versions without their release tag so an
+unrelated push does not repack an old release.
+For `v*` tag releases, every selected public package must share the tagged version.
+Keep `release-artifacts/` out of the package’s `files` allowlist.
 
 ```typescript
 // scripts/publish-packages.ts
-// Packs Bun workspaces with `bun pm pack` (resolving workspace:* and catalog:)
-// and publishes tarballs via `npm publish --provenance --access public`.
-import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { $ } from 'bun';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-interface PackageManifest {
-  name?: string;
-  version?: string;
-  private?: boolean;
+type Candidate = { name: string; version: string };
+type Manifest = Partial<Candidate> & { private?: boolean; workspaces?: unknown };
+const out = resolve('release-artifacts');
+const plan = join(out, 'packages.json');
+const registry = 'https://registry.npmjs.org';
+const tarball = ({ name, version }: Candidate) =>
+  join(out, `${encodeURIComponent(name)}-${version}.tgz`);
+
+function packageDirs(root: Manifest): string[] {
+  if (!root.workspaces) return ['.'];
+  const lock = Bun.JSONC.parse(readFileSync('bun.lock', 'utf8')) as Bun.BunLockFile;
+  return Object.keys(lock.workspaces).filter(Boolean);
 }
 
-const args = process.argv.slice(2);
-const packOnly = args.includes('--pack-only');
-const dryRun = args.includes('--dry-run');
-const outDirIdx = args.indexOf('--out-dir');
-const fromDirIdx = args.indexOf('--from-dir');
-const outDir = resolve(outDirIdx >= 0 ? (args[outDirIdx + 1] ?? 'release-artifacts') : 'release-artifacts');
-const fromDir = fromDirIdx >= 0 ? resolve(args[fromDirIdx + 1] ?? 'release-artifacts') : null;
-
-function runChecked(cmd: string[], cwd: string): string {
-  const proc = Bun.spawnSync(cmd, { cwd, stdout: 'pipe', stderr: 'pipe' });
-  const stdout = proc.stdout.toString().trim();
-  const stderr = proc.stderr.toString().trim();
-  if (proc.exitCode !== 0) {
-    throw new Error(`Command failed (${proc.exitCode}): ${cmd.join(' ')}\n${stderr || stdout}`);
+async function pack(mode: 'pack-tag' | 'pack-changesets') {
+  const root: Manifest = await Bun.file('package.json').json();
+  const tags = mode === 'pack-changesets'
+    ? new Set((await $`git tag --list`.text()).trim().split('\n'))
+    : new Set<string>();
+  const candidates: Candidate[] = [];
+  mkdirSync(out); // Each build starts with a fresh artifact directory.
+  for (const dir of packageDirs(root)) {
+    const { name, version, private: isPrivate }: Manifest =
+      await Bun.file(join(dir, 'package.json')).json();
+    if (isPrivate) continue;
+    if (!name || !version) throw new Error(`Missing package identity: ${dir}`);
+    if (tags.has(root.workspaces ? `${name}@${version}` : `v${version}`)) continue;
+    if (mode === 'pack-tag' && process.env.GITHUB_REF_NAME !== `v${version}`) {
+      throw new Error(`Expected tag v${version} for ${name}`);
+    }
+    const file = tarball({ name, version });
+    await $`bun pm pack --ignore-scripts --filename ${file}`.cwd(dir);
+    await $`./node_modules/.bin/publint ${file} --strict`;
+    candidates.push({ name, version });
   }
-  return stdout;
+  if (mode === 'pack-tag' && !candidates.length) throw new Error('No public package for tag');
+  writeFileSync(plan, JSON.stringify(candidates));
 }
 
-async function isAlreadyPublished(name: string, version: string): Promise<boolean> {
-  const url = `https://registry.npmjs.org/${encodeURIComponent(name)}/${encodeURIComponent(version)}`;
-  const res = await fetch(url, { headers: { accept: 'application/json' } });
-  if (res.status === 200) {
-    return true;
-  }
-  if (res.status === 404) {
-    return false;
-  }
-  throw new Error(`Unexpected registry status ${res.status} checking ${name}@${version}`);
-}
-
-function getPublishableWorkspaces(): { dir: string; name: string; version: string }[] {
-  const packagesDir = resolve('packages');
-  const results: { dir: string; name: string; version: string }[] = [];
-  for (const entry of readdirSync(packagesDir, { withFileTypes: true })) {
-    if (!entry.isDirectory()) {
+async function publish() {
+  const candidates: Candidate[] = await Bun.file(plan).json();
+  for (const pkg of candidates) {
+    const file = tarball(pkg);
+    const integrity = 'sha512-' + createHash('sha512').update(readFileSync(file)).digest('base64');
+    const url = `${registry}/${encodeURIComponent(pkg.name)}/${encodeURIComponent(pkg.version)}`;
+    const res = await fetch(url);
+    if (res.status === 200) {
+      const existing = await res.json() as { dist?: { integrity?: string } };
+      if (existing.dist?.integrity !== integrity) {
+        throw new Error(`Registry integrity conflict for ${pkg.name}@${pkg.version}`);
+      }
       continue;
     }
-    const dir = join(packagesDir, entry.name);
-    const pkgPath = join(dir, 'package.json');
-    if (!existsSync(pkgPath)) {
-      continue;
-    }
-    const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as PackageManifest;
-    if (pkg.private || !pkg.name || !pkg.version) {
-      continue;
-    }
-    results.push({ dir, name: pkg.name, version: pkg.version });
+    if (res.status !== 404) throw new Error(`Registry lookup failed: ${url} (${res.status})`);
+    await $`npm publish ${file} --registry ${registry} --provenance --access public --ignore-scripts`;
   }
-  if (results.length === 0) {
-    throw new Error('No publishable workspace packages found under packages/');
-  }
-  return results;
 }
 
-function tarballFilename(name: string, version: string): string {
-  const safeName = name.replace(/^@/, '').replace(/\//g, '-');
-  return `${safeName}-${version}.tgz`;
-}
-
-const packages = getPublishableWorkspaces();
-const targetDir = fromDir ?? outDir;
-mkdirSync(targetDir, { recursive: true });
-
-for (const pkg of packages) {
-  const expectedTarball = join(targetDir, tarballFilename(pkg.name, pkg.version));
-
-  if (!fromDir) {
-    const packed = runChecked(
-      ['bun', 'pm', 'pack', '--destination', targetDir, '--quiet'],
-      pkg.dir,
-    );
-    const tarballPath = resolve(targetDir, packed.split('\n').at(-1) ?? '');
-    if (!existsSync(tarballPath)) {
-      throw new Error(`Expected packed tarball not found for ${pkg.name}: ${tarballPath}`);
-    }
-    console.log(`Packed ${pkg.name}@${pkg.version} -> ${tarballPath}`);
-  }
-
-  if (packOnly) {
-    continue;
-  }
-
-  if (await isAlreadyPublished(pkg.name, pkg.version)) {
-    console.log(`Skipping ${pkg.name}@${pkg.version} (already on npm)`);
-    continue;
-  }
-
-  if (!existsSync(expectedTarball)) {
-    throw new Error(`Missing pre-packed tarball for ${pkg.name}@${pkg.version}: ${expectedTarball}`);
-  }
-
-  const publishCmd = ['npm', 'publish', expectedTarball, '--provenance', '--access', 'public'];
-  if (dryRun) {
-    publishCmd.push('--dry-run');
-  }
-  runChecked(publishCmd, process.cwd());
-  console.log(`Published ${pkg.name}@${pkg.version}`);
-}
+const mode = process.argv[2];
+if (mode === 'publish') await publish();
+else if (mode === 'pack-tag' || mode === 'pack-changesets') await pack(mode);
+else throw new Error('Expected pack-tag, pack-changesets, or publish');
 ```
+
+The package list travels with the tarballs, including an empty list on a Changesets
+versioning run. A missing tarball, missing integrity, differing bytes, or failed lookup
+stops the publisher.
+On a retry, download the original run’s artifact.
+Only the Changesets workflow calls `changeset git-tag` after every package is accounted
+for. The CLI writes tag events to the action’s `CHANGESETS_OUTPUT` file.
 
 **Comparison with pnpm Changesets workflow**:
 
 | Aspect | pnpm | Bun |
 | --- | --- | --- |
 | Setup | Works out of the box | Requires pack + npm publish script for OIDC provenance |
-| Version command | `changeset version` | `changeset version && bun install` |
-| Publish with OIDC provenance | `changeset publish` (uses `pnpm publish --provenance`) | `bun pm pack` + `npm publish <tarball> --provenance --access public` |
+| Version command | `changeset version` | `changeset version && bun install --lockfile-only --ignore-scripts` |
+| Publish with OIDC provenance | `changeset publish --from-pack-dir release-artifacts` | `bun pm pack` + `npm publish <tarball> --provenance --access public` |
 | Publish without provenance | `changeset publish` | `bun publish --recursive` |
 | Workspace / catalog resolution | Automatic on `pnpm publish` | Automatic on `bun pm pack` and `bun publish` |
 
@@ -1489,11 +1432,10 @@ bun add -d @biomejs/biome
   `"!!**/.tbd"`) prevents the scanner from indexing those paths entirely.
 - **The promise rules use Biome’s `types` domain and remain in `nursery` in v2.6.x**, so
   they must be enabled explicitly.
-  Pin the Biome version and re-verify on upgrade.
-  `tsc --noEmit` does not diagnose floating promises, so these rules are the only static
-  promise floor in a Biome-only TypeScript project; checked-JavaScript projects add the
-  minimal typescript-eslint promise overlay from
-  [TypeScript and JavaScript Lint and Format Rules](./typescript-lint-format-rules.md).
+  Run the promise smoke tests on each shipped language with the pinned Biome version.
+  Add the typescript-eslint overlay wherever Biome misses a required diagnostic.
+  See
+  [TypeScript and JavaScript Lint and Format Rules](./typescript-lint-format-rules.md#biome-and-checked-javascript).
 - **`useBlockStatements: "error"` is the braces floor**: mandatory braces on every
   control statement. The recommended preset does **not** include it, so omitting this
   line means no braces enforcement at all.
@@ -1568,12 +1510,8 @@ The flag makes those warnings fail the gate while staying softer in-editor.
 
 **Assessment**: Biome is the natural choice for a full-Bun ecosystem, with dramatically
 less configuration and better performance than Prettier + ESLint.
-Be honest about the promise floor: `tsc --noEmit` checks types but does not diagnose
-floating promises, and tests are not a static guarantee, so the `types`-domain nursery
-rules above are the only static promise safety in a Biome-only TypeScript project—and
-they do not cover plain JavaScript (use the typescript-eslint overlay from
-`typescript-lint-format-rules` for checked JS). Keep the strict `tsc --noEmit` gate and
-`flowmark --check` alongside `biome ci --error-on-warnings` in `ci:quality`.
+Keep strict `tsc --noEmit`, `flowmark --check`, and the verified promise lint rules
+alongside `biome ci --error-on-warnings` in `ci:quality`.
 
 **References**:
 
@@ -1601,8 +1539,8 @@ Every GitHub Actions workflow below follows
 - **Set `persist-credentials: false`** on every `actions/checkout` step.
 - **Set workflow-level `permissions: { contents: read }`** and grant write or OIDC
   permissions only on the dedicated protected publish job.
-- **Set `concurrency`** (cancel-in-progress on PR/CI runs; `cancel-in-progress: false`
-  on release runs) and **`timeout-minutes`** on every job.
+- **Cancel superseded PR validation** and give each default-branch validation its own
+  group. Queue release attempts and set **`timeout-minutes`** on every job.
 - **Set `cache-mode: none`** on all release and release-artifact producer jobs so cached
   state can never alter published bytes.
 
@@ -1625,8 +1563,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-yml-validation-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   ci:
@@ -1671,8 +1609,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-yml-validation-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   lint:
@@ -1752,107 +1690,19 @@ The text-based `bun.lock` (since Bun 1.2) is diffable in PRs, on par with
 
 **Status**: Recommended for multi-package monorepos
 
-**`.github/workflows/release.yml`**:
+Use the
+[shared Changesets workflow](pnpm-monorepo-patterns.md#github-actions-release-workflow-changesets)
+with the Bun substitutions below.
+Keep the artifact name, job dependency, release queue, permissions and environment from
+that workflow.
 
-Keep caching disabled (`cache-mode: none`) for every release job, keep workflow-level
-permissions read-only, and split read-only validation from the environment-protected
-release job per [`release-engineering-rules`](release-engineering-rules.md).
-
-```yaml
-name: Release
-
-on:
-  push:
-    branches: [main]
-
-permissions:
-  contents: read
-
-concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
-
-# Disable Actions caches for every release step so cached state cannot alter artifacts.
-cache-mode: none
-
-jobs:
-  validate:
-    name: Validate Release Candidate
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    cache-mode: none
-    steps:
-      - uses: actions/checkout@<40-hex-sha> # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - uses: oven-sh/setup-bun@<40-hex-sha> # v2.2.0
-        with:
-          bun-version: '1.4.5'
-
-      - run: bun install --frozen-lockfile
-      - run: bun run ci:quality
-      - run: bun run build
-      - run: bun run publint
-      - run: bun audit --audit-level=moderate
-      - run: bun run test
-
-  release:
-    name: Version PR or Publish
-    needs: validate
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    environment: npm-release
-    permissions:
-      contents: write
-      pull-requests: write
-      id-token: write # Required for npm OIDC trusted publishing & provenance
-    cache-mode: none
-    steps:
-      - uses: actions/checkout@<40-hex-sha> # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - uses: oven-sh/setup-bun@<40-hex-sha> # v2.2.0
-        with:
-          bun-version: '1.4.5'
-
-      # Node.js is required for `npm publish --provenance` OIDC trusted publishing
-      - uses: actions/setup-node@<40-hex-sha> # v7.2.0
-        with:
-          node-version: '24'
-          registry-url: 'https://registry.npmjs.org'
-
-      - run: bun install --frozen-lockfile
-
-      - name: Create Release PR or Publish
-        id: changesets
-        uses: changesets/action@<40-hex-sha> # v2.1.2
-        with:
-          version: bun run version-packages
-          publish: bun run release:changesets
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-```
-
-**Important**:
-
-- `version` must run `bun run version-packages` (`changeset version && bun install`,
-  never `bun update`).
-- `publish` runs `bun run release:changesets`, which packs via `bun pm pack`, publishes
-  tarballs via `npm publish <tarball> --provenance --access public` (through
-  `scripts/publish-packages.ts`), and then runs `bun run changeset tag`.
-- Configure npm Trusted Publishing for the `npm-release` GitHub Environment so no
-  long-lived `NPM_TOKEN` secret is needed (only add a short-lived bootstrap token while
-  initially publishing a brand-new package name).
-
-**Assessment**: Slightly more complex than the pnpm release workflow because
-`bun publish` does not support provenance yet, but cleanly separates validation from
-environment-protected OIDC publication.
+| Step | Bun |
+| --- | --- |
+| Toolchain in both jobs | Keep `actions/setup-node` for npm and replace `pnpm/action-setup` with SHA-pinned `oven-sh/setup-bun` v2.2.0, `bun-version: '1.4.5'`. |
+| Read-only job | Run `bun install --frozen-lockfile`, `bun run ci:quality`, `bun audit --audit-level=moderate`, `bun run build` and `bun run test`. |
+| Pack and validate | `bun run pack:changesets` packs each candidate with Bun and passes its tarball to the pinned root `publint`. Upload the whole `release-artifacts/` directory. |
+| Protected job | Run `bun install --frozen-lockfile --ignore-scripts` for the pinned CLI. Download the same artifact into `release-artifacts/`. |
+| Action v2.1.2 inputs | `version-script: bun run version-packages` and `publish-script: bun run release:changesets`. |
 
 * * *
 
@@ -1884,9 +1734,9 @@ Instead of `changesets/action`, a tag-triggered workflow cuts releases from immu
   into the protected `publish` job via
   `npm publish <tarball> --provenance --access public` guarantees that npm publishes the
   exact bytes validated in CI with cryptographic OIDC provenance.
-- **No `changeset tag` in tag-triggered workflows**: the `v*` tag already triggered this
-  workflow; `publish-packages.ts` never calls `changeset tag` and never masks failures
-  with `|| true`.
+- **No `changeset git-tag` in tag-triggered workflows**: the `v*` tag already triggered
+  this workflow; `publish-packages.ts` never calls `changeset git-tag` and never masks
+  failures with `|| true`.
 - **Cross-platform TypeScript changelog extraction**: avoid GNU-only shell pipelines
   like `awk ... | head -n -1` (which fails on BSD/macOS and masks errors with
   `|| true`). Use a checked-in, unit-tested `scripts/extract-changelog.ts`.
@@ -1905,8 +1755,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-yml-${{ github.ref }}
   cancel-in-progress: false
+  queue: max
 
 # Disable Actions caches for every release step so cached state cannot alter artifacts.
 cache-mode: none
@@ -1932,11 +1783,10 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run ci:quality
       - run: bun run build
-      - run: bun run publint
       - run: bun audit --audit-level=moderate
       - run: bun run test
 
-      - name: Pack npm tarballs (resolves workspace:* and catalog:)
+      - name: Pack and validate the tagged tarballs
         run: bun run pack-packages
 
       - name: Extract release notes
@@ -1951,6 +1801,7 @@ jobs:
         with:
           name: release-artifacts
           path: release-artifacts/
+          if-no-files-found: error
           retention-days: 7
 
   publish:
@@ -1985,7 +1836,7 @@ jobs:
           path: release-artifacts
 
       - name: Publish tarballs to npm with OIDC provenance
-        run: bun run scripts/publish-packages.ts --from-dir release-artifacts
+        run: bun run scripts/publish-packages.ts publish
 
       # Runs only after npm publish succeeds (no `|| true` masking failures)
       - name: Create GitHub Release
@@ -2462,8 +2313,8 @@ Deeper background and the named-incident watch list:
   (14 days in seconds), and `minimumReleaseAgeExcludes = []` (add entries only for
   documented first-party or approved exceptions per `supply-chain-hardening`). This
   protects both direct and transitive dependencies at resolution time.
-- **Lifecycle scripts blocked by default**: Bun blocks dependency lifecycle scripts
-  unless listed in `trustedDependencies` in `package.json`.
+- **Dependency lifecycle scripts** follow the
+  [Bun trust-list rule](supply-chain-hardening.md#node--typescript-enforcement-npm-pnpm-bun).
 - **Lockfile and audit discipline**: Commit `bun.lock`, install with
   `bun install --frozen-lockfile`, run `bun audit --audit-level=moderate` in CI, and
   invoke pinned local binaries (`bun run ncu --cooldown 14`, `bun run biome`,
@@ -2555,7 +2406,7 @@ Deeper background and the named-incident watch list:
    `npm publish <tarball> --provenance --access public`** inside a checked-in,
    unit-tested script (`scripts/publish-packages.ts`) that verifies registry state
    explicitly. Never pass `NPM_CONFIG_PROVENANCE=true` to `bun publish`, never mask
-   errors with `|| true`, and never invoke `changeset tag` inside a tag-triggered
+   errors with `|| true`, and never invoke `changeset git-tag` inside a tag-triggered
    release workflow.
 
 8. **Run CLI from source with `bun`** directly—no need for `tsx` or any TypeScript
@@ -2612,7 +2463,7 @@ Deeper background and the named-incident watch list:
 
 ## Open Research Questions
 
-1. **Changesets + `bun publish` provenance**: As of late 2026, Changesets (`^3.1.0`)
+1. **Changesets + `bun publish` provenance**: As of late 2026, Changesets (`3.1.0`)
    still has no native Bun workspace publishing support
    ([#1468](https://github.com/changesets/changesets/issues/1468),
    [oven-sh/bun#16074](https://github.com/oven-sh/bun/issues/16074)), and `bun publish`
@@ -2838,8 +2689,7 @@ pnpm stack remains the safer default.
     "dev": "bun --watch src/bin.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "bun test --isolate",
-    "publint": "publint",
-    "prepack": "bun run build"
+    "publint": "publint"
   },
   "dependencies": {},
   "devDependencies": {
@@ -2892,8 +2742,7 @@ Use `"engines": { "node": ">=22" }` if you also support Node 22 Maintenance LTS 
     "dev": "bunup --watch",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "bun test --isolate",
-    "publint": "publint",
-    "prepack": "bun run build"
+    "publint": "publint"
   },
   "dependencies": {},
   "peerDependencies": {
@@ -2944,20 +2793,23 @@ Pair this root `package.json` with the required root `bunfig.toml` in Section 1
     "check:ci": "biome ci --error-on-warnings .",
     "ci:quality": "bun run check:ci && bun run format:md:check && bun run typecheck",
     "changeset": "changeset",
-    "version-packages": "changeset version && bun install",
-    "pack-packages": "bun run scripts/publish-packages.ts --pack-only --out-dir release-artifacts",
-    "publish-packages": "bun run scripts/publish-packages.ts",
-    "release:changesets": "bun run build && bun run publint && bun run publish-packages && bun run changeset tag",
+    "version-packages": "changeset version && bun install --lockfile-only --ignore-scripts",
+    "pack-packages": "bun run scripts/publish-packages.ts pack-tag",
+    "pack:changesets": "bun run scripts/publish-packages.ts pack-changesets",
+    "publish-packages": "bun run scripts/publish-packages.ts publish",
+    "release:changesets": "bun run publish-packages && changeset git-tag",
     "upgrade:check": "bun run ncu --cooldown 14 --format group",
     "upgrade": "bun run ncu --cooldown 14 --target minor -u && bun install && bun run test",
     "upgrade:major": "bun run ncu --cooldown 14 --target latest --interactive --format group"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",
-    "@changesets/cli": "^3.1.0",
+    "@changesets/changelog-github": "2.0.1",
+    "@changesets/cli": "3.1.0",
     "@types/bun": "^1.4.5",
     "lefthook": "^2.3.2",
     "npm-check-updates": "^23.1.1",
+    "publint": "0.3.25",
     "typescript": "^7.0.2"
   }
 }
@@ -2975,9 +2827,8 @@ Pair this root `package.json` with the required root `bunfig.toml` in Section 1
 - `bun run --filter '*' <script>` delegates to each workspace package.
 - `"version-packages"` runs `bun install` (never `bun update`) after `changeset version`
   to refresh `bun.lock` without unreviewed external upgrades.
-- `"publish-packages"` delegates to `scripts/publish-packages.ts` (`bun pm pack` +
-  `npm publish --provenance --access public`, never `|| true`), keeping `changeset tag`
-  strictly in `"release:changesets"` so tag-triggered releases never invoke it.
+- `"publish-packages"` consumes the validated tarballs in `release-artifacts/`. The
+  Changesets action receives tag events from `"release:changesets"`.
 - `npm-check-updates` (`^23.1.1`, pure ESM) is pinned as a `devDependency` and invoked
   via `bun run ncu --cooldown 14` (never unpinned `bunx`).
 

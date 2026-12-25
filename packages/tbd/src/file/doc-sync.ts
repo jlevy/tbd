@@ -545,13 +545,12 @@ export class DocSync {
 
 /** Return true for cache paths managed by DocSync (`.md` docs and guideline helper scripts). */
 function isSyncedCacheFile(relativePath: string): boolean {
-  if (relativePath.endsWith('.md')) {
-    return true;
-  }
-  if (relativePath.startsWith('guidelines/scripts/') && relativePath.endsWith('.mjs')) {
-    return !relativePath.slice('guidelines/scripts/'.length).includes('/');
-  }
-  return false;
+  return relativePath.endsWith('.md') || isGuidelineHelperPath(relativePath);
+}
+
+/** Reserve helper names independently of the cache volume's case sensitivity. */
+function isGuidelineHelperPath(relativePath: string): boolean {
+  return /^guidelines\/scripts\/[^/]+\.mjs$/iu.test(relativePath);
 }
 
 function groupCachePathSpellings(paths: Set<string>): Map<string, string[]> {
@@ -651,7 +650,7 @@ export async function generateDefaultDocCacheConfig(): Promise<Record<string, st
  * This ensures:
  * - New bundled docs from tbd updates are added to existing configs
  * - User's custom sources (URLs, etc.) are preserved
- * - User's overrides of bundled docs are respected
+ * - User overrides of bundled docs are respected, except for executable helpers
  *
  * @param userConfig - The user's existing doc_cache config (may be undefined/empty)
  * @param defaults - The default config from generateDefaultDocCacheConfig()
@@ -669,6 +668,9 @@ export function mergeDocCacheConfig(
       destination = normalizeDocCachePath(path);
     } catch {
       // Keep invalid entries so sync can report their rejection to the caller.
+    }
+    if (/\.mjs$/iu.test(destination)) {
+      continue; // Executable cache files come from the bundle, including under path aliases.
     }
     merged.set(destination, source);
   }

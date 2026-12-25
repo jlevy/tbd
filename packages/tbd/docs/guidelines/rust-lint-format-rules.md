@@ -349,9 +349,10 @@ After setting up or changing any lint configuration, prove it holds:
    are in the workspace.
    Use a tested helper in the project’s pinned language.
    `tbd setup` syncs the Node reference implementation to
-   `.tbd/docs/guidelines/scripts/check-rust-gate.mjs`, which is gitignored; copy and
-   commit it into your repository (for example, `scripts/check-rust-gate.mjs`) so clean
-   CI checkouts and local runs execute the same committed file:
+   `.tbd/docs/guidelines/scripts/check-rust-gate.mjs` from the installed bundle.
+   Document source overrides cannot replace this helper.
+   Copy and commit it into your repository so clean CI checkouts and local runs execute
+   the same file:
 
    ```bash
    cp .tbd/docs/guidelines/scripts/check-rust-gate.mjs scripts/check-rust-gate.mjs
@@ -409,9 +410,15 @@ After setting up or changing any lint configuration, prove it holds:
    The helper defaults to Cargo’s default features and accepts `--all-features`,
    `--no-default-features`, and `--features <csv>` explicitly; repeat the invocation
    when the supported feature matrix has more than one valid combination.
-   If a member depends on `cc`, `*-sys`, or `pyo3` native `build.rs` scripts that cannot
-   compile on a foreign host without a cross-SDK, run cross-target Clippy on the
-   pure-Rust members and validate native-build members on native CI runners.
+   The helper checks the whole workspace.
+   If some members require a native SDK, select the cross-buildable packages directly
+   with Cargo and lint the others on native CI runners.
+   Each declared cross-target invocation is required to succeed.
+
+   ```bash
+   cargo clippy --locked --manifest-path Cargo.toml -p pure-rust-crate \
+     --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+   ```
 
 5. **Confirm CI runs verify mode**, not `--fix`, and that the docs and MSRV gates are
    present and actually executed rather than skipped on a missing toolchain.

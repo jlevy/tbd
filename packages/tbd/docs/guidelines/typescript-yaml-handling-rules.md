@@ -194,7 +194,9 @@ const config = ConfigSchema.parse(parse(content));
 // Bad: gray-matter.stringify() has limited formatting control
 import matter from 'gray-matter';
 const output = matter.stringify(body, frontmatter);
+```
 
+```ts
 // Good: Centralize gray-matter and route both parsing and serialization through yaml
 import matter from 'gray-matter';
 import { parse as parseYaml } from 'yaml';
@@ -244,12 +246,11 @@ export function parseMarkdownMatter(content: string): matter.GrayMatterFile<stri
   return matter(content, matterOptions);
 }
 
-const { data, content: rawBody } = parseMarkdownMatter(input);
-// Normalize leading blank lines so repeated round-trips do not accumulate extra newlines,
-// and avoid emitting `---\n{}\n---` when front matter is empty.
-const body = rawBody.replace(/^\r?\n+/, '');
-const output =
-  Object.keys(data).length > 0 ? `---\n${stringifyYaml(data)}---\n\n${body}` : body;
+export function normalizeMarkdownMatter(input: string): string {
+  const { data, content: rawBody } = parseMarkdownMatter(input);
+  const body = rawBody.replace(/^(?:\r?\n)+/, '');
+  return Object.keys(data).length > 0 ? `---\n${stringifyYaml(data)}---\n\n${body}` : body;
+}
 ```
 
 Keep this option object and the `gray-matter` call in one wrapper module.
@@ -276,6 +277,16 @@ A wrapper preserves `gray-matter`’s delimiter handling without allowing call s
 select inconsistent YAML engines.
 
 ## Testing YAML Output
+
+- **Test repeated CRLF blank lines.** Check the canonical separator on the first pass,
+  the body’s internal line endings, and the result of a second pass.
+
+  ```ts
+  const input = '---\r\nname: demo\r\n---\r\n\r\n\r\nfirst\r\nsecond\r\n';
+  const once = normalizeMarkdownMatter(input);
+  expect(once).toBe('---\nname: demo\n---\n\nfirst\r\nsecond\r\n');
+  expect(normalizeMarkdownMatter(once)).toBe(once);
+  ```
 
 - **Avoid rigid multi-line adjacency regexes in unit tests.** Although
   `sortMapEntries: true` guarantees deterministic alphabetical key order, asserting two

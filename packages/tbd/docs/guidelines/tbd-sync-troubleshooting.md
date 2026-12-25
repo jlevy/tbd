@@ -264,17 +264,11 @@ git rev-parse --path-format=absolute --git-common-dir
 - `tbd doctor` reports worktree problems
 - Commands fail with worktree errors
 
-**Solutions:**
-1. Run `tbd doctor --fix` to repair a corrupted or unhealthy worktree.
-   (Plain `tbd sync` already auto-recreates `missing` or `prunable` worktrees, and
-   directs other invalid states to `tbd doctor --fix`.)
-2. If that fails, manually repair:
-   ```bash
-   rm -rf "$(git rev-parse --path-format=absolute --git-common-dir)/tbd/data-sync-worktree"
-   git worktree prune
-   tbd doctor --fix
-   ```
-3. Save work to workspace before repair if needed
+Run `tbd doctor --fix` to repair a corrupted worktree.
+It backs up the surviving worktree before replacing it.
+If the backup fails, leave the worktree in place, fix the backup error, and retry.
+It may hold the only copy of unsynced bead edits.
+Plain `tbd sync` handles missing or prunable worktrees automatically.
 
 ### Worktree Shows “Detached HEAD”
 

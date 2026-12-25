@@ -53,20 +53,22 @@ Don’t infer success from the absence of failure indicators.
 Track operation outcomes explicitly:
 
 ```typescript
-// GOOD: Explicit state tracking
 const pullResult = await pull();
-const pushResult = await push();
-
-if (pullResult.success && pushResult.success) {
-  console.log('Sync complete');
-} else {
-  console.error('Sync incomplete');
+if (!pullResult.success) {
+  console.error(`Pull failed: ${pullResult.error}`);
   process.exitCode = 1;
+  return;
 }
+
+const pushResult = await push();
+if (!pushResult.success) {
+  console.error(`Pulled changes, but push failed: ${pushResult.error}`);
+  process.exitCode = 1;
+  return;
+}
+console.log('Sync complete');
 ```
 
-This is more verbose, but checking every step’s result explicitly makes missing a
-failure harder to overlook.
 For multi-variant outcomes, use a discriminated union with an exhaustiveness check so
 the compiler verifies every branch.
 
@@ -247,20 +249,8 @@ console.log('Sync complete!');
 **Why it happens**: The natural flow is “do stuff, then say done.”
 But operations that return Result types don’t throw on failure—they silently continue.
 
-**The fix**: Guard success messages with explicit checks.
-
-```typescript
-// GOOD: Success verified
-const pullResult = await pull();
-const pushResult = await push();
-if (pullResult.success && pushResult.success) {
-  console.log('Sync complete!');
-} else {
-  console.error('Sync incomplete. See errors above.');
-  process.exitCode = 1;
-  return;
-}
-```
+**The fix**: Check each result before its dependent operation and report success only
+after all steps succeed, as in Principle 3.
 
 ### Anti-Pattern 3: Empty Catch Blocks
 
@@ -431,19 +421,10 @@ function process(): void {
 provider, HTTP status, nested cause, or type-specific properties.
 
 ```typescript
-// BAD: Loses context
 try {
-  await openaiClient.chat(messages);
-} catch (e) {
-  throw new Error(`API call failed: ${e.message}`);
-  // Lost: which provider, HTTP status, rate limit headers, request ID
-}
-
-// BAD: Generic logging loses type information
-catch (e) {
-  console.error('Error:', e.message);
-  // If e is an AxiosError, we lost: status, headers, config, response body
-  // If e is an OpenAI APIError, we lost: status, error code, type
+  await openaiClient.chat.completions.create(request);
+} catch {
+  throw new Error('API call failed'); // Loses provider, status, and request ID
 }
 ```
 
@@ -455,37 +436,16 @@ retry-after values—that’s essential for debugging and proper handling.
 Log or wrap with full details.
 
 ```typescript
-// GOOD: Preserve context when wrapping
 try {
-  await openaiClient.chat(messages);
-} catch (e) {
-  const apiError = e instanceof OpenAI.APIError ? e : undefined;
+  await openaiClient.chat.completions.create(request);
+} catch (error) {
+  const apiError = error instanceof OpenAI.APIError ? error : undefined;
   throw new ProviderError('OpenAI chat failed', {
-    cause: e,  // Preserve original error
+    cause: error,
     provider: 'openai',
     status: apiError?.status,
-    requestId: apiError?.requestID ?? apiError?.headers?.get('x-request-id') ?? undefined,
+    requestId: apiError?.requestID ?? undefined,
   });
-}
-
-// GOOD: Type-aware logging
-catch (e) {
-  if (e instanceof AxiosError) {
-    console.error('HTTP error:', {
-      status: e.response?.status,
-      url: e.config?.url,
-      data: e.response?.data,
-    });
-  } else if (e instanceof OpenAI.APIError) {
-    console.error('OpenAI error:', {
-      status: e.status,
-      code: e.code,
-      type: e.type,
-      requestId: e.requestID ?? e.headers?.get('x-request-id'),
-    });
-  } else {
-    console.error('Unknown error:', e);
-  }
 }
 ```
 

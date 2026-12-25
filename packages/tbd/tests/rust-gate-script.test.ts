@@ -253,6 +253,8 @@ process.stdout.write(JSON.stringify(inputs.map((content) => manifestDeclaresLint
         ['inline lints tool table with keys', 'lints = { rust = { warnings = "deny" } }\n'],
         ['spaced and quoted header', '[ lints . "clippy" ]\nunwrap_used = "deny"\n'],
         ['single-quoted header and key', '[\'lints\']\n"workspace" = true\n'],
+        ['Unicode escape in a basic header key', '["l\\u0069nts"]\nworkspace = true\n'],
+        ['Unicode escape in a basic assignment key', '[lints]\n"work\\U00000073pace" = true\n'],
         ['dotted key inside [lints]', '[lints]\nrust.warnings = "deny"\n'],
         ['UTF-8 BOM before [lints]', '\uFEFF[lints]\nworkspace = true\n'],
       ] as const;

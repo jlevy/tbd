@@ -317,24 +317,13 @@ Options:
 
 - Normalize to canonical form (sort arrays, trim whitespace)
 
-Example recursive filter function (walk nested objects and arrays as well as top-level
-keys so unstable fields inside payloads are scrubbed consistently):
+Normalize fields by schema path.
+A `duration` in execution metadata may be volatile while a `duration` in the payload is
+part of the behavior under test.
 
 ```typescript
-const UNSTABLE = new Set(['timestamp', 'requestId', 'transactionId', 'duration']);
-
-function filterValue(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map(filterValue);
-  }
-  if (value !== null && typeof value === 'object') {
-    return Object.fromEntries(
-      Object.entries(value)
-        .filter(([k]) => !UNSTABLE.has(k))
-        .map(([k, v]) => [k, filterValue(v)]),
-    );
-  }
-  return value;
+function normalizeUserAction(event: z.infer<typeof UserActionSchema>) {
+  return { ...event, timestamp: '[TIMESTAMP]', requestId: '[REQUEST_ID]' };
 }
 ```
 

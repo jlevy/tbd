@@ -102,7 +102,13 @@ generic and reusable across projects.
      auto-detection.
 
   ```ts
-  export function shouldColorize(colorOption: ColorOption): boolean {
+  // cli/lib/context.ts
+  export type ColorOption = 'auto' | 'always' | 'never';
+
+  export function shouldColorize(
+    colorOption: ColorOption,
+    stream: NodeJS.WriteStream = process.stdout,
+  ): boolean {
     if (colorOption === 'always') {
       return true;
     }
@@ -119,7 +125,7 @@ generic and reusable across projects.
     if (process.env.TERM === 'dumb') {
       return false;
     }
-    return process.stdout.isTTY === true;
+    return stream.isTTY === true;
   }
   ```
 
@@ -130,52 +136,44 @@ generic and reusable across projects.
   **Target Commander 15+ (ESM-only, requires Node v22.12.0+).** Commander 14 is
   security-maintenance only until May 2027; do not start new projects on it.
 
-- **Apply colored help globally, not per-command:** Use Commander v13+ `configureHelp()`
-  with style functions, pre-parsing `--color` from `process.argv` so `--help` honors
-  `--color=never`/`--color=always`, and propagate the config to subcommands with
-  `copyInheritedSettings()`.
+- **Apply a common help style to the command tree.** Read the global `--color` option
+  when Commander renders help.
+  Its output callbacks select color for each stream so redirected help honors the flag
+  and automatic mode checks the destination.
+  Apply the help and output settings after registration, including to commands attached
+  with `addCommand()`.
 
   ```ts
-  // cli/lib/output.ts
-  export function createColoredHelpConfig(colorOption: ColorOption = 'auto') {
-    const colors = pc.createColors(shouldColorize(colorOption));
-    return {
-      helpWidth: getTerminalWidth(),
-      styleTitle: (str: string) => colors.bold(colors.cyan(str)),
-      styleCommandText: (str: string) => colors.green(str),
-      styleOptionText: (str: string) => colors.yellow(str),
-      showGlobalOptions: true,
-    };
-  }
+  // cli/cli.ts
+  import { program, type Command } from 'commander';
+  import pc from 'picocolors';
+  import { shouldColorize, type ColorOption } from './lib/context.js';
 
-  // cli/cli.ts - pre-parse --color before Commander renders --help
-  function preParseColorArg(argv: readonly string[]): ColorOption {
-    for (let i = 2; i < argv.length; i++) {
-      const arg = argv[i];
-      if (arg === '--color' && i + 1 < argv.length) {
-        const value = argv[i + 1];
-        if (value === 'always' || value === 'never' || value === 'auto') {
-          return value;
-        }
-      }
-      if (arg?.startsWith('--color=')) {
-        const value = arg.slice('--color='.length);
-        if (value === 'always' || value === 'never' || value === 'auto') {
-          return value;
-        }
-      }
-    }
-    return 'auto';
-  }
+  // Commander strips the styles when its output callback disables color for the stream.
+  const colors = pc.createColors(true);
+  const helpStyles = {
+    helpWidth: Math.min(process.stdout.columns ?? 88, 88),
+    styleTitle: (str: string) => colors.bold(colors.cyan(str)),
+    styleCommandText: (str: string) => colors.green(str),
+    styleOptionText: (str: string) => colors.yellow(str),
+    showGlobalOptions: true,
+  };
 
-  program.configureHelp(createColoredHelpConfig(preParseColorArg(process.argv)));
-  // After all commands are registered, inherit program help configuration recursively:
-  function applyHelpSettings(parent: Command): void {
-    for (const sub of parent.commands) {
-      sub.copyInheritedSettings(parent);
-      applyHelpSettings(sub);
+  // The global --color option below validates its choices and defaults to 'auto'.
+  const hasColors = (stream: NodeJS.WriteStream): boolean =>
+    shouldColorize(program.opts<{ color: ColorOption }>().color, stream);
+
+  function applyHelpSettings(command: Command): void {
+    command.configureHelp({ ...helpStyles, ...command.configureHelp() });
+    command.configureOutput({
+      getOutHasColors: () => hasColors(process.stdout),
+      getErrHasColors: () => hasColors(process.stderr),
+    });
+    for (const child of command.commands) {
+      applyHelpSettings(child);
     }
   }
+  // Run after registering all commands and before program.parse().
   applyHelpSettings(program);
   ```
 
@@ -190,7 +188,6 @@ generic and reusable across projects.
     .option('--verbose', 'Enable verbose output')
     .option('--quiet', 'Suppress non-essential output')
     .option('--json', 'Output as JSON')
-    .option('--color <when>', 'Colorize output: auto, always, never', 'auto')
     .option('--debug', 'Enable debug diagnostics');
   ```
 

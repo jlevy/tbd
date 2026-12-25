@@ -144,8 +144,8 @@ Capture first, then test the captured value:
 # Bad: a failing `cargo tree` makes this check pass.
 ! cargo tree -p core --prefix none | grep -qE '^(clap|anyhow) '
 
-# Also bad under `set -o pipefail` (GitHub Actions default): on large output (>64 KB),
-# `grep -q` exits early on a match, `printf` gets SIGPIPE (141), and `!` inverts 141 to 0.
+# Explicit `shell: bash` in GitHub Actions enables `set -o pipefail`. If the pipe fills,
+# `grep -q` can exit on a match, leaving `printf` with SIGPIPE (141), which `!` inverts to 0.
 # tree="$(cargo tree -p core --prefix none)" || exit 1
 # ! printf '%s\n' "$tree" | grep -qE '^(clap|anyhow) ' || exit 1
 

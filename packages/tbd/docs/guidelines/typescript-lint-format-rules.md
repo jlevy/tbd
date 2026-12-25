@@ -46,7 +46,7 @@ syntax throughout:
 |  | TypeScript | Checked JavaScript |
 | --- | --- | --- |
 | **ESLint + Prettier** | Profile A | Profile A (same configs; add the checked-JS tsconfig and include `js` files in the type-aware scope) |
-| **Biome** | Profile B | Profile B for format/baseline lint **plus** the Profile A promise overlay (see “Biome and Checked JavaScript”) |
+| **Biome** | Profile B | Profile B. Add the checked-JS ESLint overlay if the pinned Biome misses a promise check. |
 
 Command syntax is the only thing the package-manager axis changes:
 
@@ -108,7 +108,7 @@ A project may add rules; it may not drop these.
 | --- | --- | --- |
 | Mandatory braces | `curly: ['error', 'all']` | `style.useBlockStatements: "error"` |
 | Unused code (underscore escape for args) | `@typescript-eslint/no-unused-vars` with `argsIgnorePattern: '^_'` | `correctness.noUnusedVariables`, `correctness.noUnusedFunctionParameters`, `correctness.noUnusedImports` |
-| Unhandled promises | `@typescript-eslint/no-floating-promises`, `no-misused-promises`, `await-thenable` (in the strict preset) | nursery type-domain rules for TypeScript, explicitly enabled (see Profile B); checked JS needs the ESLint overlay |
+| Unhandled promises | `@typescript-eslint/no-floating-promises`, `no-misused-promises`, `await-thenable` (in the strict preset) | Explicit nursery rules in Profile B. Verify each on the project’s source languages. |
 | Type-only imports | `@typescript-eslint/consistent-type-imports` | `style.useImportType` |
 | Import ordering | (plugin or manual) | `assist.actions.source.organizeImports: "on"` |
 
@@ -243,7 +243,7 @@ pnpm exec eslint --print-config src/index.ts | jq '.rules.curly'
 
 ## Profile B: Biome
 
-Biome is the single formatter and linter.
+Biome handles formatting and baseline lint.
 The full setup lives in `bun-monorepo-patterns` Section 9; the floor additions to its
 recommended preset:
 
@@ -280,21 +280,22 @@ recommended preset:
 - `useBlockStatements` is the braces floor; the recommended preset does not enable it.
   Its auto-fix is classed unsafe, so local fixing uses `biome check --write --unsafe`
   (hooks) while CI stays verify-only.
-- The promise rules are **nursery**: Biome’s type-domain analysis (extended by the
-  `types` domain in Biome 2.4+) is newer than typescript-eslint’s, the rules must be
-  enabled explicitly, and `noFloatingPromises` is documented for TypeScript/TSX. Pin the
-  Biome version and re-verify the smoke tests on upgrade.
-  `tsc` does not diagnose floating promises and tests are not a static guarantee, so
-  these rules (or the ESLint overlay below) are the only real promise floor.
+- The three promise rules belong to Biome’s experimental `nursery` group and use its
+  type inference. Enable them explicitly, pin Biome, and rerun the promise smoke tests on
+  upgrades.
 - Scope exceptions with `overrides` entries that name exact files, matching floor rule
   7\.
 
 ### Biome and Checked JavaScript
 
-Biome’s promise rules do not cover plain JavaScript, so a Biome-only checked-JS project
-would run below the floor.
-Keep Biome as formatter and baseline linter, and add a minimal type-aware ESLint overlay
-that enforces only the promise floor on JavaScript:
+Biome can diagnose floating promises in JavaScript.
+Coverage depends on the pinned version and which types Biome can infer.
+Run the three promise probes under “Verifying the Floor” on the checked-JS extensions
+you ship. Include imported or JSDoc-typed functions if the project relies on them.
+[Biome’s JavaScript examples](https://biomejs.dev/linter/rules/no-floating-promises/javascript/)
+
+If Biome misses a required diagnostic, add this type-aware ESLint overlay for checked
+JavaScript and confirm the same fixture now reports the expected rule.
 
 ```javascript
 // eslint.config.js — promise-safety overlay for checked JS under Biome
@@ -324,10 +325,9 @@ export default [
 ];
 ```
 
-The overlay runs as `pnpm exec eslint . --max-warnings 0` (or
+When required, run the overlay as `pnpm exec eslint . --max-warnings 0` (or
 `bun run eslint . --max-warnings 0`) next to `biome ci --error-on-warnings .` in the
-same gate. If a project deliberately declines the overlay, it must document that it runs
-a lower floor without static promise safety; it may not claim this floor.
+same gate.
 
 ## Hooks and Gates Reference
 
@@ -385,9 +385,9 @@ with package scripts shaped like:
 }
 ```
 
-(Biome projects: `biome ci --error-on-warnings .` replaces both the Prettier check and
-the ESLint run, keeping the flowmark check and `tsc --noEmit`.) CI runs `ci:quality`
-plus tests, and build/publint where applicable.
+Biome projects run `biome ci --error-on-warnings .`, the flowmark check, `tsc --noEmit`,
+and the checked-JS ESLint overlay where required.
+CI runs `ci:quality` plus tests, and build/publint where applicable.
 
 One deliberate exception to staged-only fixing: if exclusions live in a
 `.flowmarkignore` file, run flowmark on the whole tree (`run: flowmark --auto .`,
@@ -406,11 +406,11 @@ After setting up or reordering any lint config, prove the floor holds:
 2. `eslint --print-config` (Profile A) shows `curly` at severity 2, or
    `biome explain useBlockStatements` confirms the rule and `biome check` on the test
    file flags it.
-3. A file with an unawaited promise fails the lint gate: the typescript-eslint rules in
-   Profile A (TypeScript and checked JS alike), the nursery rules in Profile B
-   (TypeScript), or the overlay in a Biome checked-JS project.
-   No other gate catches this: `tsc` does not flag floating promises, and a test run is
-   not a static guarantee.
+3. Verify each promise diagnostic independently.
+   Discard the result of an async function call, use its promise as an `if` condition,
+   and `await` a number.
+   Check that each fixture fails lint on the corresponding rule and passes when
+   corrected.
 4. Run the same checks on a JavaScript file if the project has any; a floor that only
    fires on `.ts` is misconfigured scoping.
 5. CI logs show the verify-only commands (`--check`, `--max-warnings 0`,

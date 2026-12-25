@@ -2485,7 +2485,7 @@ runtime):
 
 ```yaml
 extraFiles:
-  - from: vendor/uv/${os}/${arch} # holds uv (macOS/Linux) or uv.exe (Windows); >= 0.12.12 is Developer ID-signed on macOS
+  - from: vendor/uv/${platform}/${arch} # holds uv (macOS/Linux) or uv.exe (Windows); >= 0.12.12 is Developer ID-signed on macOS
     to: Helpers # Contents/Helpers on macOS (an Apple code location); Helpers/ under install root elsewhere
 extraResources:
   - from: build/py # the app's uv.toml and the release-time lock: data, covered by the seal

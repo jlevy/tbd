@@ -242,8 +242,8 @@ Quitting waits for the server to stop, and closing the last window does not quit
 func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     guard let supervisor else { return .terminateNow }
     Task {
-        await supervisor.stop()  // bounded: SIGTERM, grace period, SIGKILL
-        NSApp.reply(toApplicationShouldTerminate: true)
+        let stopped = await supervisor.stop()
+        NSApp.reply(toApplicationShouldTerminate: stopped)
     }
     return .terminateLater
 }
@@ -352,6 +352,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     private let container: WebContainerView
     private let textFinder = NSTextFinder()
     private var recentCrashTimestamps: [ContinuousClock.Instant] = []
+    private var downloads: [WKDownload: StagedDownload] = [:]
 
     /// Pass `configuration` only from `createWebViewWith`, which requires it.
     /// Set `isPrimary: false` for child windows so they do not overwrite the primary autosave frame.
@@ -390,6 +391,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     required init?(coder: NSCoder) { fatalError("unused") }
 
     func windowWillClose(_ notification: Notification) {
+        for download in Array(downloads.keys) { cancelDownload(download) }
         // Release strong references held by AppDelegate so closed child windows do not leak.
         (NSApp.delegate as? AppDelegate)?.release(self)
     }
@@ -542,6 +544,29 @@ The view you return **must be created with the configuration WebKit passes in**
 ([Apple](https://developer.apple.com/documentation/webkit/wkuidelegate/webview(_:createwebviewwith:for:windowfeatures:))):
 
 ```swift
+private struct StagedDownload {
+    let destination: URL
+    let directory: URL
+    let mayReplace: Bool
+    var file: URL { directory.appendingPathComponent("contents") }
+
+    init(for destination: URL) throws {
+        self.destination = destination
+        mayReplace = FileManager.default.fileExists(atPath: destination.path)
+        directory = destination.deletingLastPathComponent()
+            .appendingPathComponent(".download-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+    }
+
+    func install() throws {
+        let flags = mayReplace ? 0 : UInt32(RENAME_EXCL)
+        guard renamex_np(file.path, destination.path, flags) == 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+    }
+}
+
 extension BrowserWindowController: WKUIDelegate, WKDownloadDelegate {
     func webView(
         _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
@@ -566,9 +591,6 @@ extension BrowserWindowController: WKUIDelegate, WKDownloadDelegate {
         window?.close()  // the page called window.close()
     }
 
-    /// A save panel is user intent, so no Downloads-folder privacy prompt is involved.
-    /// WKDownload requires the destination path not to exist yet (WKDownloadDelegate.h),
-    /// so remove any file the user chose to replace before calling completionHandler.
     func download(
         _ download: WKDownload, decideDestinationUsing response: URLResponse,
         suggestedFilename: String, completionHandler: @escaping @MainActor (URL?) -> Void
@@ -581,20 +603,36 @@ extension BrowserWindowController: WKUIDelegate, WKDownloadDelegate {
             guard result == .OK, let url = panel.url else {
                 return completionHandler(nil)
             }
-            if FileManager.default.fileExists(atPath: url.path) {
-                do {
-                    try FileManager.default.removeItem(at: url)
-                } catch {
-                    return completionHandler(nil)
-                }
+            do {
+                let stage = try StagedDownload(for: url)
+                self.downloads[download] = stage
+                completionHandler(stage.file)  // WebKit requires a nonexistent file.
+            } catch {
+                completionHandler(nil)
+                self.presentDownloadError(error)
             }
-            completionHandler(url)
         }
     }
 
+    func downloadDidFinish(_ download: WKDownload) {
+        guard let stage = downloads.removeValue(forKey: download) else { return }
+        defer { discard(stage) }
+        do { try stage.install() } catch { presentDownloadError(error) }
+    }
+
     func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
-        // Log and surface the failure to the user instead of letting downloads fail silently.
+        if let stage = downloads.removeValue(forKey: download) { discard(stage) }
         presentDownloadError(error)
+    }
+
+    private func cancelDownload(_ download: WKDownload) {
+        guard let stage = downloads.removeValue(forKey: download) else { return }
+        download.cancel { _ in self.discard(stage) }
+    }
+
+    private func discard(_ stage: StagedDownload) {
+        do { try FileManager.default.removeItem(at: stage.directory) }
+        catch { presentDownloadError(error) }
     }
 
     func webView(
@@ -613,17 +651,12 @@ extension BrowserWindowController: WKUIDelegate, WKDownloadDelegate {
 ```
 
 `WKDownload` and `shouldPerformDownload` (the `download` attribute) need macOS 11.3.
-Always implement `download(_:didFailWithError:resumeData:)` so failed transfers (such as
-a destination error or dropped stream) are logged and surfaced rather than vanishing
-silently; note that `WKDownloadDelegate` requires the destination URL passed to
-`completionHandler` not to exist yet, or the download fails with error `-3000` when the
-user clicks **Replace** in `NSSavePanel`. Apple documents that choosing a file in an
-Open or Save panel grants access “right away and any time in the future” without a
-prompt
-([NSDownloadsFolderUsageDescription](https://developer.apple.com/documentation/bundleresources/information-property-list/nsdownloadsfolderusagedescription)),
-which is why the save panel is the better default than writing straight into
-`~/Downloads`. JavaScript dialogs need `WKUIDelegate` methods too: per the SDK header,
-without them WebKit behaves as if the user pressed OK for `alert` and Cancel for
+Give each transfer its own staging directory beside the save-panel destination.
+A same-volume rename installs the completed file atomically.
+For a new name, `RENAME_EXCL` preserves a file that appears while the download is
+running. Both WebKit failures and explicit cancellation discard only that transfer’s
+staging directory. JavaScript dialogs need `WKUIDelegate` methods too: per the SDK
+header, without them WebKit behaves as if the user pressed OK for `alert` and Cancel for
 `confirm` and `prompt`, and without `createWebViewWith` it cancels the navigation.
 
 ### Find, Zoom, Printing, and the Inspector
@@ -1007,7 +1040,7 @@ Call `posix_spawn` directly; the flags are documented in the local
 import Darwin
 import Foundation
 
-private final class ReadyGate: @unchecked Sendable {
+private nonisolated final class ReadyGate: @unchecked Sendable {
     private var ready = false
     private let splitter = LineSplitter()
     func feed(_ chunk: Data, sink: AsyncStream<String>.Continuation) {
@@ -1021,10 +1054,6 @@ private final class ReadyGate: @unchecked Sendable {
     }
 }
 
-private final class ReapState: @unchecked Sendable {
-    var reaped = false
-}
-
 public nonisolated final class PosixServerProcess: ServerProcess, @unchecked Sendable {
     public let pid: pid_t
     public let lines: AsyncStream<String>
@@ -1032,8 +1061,9 @@ public nonisolated final class PosixServerProcess: ServerProcess, @unchecked Sen
     private let stdoutOutput: FileHandle  // must outlive init, or its fd closes on dealloc
     private let stderrOutput: FileHandle  // separate pipe so stderr never corrupts ReadyLine JSON
     private let processQueue = DispatchQueue(label: "com.example.shell.server-process")
-    private let reapState = ReapState()  // mutated only on processQueue
-    private let exit = ExitLatch()  // resolves once with the wait status
+    private var groupKillSent = false  // accessed only on processQueue
+    private var waitStatus: Int32?     // set by the sole reaper on the same queue
+    private let leaderExit = ExitLatch()
     private let exitSource: DispatchSourceProcess
 
     public init(_ spec: LaunchSpec) throws {
@@ -1131,44 +1161,71 @@ public nonisolated final class PosixServerProcess: ServerProcess, @unchecked Sen
             try? log?.write(contentsOf: chunk)
         }
 
-        // kqueue EVFILT_PROC with NOTE_EXIT; serialize reap and signalGroup on
-        // processQueue so waitpid never races and signalGroup never kills a reused PID.
-        let latch = exit
-        let queue = processQueue
-        let state = reapState
+        // NOTE_EXIT observes the leader. Leave its PID reserved for group cleanup.
+        let latch = leaderExit
         let source = DispatchSource.makeProcessSource(
-            identifier: child, eventMask: .exit, queue: queue)
-        let reap: @Sendable () -> Void = {
-            guard !state.reaped else { return }
-            var status: Int32 = 0
-            if waitpid(child, &status, WNOHANG) == child {
-                state.reaped = true
-                latch.resolve(status)
-                source.cancel()
-            }
+            identifier: child, eventMask: .exit, queue: processQueue)
+        source.setEventHandler {
+            latch.resolve()
+            source.cancel()
         }
-        source.setEventHandler(handler: reap)
         source.resume()
         exitSource = source
-        queue.async(execute: reap)  // it may have exited before arming
+
+        // Check for an exit that preceded registration, without consuming the status.
+        var info = siginfo_t()
+        var result: Int32
+        repeat {
+            result = waitid(P_PID, id_t(child), &info, WEXITED | WNOHANG | WNOWAIT)
+        } while result == -1 && errno == EINTR
+        if result == 0 && info.si_pid == child {
+            latch.resolve()
+            source.cancel()
+        }
     }
 
-    public func waitForExit() async -> Int32? { await exit.wait() }
-    public func signalGroup(_ signal: Int32) {
-        processQueue.sync {
-            guard !reapState.reaped else { return }  // never signal a PID that was already reaped
-            _ = kill(-pid, signal)
+    public func waitForLeaderExit() async -> Bool { await leaderExit.wait() }
+
+    private func sendToGroup(_ signal: Int32) throws {
+        if kill(-pid, signal) == -1 && errno != ESRCH {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+    }
+
+    public func requestGroupStop() throws {
+        try processQueue.sync {
+            if !groupKillSent { try sendToGroup(SIGTERM) }
+        }
+    }
+
+    public func killGroupAndTryReap() throws -> Int32? {
+        try processQueue.sync {
+            if let waitStatus { return waitStatus }
+            if !groupKillSent {
+                try sendToGroup(SIGKILL)
+                groupKillSent = true
+            }
+            var status: Int32 = 0
+            var result: pid_t
+            repeat { result = waitpid(pid, &status, WNOHANG) } while result == -1 && errno == EINTR
+            guard result != -1 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+            guard result == pid else { return nil }  // retry until the supervisor's reap deadline
+            waitStatus = status
+            leaderExit.resolve()
+            exitSource.cancel()
+            return status
         }
     }
 }
 ```
 
-`ExitLatch` is a small lock-protected value with a list of waiting continuations; it is
-in the [test section](#a-testable-lifecycle-state-machine) because its cancellation
-behavior matters.
-[swift-subprocess](https://github.com/swiftlang/swift-subprocess) 1.0.x
-offers `processGroupID`, `createSession`, and a SIGTERM-then-SIGKILL `teardownSequence`
-on Darwin if you prefer a dependency to these 100 lines.
+This handle must be the sole reaper for the child.
+Keep normal `SIGCHLD` handling so an exited leader reserves its PID until `waitpid`. The
+exit notification wakes the [supervisor](#a-testable-lifecycle-state-machine) even when
+a descendant still holds a pipe open.
+[swift-subprocess](https://github.com/swiftlang/swift-subprocess) 1.0.x offers
+`processGroupID`, `createSession`, and a SIGTERM-then-SIGKILL `teardownSequence` on
+Darwin.
 
 ### Readiness
 
@@ -1345,9 +1402,10 @@ the app.
 
 Layer three mechanisms:
 
-1. **Orderly quit.** `applicationShouldTerminate` returns `.terminateLater`, sends
-   `SIGTERM` to the process group, waits for the server to exit, then escalates to
-   `SIGKILL` if its own deadline expires.
+1. **Orderly quit.** `applicationShouldTerminate` returns `.terminateLater` while the
+   shell sends `SIGTERM` to the group.
+   Give the group the full grace period, even if its leader exits early.
+   Send the final group `SIGKILL` before reaping the leader.
    The shell deadline must exceed the server’s full shutdown budget, including
    detached-child cleanup, with scheduling margin.
    For the five-second watchdog above, allow at least seven seconds in the shell.
@@ -1367,7 +1425,7 @@ default): either lets the system kill the app without calling
 
 ### Restart With Backoff
 
-If the child exits without being asked:
+After cleaning up the group of a child that exited unexpectedly:
 
 - Restart after 0.5 seconds, doubling to a 30-second cap.
 - Reset the backoff after 60 seconds of healthy running.
@@ -1471,10 +1529,12 @@ public nonisolated protocol ServerProcess: AnyObject, Sendable {
     var pid: pid_t { get }
     /// The first valid ready line, buffered separately from diagnostic output.
     var lines: AsyncStream<String> { get }
-    /// The wait status once the child has exited, or nil if the waiting task was
-    /// cancelled first.
-    func waitForExit() async -> Int32?
-    func signalGroup(_ signal: Int32)
+    /// True when the leader exits, false if the waiter was cancelled.
+    func waitForLeaderExit() async -> Bool
+    func requestGroupStop() throws
+    /// Sends the final group signal once. Returns the wait status after reaping,
+    /// or nil if the leader has yet to exit.
+    func killGroupAndTryReap() throws -> Int32?
 }
 
 public enum ServerState: Equatable, Sendable {
@@ -1497,23 +1557,33 @@ public final class ServerSupervisor {  // main-actor isolated by default isolati
     )
 
     public func start() async
-    public func stop() async  // SIGTERM to the group, bounded wait, then SIGKILL
+    /// True once the owned leader has been reaped, or if there was no owned process.
+    public func stop() async -> Bool
 }
 ```
 
 A generation counter that every launch and stop increments lets late callbacks from an
 old child recognize that they are stale.
-A test with a fake child that ignores `SIGTERM`, using Swift Testing:
+Quit, startup failure, and an unexpected leader exit all join one cleanup task for the
+owned handle. It calls `requestGroupStop()`, waits the full grace period, then calls
+`killGroupAndTryReap()` until it returns a status or a second deadline expires.
+Keep the task alive if a caller cancels.
+Report cleanup errors or timeout and retain the handle for retry.
+Release it and allow a restart only after reaping.
+
+Test the case where the leader exits on `SIGTERM` and a worker stays in its group:
 
 ```swift
-@Test func stopEscalatesToKillWhenTermIsIgnored() async {
-    let child = FakeProcess(ignoresTerm: true)
+@Test func stopCleansGroupAfterLeaderExit() async {
+    let child = FakeProcess(leaderExitsOnTerm: true, workerIgnoresTerm: true)
     let supervisor = ServerSupervisor(
         spec: spec, policy: fastPolicy(), makeProcess: { _ in child }, probe: { _ in true })
     child.say(#"{"event":"ready","protocol":1,"url":"http://127.0.0.1:5000/","port":5000,"pid":4242,"version":"1.4.0"}"#)
     await supervisor.start()
-    await supervisor.stop()
+    let stopped = await supervisor.stop()
+    #expect(stopped)
     #expect(child.signals == [SIGTERM, SIGKILL])
+    #expect(child.reapedAfterGroupKill)
     #expect(supervisor.state == .stopped)
 }
 ```
@@ -1525,26 +1595,25 @@ when the lifeline closes.
 Three defects surfaced while writing the example for this guideline, each of which hung
 a test:
 
-- **A timeout race needs a cancellable wait.** `withTaskGroup` does not return until
-  every child task has finished, so racing `Task.sleep` against a continuation that
-  ignores cancellation never times out, and `SIGKILL` is never sent.
-  `ExitLatch.wait()` uses `withTaskCancellationHandler` to resume with `nil`:
+- **An exit observer must be cancellable.** When racing startup against leader exit,
+  `withTaskGroup` waits for every child task, including a cancelled observer.
+  `ExitLatch.wait()` wakes on either event:
 
   ```swift
-  func wait() async -> Int32? {
+  func wait() async -> Bool {
       let id = UUID()
       return await withTaskCancellationHandler {
-          await withCheckedContinuation { (waiter: CheckedContinuation<Int32?, Never>) in
-              let immediate: Int32?? = state.withLock { s in
-                  if let status = s.status { return .some(status) }
-                  if Task.isCancelled { return .some(nil) }
+          await withCheckedContinuation { (waiter: CheckedContinuation<Bool, Never>) in
+              let immediate: Bool? = state.withLock { s in
+                  if s.exited { return true }
+                  if Task.isCancelled { return false }
                   s.waiters[id] = waiter
-                  return .none
+                  return nil
               }
               if let immediate { waiter.resume(returning: immediate) }
           }
       } onCancel: {
-          state.withLock { $0.waiters.removeValue(forKey: id) }?.resume(returning: nil)
+          state.withLock { $0.waiters.removeValue(forKey: id) }?.resume(returning: false)
       }
   }
   ```
@@ -2062,6 +2131,7 @@ jobs:
       - name: Create GitHub Release and upload assets
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           gh release create "$GITHUB_REF_NAME" \
             dist/Example-*.zip dist/Example-*.dmg dist/SHA256SUMS.txt \
@@ -2541,7 +2611,8 @@ memory is the same in every shell and often dominates.
   `SIGTERM`, with a deadline.
 - [ ] Set the `HttpOnly` session cookie in the web view’s cookie store; use a single-use
   exchange code only for clients that cannot.
-- [ ] Quit with `.terminateLater`: `SIGTERM`, bounded wait, `SIGKILL`, then reply.
+- [ ] Quit with `.terminateLater`, send `SIGTERM`, wait the grace period, signal the
+  group with `SIGKILL`, and reap the leader before confirming quit.
 - [ ] Restart with exponential backoff and show recent output on failure.
 - [ ] Construct the child’s environment, including `PATH`, explicitly.
 - [ ] Inject the process and probe factories, and unit-test the lifecycle.

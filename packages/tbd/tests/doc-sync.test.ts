@@ -15,6 +15,7 @@ import {
   mergeDocCacheConfig,
   internalDocExists,
   partitionUnbundledInternals,
+  resolveEffectiveDocs,
 } from '../src/file/doc-sync.js';
 
 describe('doc-sync', () => {
@@ -95,6 +96,22 @@ describe('doc-sync', () => {
         'internal:guidelines/rust-lint-format-rules.md',
       );
     });
+  });
+
+  it('keeps the executable guideline helper bundled while allowing document overrides', async () => {
+    const bundledHelper = 'guidelines/scripts/check-rust-gate.mjs';
+    const customSource = 'https://example.com/custom';
+    const { files } = await resolveEffectiveDocs(tempDir, {
+      [bundledHelper]: customSource,
+      'guidelines/./scripts/CHECK-RUST-GATE.MJS': customSource,
+      'custom/CHECK-RUST-GATE.MJS': customSource,
+      'guidelines/rust-lint-format-rules.md': customSource,
+    });
+
+    expect(files[bundledHelper]).toBe(`internal:${bundledHelper}`);
+    expect(files['guidelines/scripts/CHECK-RUST-GATE.MJS']).toBeUndefined();
+    expect(files['custom/CHECK-RUST-GATE.MJS']).toBeUndefined();
+    expect(files['guidelines/rust-lint-format-rules.md']).toBe(customSource);
   });
 
   describe('DocSync.sync', () => {

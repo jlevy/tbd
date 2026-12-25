@@ -272,14 +272,26 @@ TypeScript guidance apply: no changesets, releases cut from clean conventional c
   `permissions: {}` (granting each job only what it needs), setting `cache-mode: none`,
   defining `concurrency` and `timeout-minutes` on every job, and splitting build from
   publish:
-  1. **`build` job (`permissions: { contents: read }`):** checks out the tagged commit
-     with `fetch-depth: 0` and `persist-credentials: false`, disables action caches
-     (`enable-cache: false` / `cache-mode: none`), runs the locked quality gate
-     (`uv sync --locked`), builds the sdist and wheel once from locked/offline inputs
-     (for example, installing the locked `build` dependency group and running
-     `uv build --clear --no-build-isolation --offline`), smoke-tests the built wheel in
-     an isolated environment (installing the `.whl` and verifying `--version` and
-     primary entry points), and uploads `dist/*` as a workflow artifact.
+  1. **`build` job (`permissions: { contents: read }`).** Check out the tagged commit
+     with `fetch-depth: 0` and `persist-credentials: false` and disable action caches
+     (`enable-cache: false` / `cache-mode: none`). Sync the locked quality tools and
+     build backend, run the project’s verification commands in that environment, and
+     build the sdist and wheel once after the checks pass.
+     This example uses `dev` and `build` dependency groups.
+
+     ```bash
+     set -e
+     uv sync --locked --group dev --group build
+     uv run --no-sync ruff format --check .
+     uv run --no-sync ruff check .
+     uv run --no-sync basedpyright
+     uv run --no-sync pytest
+     uv build --clear --no-build-isolation --offline
+     ```
+
+     Install the built wheel in an isolated environment, smoke-test `--version` and the
+     primary entry points, then upload `dist/*` as a workflow artifact.
+
   2. **`publish` job (checkout-free, protected `pypi` environment):** depends on
      `build`, does **not** check out repository code, downloads only the validated
      `dist` artifact by ID, sets `UV_NO_CONFIG: "1"`, runs inside a protected

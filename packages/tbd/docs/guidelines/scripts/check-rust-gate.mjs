@@ -521,8 +521,7 @@ class TomlScanner {
                 }
               }
             } else {
-              out += this.decodeEscape(next);
-              this.pos += 1;
+              out += this.readEscape();
             }
           }
         } else if (this.peek('"""')) {
@@ -550,8 +549,7 @@ class TomlScanner {
       if (ch === '\\') {
         this.pos += 1;
         if (this.pos < this.len) {
-          out += this.decodeEscape(this.input[this.pos]);
-          this.pos += 1;
+          out += this.readEscape();
         }
       } else if (ch === '"') {
         this.pos += 1;
@@ -566,8 +564,8 @@ class TomlScanner {
     return out;
   }
 
-  /** @param {string | undefined} ch */
-  decodeEscape(ch) {
+  readEscape() {
+    const ch = this.input[this.pos++];
     switch (ch) {
       case 'b':
         return '\b';
@@ -583,6 +581,22 @@ class TomlScanner {
         return '"';
       case '\\':
         return '\\';
+      case 'u':
+      case 'U': {
+        const width = ch === 'u' ? 4 : 8;
+        const digits = this.input.slice(this.pos, this.pos + width);
+        const codePoint = Number.parseInt(digits, 16);
+        if (
+          digits.length !== width ||
+          !/^[0-9A-Fa-f]+$/u.test(digits) ||
+          codePoint > 0x10ffff ||
+          (codePoint >= 0xd800 && codePoint <= 0xdfff)
+        ) {
+          return ch;
+        }
+        this.pos += width;
+        return String.fromCodePoint(codePoint);
+      }
       default:
         return ch ?? '';
     }

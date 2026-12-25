@@ -39,12 +39,12 @@ before `2026-12-11`), per [Supply-Chain Mitigation](#supply-chain-mitigation).
 | **tsdown** | `^0.23.10` (`0.23.12` too recent) | [github.com/rolldown/tsdown/releases](https://github.com/rolldown/tsdown/releases)—`0.23.10` (`2026-12-10`, ≥14d; `0.23.12` shipped `2026-12-23`, <14d). Requires Node `^22.18.0 \|\| ^24.11.0 \|\| >=26.0.0`. `fixedExtension` defaults to `true` when `platform: 'node'` (emitting `.mjs`/`.d.mts`); `noExternal`/`inlineOnly` are deprecated in favor of `deps: { alwaysBundle, onlyBundle }`. |
 | **publint** | `^0.3.25` | [npmjs.com/package/publint](https://www.npmjs.com/package/publint)—`0.3.25` (`2026-10-01`, ≥14d). Validates `exports`, file existence, ESM/CJS alignment, and declarations. |
 | **@arethetypeswrong/cli** | `^0.18.5` (`0.18.6` too recent) | [npmjs.com/package/@arethetypeswrong/cli](https://www.npmjs.com/package/@arethetypeswrong/cli)—`0.18.5` (`2026-07-09`, ≥14d; `0.18.6` shipped `2026-12-12`, <14d). Complements `publint` by verifying TypeScript module resolution across `node10`, `node16` (CJS/ESM), and `bundler` consumers (`attw --pack .`). |
-| **@changesets/cli** | `^3.1.0` (`3.2.0` borderline) | [github.com/changesets/changesets/releases](https://github.com/changesets/changesets/releases)—`3.1.0` (`2026-11-27`, ≥14d; `3.2.0` shipped `2026-12-11`; `2.31.1` on `maintenance-v2`). Requires Node `^22.11 \|\| ^24 \|\| >=26`, pnpm `>=10.0.0`. Pair with `@changesets/changelog-github` `^2.0.1` (`2026-12-03`). |
+| **@changesets/cli** | `3.1.0` (`3.2.0` borderline) | [github.com/changesets/changesets/releases](https://github.com/changesets/changesets/releases)—`3.1.0` (`2026-11-27`, ≥14d; `3.2.0` shipped `2026-12-11`; `2.31.1` on `maintenance-v2`). Requires Node `^22.11 \|\| ^24 \|\| >=26`, pnpm `>=10.0.0`. Pair with `@changesets/changelog-github` `^2.0.1` (`2026-12-03`). |
 | **@types/node** | `^24.19.5` / `^26.6.12` | [@types/node npm](https://www.npmjs.com/package/@types/node)—Track your minimum supported `engines.node` major (`^24.19.5` for `engines.node: ">=24"`, or `^26.6.12` when targeting Node 26 exclusively; both `2026-12-10`, ≥14d). |
 | **actions/checkout** | v6 (SHA-pinned) | [github.com/actions/checkout/releases](https://github.com/actions/checkout/releases)—Node 24 runtime; credentials stored in `$RUNNER_TEMP`. Always pin to a 40-hex commit SHA (`@<40-hex-sha> # v6`) and set `persist-credentials: false`. |
 | **actions/setup-node** | v6 (SHA-pinned) | [github.com/actions/setup-node/releases](https://github.com/actions/setup-node/releases)—Node 24 runtime. Always pin to a 40-hex commit SHA and set `package-manager-cache: false` when caching is disabled. |
 | **pnpm/action-setup** | v6 (SHA-pinned) | [github.com/pnpm/action-setup/releases](https://github.com/pnpm/action-setup/releases)—Required for pnpm 11+ ESM distribution. Omit `version:` so it reads `packageManager` from root `package.json`. Pin to a 40-hex commit SHA. |
-| **changesets/action** | v1 (SHA-pinned) | [github.com/changesets/action](https://github.com/changesets/action)—Pin to a 40-hex commit SHA (`@<40-hex-sha> # v1`). |
+| **changesets/action** | v2.1.2 (SHA-pinned) | [v2.1.2 inputs](https://github.com/changesets/action/blob/v2.1.2/action.yml) for Changesets CLI v3. |
 | **lefthook** | `^2.3.2` (`2.3.3` too recent) | [github.com/evilmartians/lefthook/releases](https://github.com/evilmartians/lefthook/releases)—`2.3.2` (`2026-12-07`, ≥14d; `2.3.3` shipped `2026-12-14`, <14d). In v2, `exclude` takes glob patterns (not regexes), and `priority` is honored only when `parallel: false` or `piped: true`. |
 | **npm-check-updates** | `^23.1.1` | [npmjs.com/package/npm-check-updates](https://www.npmjs.com/package/npm-check-updates)—`23.1.1` (`2026-10-10`, ≥14d). Pure ESM (since v22; named imports only, `.ncurc.cjs` for CJS configs); requires Node `^22.22.2 \|\| ^24.15.0 \|\| >=26.0.0`. Always pass `--cooldown 14` for the 14-day package-age rule. |
 | **tsx** | `^4.23.15` (`4.23.16` too recent) | [github.com/privatenumber/tsx/releases](https://github.com/privatenumber/tsx/releases)—`4.23.15` (`2026-09-20`, ≥14d; `4.23.16` shipped `2026-12-12`, <14d). |
@@ -233,8 +233,7 @@ monorepos usually do not need a committed `.npmrc` at all.
   `"workspace:^"` (rewritten on `pnpm publish` to a caret range, e.g. `"^1.2.3"`). Use
   `workspace:^` for independently versioned public libraries that allow minor upgrades,
   and `workspace:*` for tightly coupled lockstep packages.
-  Always publish with `pnpm publish` (or `changeset publish`), never raw `npm publish`,
-  so `workspace:` specifiers are rewritten before upload.
+  Pack with pnpm to rewrite workspace specifiers before uploading the tarball.
 - **Dependency catalogs (`catalog:` / `catalogs:`)**: Declare shared third-party
   versions once under `catalog:` (or named `catalogs:`) in `pnpm-workspace.yaml` and
   reference them as `"zod": "catalog:"` in each package’s `package.json`. pnpm rewrites
@@ -728,8 +727,7 @@ module resolver across `node10`, `node16` (CJS and ESM), and `bundler` consumers
 {
   "scripts": {
     "publint": "publint",
-    "attw": "attw --pack .",
-    "prepack": "pnpm build"
+    "attw": "attw --pack ."
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.5",
@@ -777,7 +775,8 @@ Changesets provides:
 
 **Setup**:
 
-1. Initialize: `pnpm add -Dw @changesets/cli && pnpm changeset init`
+1. Install `@changesets/cli@3.1.0` and `@changesets/changelog-github@2.0.1` with
+   `pnpm add -Dw --save-exact`, then run `pnpm exec changeset init`.
 
 2. Configure `.changeset/config.json`:
 
@@ -804,7 +803,7 @@ want simpler output without GitHub PR links.
   "scripts": {
     "changeset": "changeset",
     "version-packages": "changeset version",
-    "release": "pnpm build && pnpm publint && changeset publish"
+    "release": "changeset publish --from-pack-dir release-artifacts"
   }
 }
 ```
@@ -908,6 +907,7 @@ permissions:
 concurrency:
   group: release-yml-${{ github.ref }}
   cancel-in-progress: false
+  queue: max
 
 cache-mode: none
 
@@ -933,12 +933,17 @@ jobs:
       - run: pnpm run ci:quality
       - run: pnpm run audit
       - run: pnpm build
-      - run: pnpm publint
-      - run: pnpm attw
       - run: pnpm test
 
-      - name: Pack verified tarball
-        run: mkdir -p artifacts && pnpm --filter @scope/package-name pack --pack-destination ../../artifacts
+      - name: Pack and validate the release tarball
+        shell: bash
+        run: |
+          mkdir artifacts
+          pnpm --filter @scope/package-name pack --pack-destination "$PWD/artifacts"
+          files=(artifacts/*.tgz)
+          [[ ${#files[@]} -eq 1 && -f "${files[0]}" ]]
+          pnpm exec publint "${files[0]}" --strict
+          pnpm exec attw "${files[0]}"
 
       - uses: actions/upload-artifact@<40-hex-sha> # v4
         with:
@@ -967,7 +972,7 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
 
       - name: Publish verified tarball to npm via OIDC
-        run: npm publish ./artifacts/*.tgz --provenance --access public
+        run: npm publish ./artifacts/*.tgz --provenance --access public --ignore-scripts
 
   github-release:
     needs: [build-and-validate, publish-npm]
@@ -990,6 +995,12 @@ jobs:
 *Replace `<40-hex-sha>` placeholders with the reviewed full commit SHA of each action
 release; see
 [`ci-and-gates-rules.md`](./ci-and-gates-rules.md#minimize-workflow-permissions-and-pin-actions-by-commit-sha).*
+
+For a root-only package, omit `--filter @scope/package-name` in the pack step.
+Install `publint@0.3.25` and `@arethetypeswrong/cli@0.18.5` as exact root
+devDependencies so `pnpm exec` resolves the validators from the lockfile.
+Run a consumer smoke test against the same tarball if the package ships a CLI or
+platform-specific entry point.
 
 **Advantages**:
 
@@ -1094,13 +1105,16 @@ packages/my-cli/
 └── tsdown.config.ts         # Imports from scripts/git-version.mjs
 ```
 
-**Step 1: Shared Git Version Script** (`scripts/git-version.mjs`):
+**Step 1: Shared Git Version Script** (`scripts/git-version.mjs`). Set `tagPrefix` to
+the repository’s tag convention.
+Independently versioned packages use their own name, including any scope.
+A root package or lockstep workspace using `v1.2.3` tags sets `tagPrefix = 'v'`.
 
 ```js
 /* global process, console */
 /**
  * Git-based version detection for build and dev scripts.
- * Format: X.Y.Z-dev.N.hash (handles v-prefixed, scoped, and prerelease tags).
+ * Format: X.Y.Z-dev.N.hash, based on this package's release tags.
  */
 import { execFileSync } from 'node:child_process';
 import { readFileSync, realpathSync } from 'node:fs';
@@ -1110,11 +1124,14 @@ import { fileURLToPath } from 'node:url';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const pkgPath = join(__dirname, '../package.json');
 const pkg = JSON.parse(readFileSync(pkgPath, 'utf-8'));
+// Changesets tags each workspace as <name>@<version>. Use 'v' for shared vX.Y.Z tags.
+const tagPrefix = `${pkg.name}@`;
 
 function git(args) {
   return execFileSync('git', args, {
     encoding: 'utf-8',
     stdio: ['ignore', 'pipe', 'ignore'],
+    cwd: dirname(pkgPath),
   }).trim();
 }
 
@@ -1129,9 +1146,8 @@ function isDirty() {
 }
 
 function parseSemverTag(tag) {
-  // Matches plain/v-prefixed ("v1.2.3"), scoped ("@scope/pkg@1.2.3"),
-  // and prerelease ("v1.2.3-beta.1") tags without producing NaN.
-  const match = /(?:^|[@/-])v?(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.exec(tag);
+  const version = tag.slice(tagPrefix.length);
+  const match = /^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.exec(version);
   if (!match) {
     return null;
   }
@@ -1146,7 +1162,7 @@ function parseSemverTag(tag) {
 export function getGitVersion() {
   // Try tag-based version first
   try {
-    const tag = git(['describe', '--tags', '--abbrev=0']);
+    const tag = git(['describe', '--tags', '--abbrev=0', '--match', `${tagPrefix}[0-9]*`]);
     const parsed = parseSemverTag(tag);
     if (!parsed) {
       throw new Error(`Unrecognized tag format: ${tag}`);
@@ -1602,8 +1618,13 @@ jobs:
 Keep caching disabled (`cache-mode: none`) for every release job, separate read-only
 validation from the environment-protected publish job, omit `version:` on
 `pnpm/action-setup` so it honors pnpm 11 from `packageManager`, and prefer OIDC trusted
-publishing (`id-token: write` + `NPM_CONFIG_PROVENANCE: true`) over stored `NPM_TOKEN`
-secrets. Follow [`release-engineering-rules.md`](./release-engineering-rules.md).
+publishing for public npm releases.
+Install `publint@0.3.25` and `@arethetypeswrong/cli@0.18.5` as exact root
+devDependencies. This example pairs `@changesets/cli@3.1.0` with
+[changesets/action v2.1.2](https://github.com/changesets/action/blob/v2.1.2/action.yml).
+The same two-job workflow applies to
+[Bun with its pack and publish commands](bun-monorepo-patterns.md#github-actions-release-workflow-changesets).
+See [release engineering rules](release-engineering-rules.md).
 
 ```yaml
 name: Release
@@ -1618,6 +1639,7 @@ permissions:
 concurrency:
   group: release-changesets-main
   cancel-in-progress: false
+  queue: max
 
 cache-mode: none
 
@@ -1642,9 +1664,23 @@ jobs:
       - run: pnpm run ci:quality
       - run: pnpm run audit
       - run: pnpm build
-      - run: pnpm publint
-      - run: pnpm attw
       - run: pnpm test
+
+      - name: Pack and validate release candidates
+        shell: bash
+        run: |
+          pnpm exec changeset pack --out-dir release-artifacts
+          shopt -s nullglob
+          for tarball in release-artifacts/packages/*.tgz; do
+            pnpm exec publint "$tarball" --strict
+            pnpm exec attw "$tarball"
+          done
+
+      - uses: actions/upload-artifact@<40-hex-sha> # v4
+        with:
+          name: release-artifacts
+          path: release-artifacts/
+          if-no-files-found: error
 
   release:
     needs: validate
@@ -1669,19 +1705,34 @@ jobs:
           package-manager-cache: false
           registry-url: 'https://registry.npmjs.org'
 
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - uses: actions/download-artifact@<40-hex-sha> # v4
+        with:
+          name: release-artifacts
+          path: release-artifacts
 
       - name: Create Release PR or Publish
-        uses: changesets/action@<40-hex-sha> # v1
+        uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
         with:
-          publish: pnpm release
+          version-script: pnpm run version-packages
+          publish-script: pnpm run release
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NPM_CONFIG_PROVENANCE: true
+          PNPM_CONFIG_PROVENANCE: 'true'
 ```
+
+Add `/release-artifacts/` to the root `.gitignore` so the action commits only version
+changes to its PR. `changeset pack` writes `publish-plan.json` even when there are no
+packages to publish.
+The protected job runs `changeset publish --from-pack-dir release-artifacts`, which
+reads that plan and its tarballs.
+The CLI reports tag events to the action through `CHANGESETS_OUTPUT`. On a failed
+publish, retain the original artifact for the retry.
 
 **Repository settings required**:
 
+- Enable **Allow GitHub Actions to create and approve pull requests** so the action can
+  open the version PR.
 - Create a protected `npm-release` environment in Settings → Environments (restricted to
   `main`, with required reviewers if desired) and register GitHub Actions as the trusted
   publisher on npmjs.com for each published package.
@@ -3232,8 +3283,7 @@ references to `.mjs`/`.d.mts`.*
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "publint": "publint",
-    "attw": "attw --pack .",
-    "prepack": "pnpm build"
+    "attw": "attw --pack ."
   },
   "dependencies": {},
   "peerDependencies": {
@@ -3281,20 +3331,22 @@ references to `.mjs`/`.d.mts`.*
     "prepare": "lefthook install",
     "changeset": "changeset",
     "version-packages": "changeset version",
-    "release": "pnpm build && pnpm publint && pnpm attw && changeset publish",
+    "release": "changeset publish --from-pack-dir release-artifacts",
     "upgrade:check": "ncu --cooldown 14 --format group",
     "upgrade": "ncu --cooldown 14 --target minor -u && pnpm install && pnpm test",
     "upgrade:major": "ncu --cooldown 14 --target latest --interactive --format group",
     "audit": "pnpm audit --audit-level=moderate && pnpm audit signatures"
   },
   "devDependencies": {
-    "@changesets/changelog-github": "^2.0.1",
-    "@changesets/cli": "^3.1.0",
+    "@arethetypeswrong/cli": "0.18.5",
+    "@changesets/changelog-github": "2.0.1",
+    "@changesets/cli": "3.1.0",
     "@eslint/js": "^10.0.1",
     "eslint": "^10.16.0",
     "eslint-config-prettier": "^10.2.0",
     "lefthook": "^2.3.2",
     "npm-check-updates": "^23.1.1",
+    "publint": "0.3.25",
     "prettier": "^3.10.2",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.75.0"

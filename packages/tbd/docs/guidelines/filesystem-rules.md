@@ -145,9 +145,9 @@ The full same-filesystem replacement sequence:
    be on another filesystem, which makes step 5 a cross-device move);
 2. write all bytes and flush the writer;
 3. copy required permissions to the temp file;
-4. sync the temp file when crash durability is required—note that on macOS/APFS,
-   `fsync(2)` flushes only to the drive cache; real power-loss durability requires
-   `fcntl(fd, F_FULLFSYNC)` (or `F_BARRIERFSYNC` for write ordering);
+4. sync the temp file when crash durability is required.
+   On macOS, use `fcntl(fd, F_FULLFSYNC)` when the contract requires a best-effort flush
+   through the drive cache on a supported device;
 5. atomically replace the destination;
 6. sync the parent directory where supported and required (a POSIX directory-fd sync;
    Windows has no equivalent user-mode directory-sync call).
@@ -276,10 +276,11 @@ target, or on neither.
   just like POSIX symlinks.
 - Check the resolved target after link resolution, not only the lexical input path.
   A prefix check on the pre-resolution path is not a containment check.
-- Expect time-of-check/time-of-use races wherever untrusted users can mutate the tree,
-  and use directory-relative or capability-oriented APIs (`openat` with `O_NOFOLLOW`,
-  Linux `openat2` with `RESOLVE_BENEATH`/`RESOLVE_IN_ROOT`, or equivalent handle-based
-  opens) when the boundary must actually hold against them.
+- Enforce containment during resolution when untrusted users can mutate the tree.
+  On Linux, use `openat2` with `RESOLVE_BENEATH` or `RESOLVE_IN_ROOT`, as appropriate.
+  With `openat`, walk validated relative components from a trusted directory descriptor,
+  rejecting `..` and opening each component with `O_NOFOLLOW`. The flag protects only
+  the final component of any one call.
 - Canonicalize only when resolving links *and* requiring existence is the intended
   behavior; canonicalization changes semantics and can itself expose paths outside a
   root.

@@ -276,9 +276,11 @@ default and allowlist only what you trust:
     esbuild: true
     sharp: true
   ```
-- **Bun 1.3+**: blocks lifecycle scripts by default via an internal allowlist (extend it
-  with `trustedDependencies` in `package.json`), and natively enforces a resolution-time
-  cool-off in `bunfig.toml` (in seconds):
+- **Bun 1.3+** uses its built-in dependency lifecycle allowlist when the root
+  `package.json` omits `trustedDependencies`. An explicit array replaces that list.
+  Use `[]` to block all dependency lifecycle scripts.
+  Set the resolution-time cool-off in seconds in `bunfig.toml`.
+  [Bun lifecycle scripts](https://bun.com/docs/pm/lifecycle#behavior-of-the-trusteddependencies-field)
   ```toml
   # bunfig.toml
   [install]
@@ -335,62 +337,79 @@ audit:
     - uses: actions/checkout@<40-hex-sha> # v6 — a tag is mutable; the SHA is the pin
       with:
         persist-credentials: false
-    - run: pnpm install --frozen-lockfile # or: bun install --frozen-lockfile / npm ci
-    - run: pnpm audit --audit-level=moderate # or: bun audit / npm audit
-    - run: pnpm audit signatures # requires pnpm 11.1+ (or: npm audit signatures)
-    - run: node scripts/check-package-age.mjs # fail if lockfile contains <14d packages
+    - run: npm ci --ignore-scripts
+    - run: npm audit --audit-level=moderate
+    - run: npm audit signatures
+    - run: npm run check:package-age
 ```
 
-**Pre-push and CI lockfile age guard**—a zero-dependency Node script wired into
-lefthook/husky and CI. Check exact **resolved lockfile versions** (not `package.json`
-ranges, which miss transitive dependencies and check range floors), encode scoped
-package names, and **fail closed** on non-OK HTTP responses or missing publish
-timestamps:
+**Pre-push and CI lockfile age guard.** This npm example runs after `npm ci`. Add
+`"check:package-age": "node scripts/check-package-age.mjs"` to the root scripts and
+invoke it with `npm run check:package-age`. It supports
+[package-lock v2/v3](https://docs.npmjs.com/cli/v11/configuring-npm/package-lock-json/#packages)
+with HTTPS registry tarballs and recorded integrity.
+Root manifests, local workspaces, links, and `file:` dependencies have no registry
+release date. Other sources, including git dependencies and unidentifiable bundled
+packages, need a separate policy.
+For `pnpm-lock.yaml` or `bun.lock`, read the corresponding package graph.
 
 ```js
 #!/usr/bin/env node
-// Fails closed if any resolved package in package-lock.json was published < 14 days ago.
-// For pnpm-lock.yaml or bun.lock, parse resolved name@version entries from that lockfile.
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
-const COOLDOWN_MS = 14 * 24 * 60 * 60 * 1000;
-const EXCEPTIONS = new Set([
-  // Record approved exceptions with CVE/review context here or in a tracked policy file:
-  // 'example-pkg@1.2.3',
-]);
+const cooldownMs = 14 * 24 * 60 * 60 * 1000;
+const exceptions = new Set(); // Approved exact name@version entries with recorded reasons.
+const npmCli = process.env.npm_execpath;
+if (!npmCli) throw new Error('Invoke with npm run check:package-age');
 
 const lock = JSON.parse(readFileSync('package-lock.json', 'utf8'));
-const resolved = new Map();
-for (const [pkgPath, entry] of Object.entries(lock.packages ?? {})) {
-  if (!pkgPath || !entry.version) continue;
-  const name = entry.name ?? pkgPath.replace(/^.*node_modules\//, '');
-  resolved.set(`${name}@${entry.version}`, { name, version: entry.version });
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+if (![2, 3].includes(lock.lockfileVersion) || !isRecord(lock.packages) ||
+    !isRecord(lock.packages[''])) {
+  throw new Error('Expected an npm v2/v3 package graph with a root manifest');
 }
 
-const now = Date.now();
-let violations = 0;
-for (const [id, { name, version }] of resolved) {
-  if (EXCEPTIONS.has(id)) continue;
-  const res = await fetch(`https://registry.npmjs.org/${encodeURIComponent(name)}`);
-  if (!res.ok) {
-    console.error(`✗ ${id}: registry lookup failed (HTTP ${res.status})`);
-    violations++;
-    continue;
-  }
-  const meta = await res.json();
-  const publishedAt = meta.time?.[version];
-  const publishedMs = publishedAt ? Date.parse(publishedAt) : Number.NaN;
-  if (Number.isNaN(publishedMs)) {
-    console.error(`✗ ${id}: missing or invalid publish timestamp`);
-    violations++;
-    continue;
-  }
-  if (now - publishedMs < COOLDOWN_MS) {
-    console.error(`✗ ${id} was published ${publishedAt} (< 14 days ago)`);
-    violations++;
+const localTargets = new Set();
+for (const entry of Object.values(lock.packages)) {
+  if (!isRecord(entry)) throw new Error('Invalid package graph entry');
+  if (entry.link === true) {
+    if (!isRecord(lock.packages[entry.resolved])) throw new Error('Missing local link target');
+    localTargets.add(entry.resolved);
   }
 }
-process.exit(violations > 0 ? 1 : 0);
+
+const metadata = new Map();
+for (const [path, entry] of Object.entries(lock.packages)) {
+  if (!path || localTargets.has(path) || entry.link === true || entry.resolved?.startsWith('file:')) continue;
+  const installed = /(?:^|\/)node_modules\/((?:@[^/]+\/)?[^/]+)$/.exec(path);
+  if (!installed) throw new Error(`Unrecognized package graph path: ${path}`);
+  const name = entry.name ?? installed[1]; // An npm alias records the real name in the entry.
+  const { version, integrity, resolved } = entry;
+  if (!/^(?:@[\w~][\w.~-]*\/)?[\w~][\w.~-]*$/.test(name) ||
+      !/^\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?$/.test(version) ||
+      !resolved?.startsWith('https://') || !integrity) {
+    throw new Error(`Unsupported source or incomplete lockfile entry: ${path}`);
+  }
+  const id = `${name}@${version}`;
+  if (!metadata.has(id)) {
+    // npm applies project/default and scoped registry configuration, including authentication.
+    const json = execFileSync(process.execPath, [npmCli, 'view', id, '--json'], {
+      encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
+    });
+    metadata.set(id, JSON.parse(json));
+  }
+  const pkg = metadata.get(id);
+  // Proxies can rewrite tarball URLs. Check that the configured registry serves these bytes.
+  if (pkg.name !== name || pkg.version !== version || pkg.dist?.integrity !== integrity) {
+    throw new Error(`Registry identity or integrity mismatch: ${id} (${path})`);
+  }
+  const published = Date.parse(pkg.time?.[version]);
+  if (!Number.isFinite(published)) throw new Error(`Missing publish time: ${id}`);
+  if (!exceptions.has(id) && Date.now() - published < cooldownMs) {
+    throw new Error(`${id} was published ${pkg.time[version]} (< 14 days ago)`);
+  }
+}
 ```
 
 **Exception bookkeeping**: `package.json` is strict JSON—never add `//` comments to it,

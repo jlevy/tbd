@@ -583,13 +583,18 @@ framework:
 
 ### Build Output
 
-`hutch electrobun build --env=canary` or `--env=stable` builds for the host platform
-only; each of the six targets (macOS, Windows, and Linux on arm64 and x64) builds on its
-own runner, and cross-compiling from Apple Silicon to Intel is not supported.
+Build on each target OS. With Electrobun 2.0.8 and Hutch 0.31.0, an Apple Silicon Mac
+can build both macOS architectures using `hutch electrobun build --env=stable` with
+`--arch=arm64` or `--arch=x64`. The same-OS cross-build supports Zig, Bun, and a
+Cottontail runtime pinned by the devkit.
+Rust, Go, Odin, and Flatpak builds need the matching architecture.
+Run packaged tests on every OS and architecture you ship.
+[Cross-platform build guide](https://docs.electrobun.dev/electrobun/guides/cross-platform-development/),
+[2.0.8 release notes](https://docs.electrobun.dev/electrobun/guides/changelog/v2-0-8/)
 
 | Platform | Installer | Installs to |
 | --- | --- | --- |
-| **macOS** | DMG with an `/Applications` symlink, containing a self-extracting wrapper app (below). `build.mac.createDmg: false` skips the DMG. | Wherever the user drags it, normally `/Applications`. |
+| **macOS** | DMG with an `/Applications` symlink, containing a self-extracting app by default or an expanded app. `build.mac.createDmg: false` skips the DMG. | Wherever the user drags it, normally `/Applications`. |
 | **Windows** | Zip holding a setup executable and a hidden payload. | `%LOCALAPPDATA%` |
 | **Linux** | `.tar.gz` holding a self-extracting `installer`. Optional Flatpak config emits a payload and a `flatpak-builder` manifest; Hutch does not run `flatpak-builder`. | `$XDG_DATA_HOME`, default `~/.local/share` |
 
@@ -603,10 +608,16 @@ reconstructs the original tar in memory for delta patching.
 There is no `.deb`, `.rpm`, `.AppImage`, or Snap target, so Linux users get no
 package-manager integration unless you build a Flatpak from the emitted manifest.
 
-### The macOS App Is a Self-Extracting Wrapper
+### macOS Bundle Layout
 
-A macOS release is **two signed, notarized app bundles**
-(`hutch/src/electrobun.zig:1116-1167`, `:1900-1931`, `:2685-2760`):
+With `build.mac.bundleMode: "expanded"`, the DMG contains a runnable app that can launch
+from read-only media.
+Updates require a writable install location.
+[Bundling and distribution](https://docs.electrobun.dev/electrobun/guides/bundling-and-distribution/)
+
+The default self-extracting layout uses **two signed, notarized app bundles** when
+signing and notarization are enabled (`hutch/src/electrobun.zig:1116-1167`,
+`:1900-1931`, `:2685-2760`):
 
 1. Hutch builds the real app, signs it, notarizes and staples it, then tars and
    zstd-compresses it.
@@ -749,7 +760,7 @@ a channel that verifies authenticity.** Set `release.updateAuthority` to `"exter
 | Platform | State |
 | --- | --- |
 | **macOS** | Implemented in Hutch, which is open source, so the behavior is auditable. Release builds (`canary` or `stable`, never `dev`) with `build.mac.codesign: true` sign with `ELECTROBUN_DEVELOPER_ID`, a Developer ID Application identity. Every Mach-O and nested `.app`, `.framework`, `.bundle`, `.xpc`, or `.appex` is signed deepest first with `codesign --force --timestamp --options runtime`, so **the hardened runtime is always on**; then the outer bundle; then `codesign --verify --deep --strict` runs (`hutch/src/electrobun.zig:2197-2295`, `:2530-2555`). With `notarize: true` Hutch runs `xcrun notarytool submit --wait`, then `stapler staple` and `stapler validate` (`:2575-2675`). Both options default to `false`. |
-| **Windows** | **No code signing.** “Windows release signing is not currently part of Hutch’s packaging pipeline” (`docs/…/guides/code-signing.mdx`). Binaries ship unsigned, which means SmartScreen warnings and no trust chain. |
+| **Windows** | Experimental Authenticode signing is opt-in. Hutch 0.31.0 can sign payloads and installers using the Windows certificate store or Azure Artifact Signing. [Code signing](https://docs.electrobun.dev/electrobun/guides/code-signing/) |
 | **Linux** | No GPG signing and no repository integration. |
 
 macOS details that affect a shipping app:
@@ -785,9 +796,6 @@ macOS details that affect a shipping app:
   passed the password on the `notarytool` command line
   (`hutch/src/electrobun.zig:2622-2631`), where other processes of the same user can
   read it (reported in #515, closed 2026-11-11). Use the API key.
-
-The Windows position is the sharpest practical problem after the updater: an unsigned
-Windows binary is an immediate friction point for any non-technical audience.
 
 ### Runtime Dependencies
 
@@ -839,15 +847,11 @@ release-age gate:
 
 ## 6. Native Integration Gaps
 
-As of 2.0.6 none of these has a workaround inside the framework:
+Electrobun 2.0.8 supports existing macOS document types through
+`app.fileAssociations[].uti` and forwards launcher arguments on all six release targets.
+[Build configuration](https://docs.electrobun.dev/electrobun/apis/cli/build-configuration/#file-associations),
+[2.0.8 release notes](https://docs.electrobun.dev/electrobun/guides/changelog/v2-0-8/)
 
-- **File associations always export an app-specific type.** `app.fileAssociations`
-  writes `CFBundleDocumentTypes` plus a `UTExportedTypeDeclarations` entry conforming to
-  `public.data`, built from your bundle identifier and the extension
-  (`hutch/src/electrobun.zig:8206-8275`). An app therefore cannot register for an
-  existing type such as `net.daringfireball.markdown`, and Finder will not offer it
-  under Open With ([#551](https://github.com/blackboardsh/electrobun/issues/551), open
-  since 2026-09-09).
 - **A webview can freeze after sleep with no recovery hook.** After some sleep and wake
   cycles the WKWebView’s WebContent-to-Networking IPC dies: input is dead and fetches
   never resolve, and only a relaunch recovers
@@ -861,8 +865,6 @@ As of 2.0.6 none of these has a workaround inside the framework:
 - **Deep links** work through `app.urlSchemes` (`CFBundleURLTypes`) and arrive as
   `open-url` events, but on macOS registration requires the app to be in `/Applications`
   (`package/src/config/ElectrobunConfig.ts:74`).
-- **Argument forwarding on Linux and Windows** is still a feature request
-  ([#483](https://github.com/blackboardsh/electrobun/issues/483)).
 
 * * *
 
@@ -942,12 +944,9 @@ npm registry.
   [#518](https://github.com/blackboardsh/electrobun/issues/518) (fixed in 2.0.8), and
   [#589](https://github.com/blackboardsh/electrobun/issues/589) (fixed in 2.0.8) were
   addressed, but there is still no `SECURITY.md` and no published advisories.
-- **Long-open platform bugs**, including a Windows Dev Drive crash
-  ([#490](https://github.com/blackboardsh/electrobun/issues/490)), white bands during
-  Windows resize ([#484](https://github.com/blackboardsh/electrobun/issues/484)), and
-  eager binding of macOS-only FFI symbols that breaks a Bun main process elsewhere
-  ([#520](https://github.com/blackboardsh/electrobun/issues/520)), all open since July
-  or August 2026.
+- **Platform bug reports** include a Windows Dev Drive crash
+  ([#490](https://github.com/blackboardsh/electrobun/issues/490)) and white bands during
+  Windows resize ([#484](https://github.com/blackboardsh/electrobun/issues/484)).
 - **Churn in fundamentals.** The default runtime went from Bun-only (1.x) to Cottontail
   (2.0.1, 2026-08-22) to Bun (2.0.4, 2026-10-18). The 2.0 line moved the build to Hutch
   and split configuration across two files.
@@ -1002,7 +1001,8 @@ should be evaluated on those terms rather than on its star count.
 - [ ] Test the artifact users get: install from the DMG, first launch, launch from the
   mounted DMG and from a quarantined download, and sleep and wake.
 - [ ] Measure your real bundle size rather than citing a headline figure.
-- [ ] On Windows, expect unsigned binaries and plan for SmartScreen friction.
+- [ ] On Windows, verify the Authenticode signatures on the packaged app and installer
+  if you enable experimental signing.
 - [ ] Confirm the Evergreen WebView2 runtime is present on target Windows machines.
 - [ ] Test on every platform you ship; the support matrix changes between releases.
 
@@ -1015,9 +1015,9 @@ should be evaluated on those terms rather than on its star count.
    bundle, would change the public-distribution recommendation.
    Recheck `Updater.ts` and `package/src/extractor/` on every upgrade.
 
-2. **Does the self-extracting wrapper work from a read-only DMG or a translocated path,
-   and can the inner app ship without it?** Neither is a documented mode; both are
-   untested here.
+2. **Does the default self-extracting wrapper work from a read-only DMG or a
+   translocated path?** Those launches remain untested here.
+   The expanded layout skips extraction.
 
 3. **Can Sparkle be integrated?** The `NSApplication` lives in the main process behind
    `libNativeWrapper`, and Electrobun has no hook for loading an Objective-C framework
@@ -1049,9 +1049,8 @@ should be evaluated on those terms rather than on its star count.
 
 - **Anything security-sensitive**, because of the update path, the absent context
   isolation, and the sandbox and RPC exclusivity.
-- **Consumer software distributed at scale**, where unsigned Windows binaries, a
-  self-extracting first launch, and an updater without authenticity checks are not
-  acceptable.
+- **Consumer software distributed at scale** that depends on a mature Windows signing
+  pipeline or an updater that verifies release authenticity.
 - **Long-lived products with small teams**, where a bus factor of one in a core
   dependency is a real risk.
 - **Linux-first products**, where you lose the size advantage to CEF and get no
@@ -1059,10 +1058,9 @@ should be evaluated on those terms rather than on its star count.
 - **macOS-only apps that put a native window around a web UI**, such as the UI of a
   local server. A hand-written AppKit plus WKWebView shell in Swift carries no JavaScript
   runtime and no self-extracting wrapper, installs as a plain notarized `.app`, and
-  gives direct access to what Electrobun lacks: Sparkle updates, registration for
-  existing document types through `application(_:open:)`,
-  `webViewWebContentProcessDidTerminate(_:)` and wake handling, and a deployment target
-  you choose. See `tbd guidelines macos-webview-shell-patterns`.
+  gives direct access to Sparkle updates, `webViewWebContentProcessDidTerminate(_:)` and
+  wake handling, and a deployment target you choose.
+  See `tbd guidelines macos-webview-shell-patterns`.
 
 Choose **Electron** when you need maturity, ecosystem, signing and update
 infrastructure, and a security model with real defaults; see
@@ -1145,8 +1143,8 @@ The recommendation on 2026-12-25:
    `CFBundleShortVersionString` and `LSMinimumSystemVersion` `14.0`.
 8. **Use `sandbox: true` wherever you can**, keep the RPC surface minimal, and never
    load remote content into an RPC view.
-9. **Accept unsigned Windows binaries** or exclude Windows, and budget time for
-   platform-specific bugs that a larger project would have found already.
+9. **Test signing on a Windows runner** if you ship there, including verification of the
+   installer and installed binaries.
 
 * * *
 
@@ -1170,15 +1168,12 @@ The recommendation on 2026-12-25:
 ### Issues Cited
 
 - [#140: isolated world support for preload scripts](https://github.com/blackboardsh/electrobun/issues/140)
-- [#483: argv passing on Linux and Windows](https://github.com/blackboardsh/electrobun/issues/483)
 - [#484: Windows white bands during resize](https://github.com/blackboardsh/electrobun/issues/484)
 - [#490: Windows Dev Drive path corruption crash](https://github.com/blackboardsh/electrobun/issues/490)
 - [#515: code signing setup exposes a personal Apple ID credential (closed 2026-11-11)](https://github.com/blackboardsh/electrobun/issues/515)
 - [#518: RPC WebSocket transport hardening (fixed in 2.0.8)](https://github.com/blackboardsh/electrobun/issues/518)
-- [#520: Bun FFI eager symbol binding breaks non-macOS loading](https://github.com/blackboardsh/electrobun/issues/520)
 - [#540: first-launch self-extraction loses direct process invocation](https://github.com/blackboardsh/electrobun/issues/540)
 - [#550: macOS webview freezes after sleep](https://github.com/blackboardsh/electrobun/issues/550)
-- [#551: file associations cannot use an existing UTI](https://github.com/blackboardsh/electrobun/issues/551)
 - [#560: Intel Mac builds restored (closed)](https://github.com/blackboardsh/electrobun/issues/560)
 - [#589: macOS cookies drop httpOnly and ignore sameSite (fixed in 2.0.8)](https://github.com/blackboardsh/electrobun/issues/589)
 - [#597: macOS deployment target 14.0](https://github.com/blackboardsh/electrobun/issues/597)

@@ -28,10 +28,10 @@ Key thresholds covered in this reference:
   written / 16,000 documents written; 4,096 index ranges.
 - **Document & value limits**: 1 MiB max document size; 8,192 max array elements; 16
   nesting levels for documents (64 for Convex values).
-- **Execution & runtime limits**: 1-second JS timeout for queries/mutations; 30-minute
-  timeout for Convex Runtime (V8) actions vs.
-  10-minute timeout for Node.js actions; configurable Node.js memory (`512` or `2048`
-  MiB via `convex.json`).
+- **Execution & runtime limits**: Queries and mutations get 1 second of user JS
+  execution. Actions get 30 minutes in the Convex runtime and 25 minutes in Node.js.
+  Some callers stop waiting after 5 minutes.
+  Node.js memory is configurable (`512` or `2048` MiB via `convex.json`).
 - **Scaling primitives**: composite indexes, bounded `.take()` / cursor pagination,
   explicit 2-argument `ctx.db.*` signatures, `@convex-dev/aggregate` (`TableAggregate` /
   `DirectAggregate`), namespacing, and scheduled batch work.
@@ -162,17 +162,25 @@ export SCHEDULED_JOB_EXECUTION_PARALLELISM=20
 | --- | --- | --- |
 | **Query / Mutation (JS execution)** | 1 second | Hard user execution timeout |
 | **Convex Runtime (V8) Action** | 30 minutes | Default runtime (no `"use node";`) |
-| **Node.js Runtime Action** | 10 minutes (600 s) | Files with `"use node";` directive |
-| **HTTP Action upload POST** | 2 minutes | File upload POST requests |
+| **Node.js Runtime Action** | 25 minutes | Files with `"use node";` directive |
+
+The HTTP API, `ConvexHttpClient`, and the CLI’s `convex run` stop waiting for an action
+after 5 minutes. The action continues, so retrying can duplicate side effects.
+A Node.js action calling `ctx.runAction` also times out after 5 minutes.
+Use a WebSocket client to wait for a longer action, or schedule it and track its
+outcome.
 
 **HTTP action limits:**
 
 | Limit | Value | Notes |
 | --- | --- | --- |
-| **Request body size** | 20 MiB | Hard limit |
+| **Request body size** | No general size cap | `multipart/form-data` bodies are limited to 20 MiB |
 | **Response body size** | 100 MiB | Streaming supported |
 | **Concurrent I/O operations** | 1,000 | e.g., concurrent `fetch()` calls per action |
-| **Upload POST timeout** | 2 minutes | File upload endpoints |
+
+The separate file-storage upload URL accepts files of any size with a 2-minute POST
+timeout. [HTTP action limits](https://docs.convex.dev/functions/http-actions#limits),
+[file upload limits](https://docs.convex.dev/file-storage/upload-files#limits)
 
 **Scheduled functions (hard limits):**
 
@@ -185,7 +193,7 @@ export SCHEDULED_JOB_EXECUTION_PARALLELISM=20
 
 **Handling long-running action work:**
 
-For batch jobs that may exceed the 10-minute Node.js timeout (or 30-minute Convex
+For batch jobs that may exceed the 25-minute Node.js timeout (or 30-minute Convex
 Runtime timeout):
 
 1. **Resumable checkpoint pattern:** Persist a cursor in a database table
@@ -200,19 +208,19 @@ Runtime timeout):
 
 ### 3.1 Logging Limits
 
-**Limit:** 256 log lines per function execution (applies to queries, mutations, actions,
-and HTTP actions). Excess log lines are silently truncated with no error thrown.
+Convex keeps up to 256 log lines per query or mutation and 1,024 per action.
+It drops additional lines.
 
 **Workarounds:**
 
 - Log start, completion, and periodic milestones (e.g., every 100 items or pages) rather
   than every loop iteration.
 - Return summary metrics in the function’s return value instead of logging every record.
-- Use Convex log streaming (Professional+) or an external telemetry sink for high-volume
-  traces.
+- For high-volume traces, send summary events or use an external telemetry sink.
+  Log streaming only forwards the lines Convex retains.
 
 ```typescript
-// BAD: Logs 1,000+ times and silently truncates after line 256
+// BAD: One log per item can exhaust the function's log budget.
 for (let i = 0; i < items.length; i++) {
   console.log(`Processing item ${i}`);
 }
@@ -232,7 +240,7 @@ for (let i = 0; i < items.length; i++) {
 | Aspect | Convex Runtime (default) | Node.js Runtime (`"use node";`) |
 | --- | --- | --- |
 | **Memory limit** | 64 MiB | 512 MiB default; configurable to 2,048 MiB |
-| **Execution timeout** | 30 minutes | 10 minutes (600 s) |
+| **Execution timeout** | 30 minutes | 25 minutes |
 | **Max argument size** | 16 MiB | 5 MiB |
 | **Max return value size** | 16 MiB | 16 MiB |
 | **Cold starts** | None (V8 isolate) | Possible |
@@ -501,22 +509,26 @@ import { v } from 'convex/values';
 import { Id } from './_generated/dataModel';
 import { query, QueryCtx } from './_generated/server';
 
-// Helper function taking QueryCtx; uses a composite index and bounded `.take()`
-async function getCompletedRecords(ctx: QueryCtx, userId: Id<'users'>) {
+const recordLimit = 100;
+
+async function getCompletedRecords(ctx: QueryCtx, userId: Id<'users'>, limit: number) {
   return await ctx.db
     .query('records')
     .withIndex('by_user_and_status', (q) =>
       q.eq('userId', userId).eq('status', 'completed'),
     )
-    .take(100);
+    .take(limit);
 }
 
 export const getUserStats = query({
   args: { userId: v.id('users') },
-  returns: v.object({ totalRecords: v.number() }),
+  returns: v.object({ completedCount: v.number(), hasMoreCompleted: v.boolean() }),
   handler: async (ctx, args) => {
-    const records = await getCompletedRecords(ctx, args.userId);
-    return { totalRecords: records.length };
+    const records = await getCompletedRecords(ctx, args.userId, recordLimit + 1);
+    return {
+      completedCount: Math.min(records.length, recordLimit),
+      hasMoreCompleted: records.length > recordLimit,
+    };
   },
 });
 
@@ -524,7 +536,7 @@ export const getUserHistory = query({
   args: { userId: v.id('users') },
   returns: v.array(v.object({ id: v.id('records'), date: v.number() })),
   handler: async (ctx, args) => {
-    const records = await getCompletedRecords(ctx, args.userId);
+    const records = await getCompletedRecords(ctx, args.userId, recordLimit);
     return records.map((r) => ({ id: r._id, date: r._creationTime }));
   },
 });
@@ -1386,9 +1398,9 @@ For custom limits on Business/Enterprise plans, contact support@convex.dev.*
 |  | Maximum field name length | 64 (top-level) / 1,024 (nested) | Top-level & identifiers vs. nested |
 | **Execution Time** | Query / Mutation JS timeout | 1 second | Hard limit |
 |  | Convex Runtime (V8) action | 30 minutes | Default runtime |
-|  | Node.js Runtime action | 10 minutes | `"use node";` files |
-|  | HTTP action upload POST | 2 minutes | File uploads |
-| **HTTP Actions** | Request body size | 20 MiB | Hard limit |
+|  | Node.js Runtime action | 25 minutes | Some callers time out after 5 minutes |
+|  | File-storage upload URL | 2 minutes | Upload POST |
+| **HTTP Actions** | Request body size | No general size cap | 20 MiB for `multipart/form-data` |
 |  | Response body size | 100 MiB | Streaming supported |
 |  | Concurrent I/O operations | 1,000 | Per action |
 | **Action Memory** | Convex Runtime (V8) | 64 MiB | Per invocation |
@@ -1398,7 +1410,7 @@ For custom limits on Business/Enterprise plans, contact support@convex.dev.*
 | **Scheduled Functions** | Max scheduled per mutation | 1,000 | Per mutation |
 |  | Max arg size per call / per mutation | 4 MiB / 16 MiB | Hard limit |
 |  | Max outstanding scheduled | 1,000,000 | Per deployment |
-| **Logging** | Log lines per execution | 256 | Silently truncated |
+| **Logging** | Log lines per execution | 256 per query or mutation, 1,024 per action | Excess lines are dropped |
 | **Concurrency** | Queries (`S16`/`S256`/`D1024`/`D2048`) | 16 / 256 / 1,024 / 2,048 | By deployment class |
 |  | Mutations (`S16`/`S256`/`D1024`/`D2048`) | 16 / 256 / 512 / 1,024 | By deployment class |
 |  | V8 & HTTP Actions (`S16`–`D2048`) | 64 / 512 / 1,024 / 2,048 | By deployment class |
@@ -1417,8 +1429,8 @@ For custom limits on Business/Enterprise plans, contact support@convex.dev.*
 | `"transaction exceeded resource limits"` | Read limit (16 MiB) or scan limit (32,000 docs) exceeded | Replace `.collect()` with `.take()` or `.paginate()`; split large fields into detail tables |
 | `"document too large"` | Document exceeds 1 MiB | Move large blobs to detail tables or Convex file storage |
 | `"JavaScript execution ran out of memory (maximum memory usage: 64 MB)"` | Action exceeded Convex Runtime 64 MiB limit | Move to `"use node";` (512 MiB default, up to 2,048 MiB via `convex.json`) |
-| Action timeout | Exceeded 30 min (V8) or 10 min (Node.js), or infinite `cursor !== null` loop | Terminate pagination on `isDone`; checkpoint and reschedule large jobs |
-| Logs truncated silently | Exceeded 256 log lines | Log periodic milestones only; return summary objects or stream logs |
+| Action timeout | 5-minute caller deadline or execution limit (30 min V8, 25 min Node.js) | Check the action’s outcome before retrying side effects. Checkpoint and reschedule large jobs. |
+| Logs truncated silently | Exceeded the function’s log budget | Log periodic milestones and return summaries |
 | High OCC retry rates | Write contention on shared documents | Consolidate/batch writes, namespace aggregates, bucket timestamps |
 | Slow query performance | Unindexed scan or post-index `.filter()` | Add composite index matching query predicates |
 | `"1 unawaited operation"` warning | Dangling promises from `void fn()` or `.catch()` | `await` every promise before returning |
@@ -1434,7 +1446,7 @@ For custom limits on Business/Enterprise plans, contact support@convex.dev.*
 | **List unbounded records** | `.paginate(paginationOpts)` | Never `.collect()` |
 | **Large text/binary fields (> 10–50 KB)** | Separate detail table or file storage | Compression if stored in file storage |
 | **High-frequency counters** | `@convex-dev/aggregate` with namespaces | Sharded counter documents |
-| **Long-running job (< 30 min V8 / < 10 min Node)** | Action with milestone logging | Scheduled batch mutations |
+| **Long-running job (< 30 min V8 / < 25 min Node)** | Action with milestone logging | Scheduled batch mutations |
 | **Long-running job (> action timeout)** | Checkpointed resumable action / scheduled chain | Sampling for audits |
 | **Historical data retention** | Export to external object storage (S3, R2) & delete | Dedicated deployment class |
 

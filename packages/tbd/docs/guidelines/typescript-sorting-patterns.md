@@ -117,8 +117,10 @@ The following is a standalone, dependency-free, immutable utility.
 Default comparable types intentionally exclude `null` and `undefined` so nullable
 selectors fail at compile time unless you pass `ordering.nullsLast`,
 `ordering.nullsFirst`, or a custom comparator—preventing silent transitivity bugs.
-`NaN` (including invalid `Date` instances) is ordered deterministically last so strict
-weak ordering always holds.
+Dates compare by their numeric timestamps.
+The default comparator groups mixed keys by primitive type, ordering `bigint`,
+`boolean`, `number`, and `string` in that sequence.
+`NaN` and invalid dates share the last position after all four groups.
 Copy it into your project:
 
 ```typescript
@@ -127,7 +129,7 @@ export type Selector<T, K> = (item: T) => K;
 export type Comparator<T> = (a: T, b: T) => number;
 
 const toComparablePrimitive = (v: Comparable): string | number | bigint | boolean =>
-  v instanceof Date ? v.getTime() : v;
+  typeof v === 'object' ? v.getTime() : v;
 
 export const defaultCompare = <K extends Comparable>(a: K, b: K): number => {
   const av = toComparablePrimitive(a);
@@ -139,6 +141,11 @@ export const defaultCompare = <K extends Comparable>(a: K, b: K): number => {
       return 0;
     }
     return aIsNaN ? 1 : -1;
+  }
+  const aType = typeof av;
+  const bType = typeof bv;
+  if (aType !== bType) {
+    return aType < bType ? -1 : 1;
   }
   if (av < bv) {
     return -1;
@@ -243,7 +250,7 @@ export const ordering = {
 
 | Ordering | Behavior |
 | --- | --- |
-| `ordering.default` | Deterministic `<`/`>` (UTF-16 code units for strings, `NaN` last for numbers/`Date`) |
+| `ordering.default` | Primitive type order, then `<`/`>` within each type (UTF-16 code units for strings), with `NaN` and invalid dates last |
 | `ordering.reversed` | Reverse of default (descending) |
 | `ordering.nullsLast` | `null`/`undefined` sort after all non-null values |
 | `ordering.nullsFirst` | `null`/`undefined` sort before all non-null values |
