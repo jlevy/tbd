@@ -10,6 +10,7 @@ import { randomBytes } from 'node:crypto';
 
 import {
   DocSync,
+  generateDefaultDocCacheConfig,
   isDocsStale,
   mergeDocCacheConfig,
   internalDocExists,
@@ -66,6 +67,34 @@ describe('doc-sync', () => {
       expect(state.has('test.md')).toBe(true);
       expect(state.has('shortcuts/commit.md')).toBe(true);
     });
+
+    it('tracks bundled guideline helper scripts under guidelines/scripts/*.mjs only', async () => {
+      await mkdir(join(tempDir, '.tbd', 'docs', 'guidelines', 'scripts'), { recursive: true });
+      await writeFile(
+        join(tempDir, '.tbd', 'docs', 'guidelines', 'scripts', 'check-rust-gate.mjs'),
+        '// helper\n',
+      );
+      await writeFile(join(tempDir, '.tbd', 'docs', 'ignored.mjs'), '// not managed\n');
+
+      const sync = new DocSync(tempDir, {});
+      const state = await sync.getCurrentState();
+
+      expect(state.has('guidelines/scripts/check-rust-gate.mjs')).toBe(true);
+      expect(state.has('ignored.mjs')).toBe(false);
+    });
+  });
+
+  describe('generateDefaultDocCacheConfig', () => {
+    it('includes bundled guideline helper scripts alongside markdown docs', async () => {
+      const defaults = await generateDefaultDocCacheConfig();
+
+      expect(defaults['guidelines/scripts/check-rust-gate.mjs']).toBe(
+        'internal:guidelines/scripts/check-rust-gate.mjs',
+      );
+      expect(defaults['guidelines/rust-lint-format-rules.md']).toBe(
+        'internal:guidelines/rust-lint-format-rules.md',
+      );
+    });
   });
 
   describe('DocSync.sync', () => {
@@ -95,6 +124,30 @@ describe('doc-sync', () => {
       const result = await sync.sync();
 
       expect(result.removed).toContain('old-doc.md');
+    });
+
+    it('syncs and prunes bundled guidelines/scripts/*.mjs helpers cleanly', async () => {
+      await mkdir(join(tempDir, '.tbd', 'docs', 'guidelines', 'scripts'), { recursive: true });
+      await writeFile(
+        join(tempDir, '.tbd', 'docs', 'guidelines', 'scripts', 'stale-helper.mjs'),
+        '// stale\n',
+      );
+
+      const sync = new DocSync(tempDir, {
+        'guidelines/scripts/check-rust-gate.mjs': 'internal:guidelines/scripts/check-rust-gate.mjs',
+      });
+      const result = await sync.sync();
+
+      expect(result.success).toBe(true);
+      expect(result.errors).toEqual([]);
+      expect(result.added).toContain('guidelines/scripts/check-rust-gate.mjs');
+      expect(result.removed).toContain('guidelines/scripts/stale-helper.mjs');
+
+      const synced = await readFile(
+        join(tempDir, '.tbd', 'docs', 'guidelines', 'scripts', 'check-rust-gate.mjs'),
+        'utf-8',
+      );
+      expect(synced).toContain('manifestDeclaresLintPolicy');
     });
 
     it('dry run does not modify files', async () => {
@@ -247,6 +300,9 @@ describe('doc-sync', () => {
       // shortcuts/standard/code-review-and-commit.md should exist
       const exists = await internalDocExists('shortcuts/standard/code-review-and-commit.md');
       expect(exists).toBe(true);
+
+      const scriptExists = await internalDocExists('guidelines/scripts/check-rust-gate.mjs');
+      expect(scriptExists).toBe(true);
     });
 
     it('returns false for non-existent docs', async () => {

@@ -1428,7 +1428,7 @@ export async function inspectCodexHooksSurface(cwd: string): Promise<ManagedArti
  * provider's lineup changes. Setup refreshes the generated files on the next
  * run, which is how an upgrade of tbd updates a project's definitions.
  */
-export const TIER_MODEL_SUGGESTIONS_AS_OF = '2026-12-06';
+export const TIER_MODEL_SUGGESTIONS_AS_OF = '2026-12-25';
 
 /** The provider-neutral tiers defined in `agent-model-tiers`. */
 export type AgentTier = 'strong' | 'moderate' | 'fast';
@@ -1484,7 +1484,7 @@ export const TIER_AGENT_DEFINITIONS: readonly TierAgentDefinition[] = [
  */
 export const TIER_MODELS: Record<TierAgentPlatform, Record<AgentTier, string>> = {
   claude: { strong: 'claude-opus-5-5', moderate: 'claude-opus-5-5', fast: 'claude-opus-5-5' },
-  codex: { strong: 'gpt-6-astra', moderate: 'gpt-6.1-sol', fast: 'gpt-6.1-sol' },
+  codex: { strong: 'gpt-6.2-astra', moderate: 'gpt-6.2-sol', fast: 'gpt-6.2-sol' },
 };
 
 /**

@@ -9,8 +9,13 @@
  * that the required cross-compilation targets are present before running Clippy. Local
  * mode reports unavailable targets as explicit skips; strict CI mode rejects any skip.
  *
- * This file remains dependency-free JavaScript because tbd copies it into Rust and
- * polyglot projects that may not compile TypeScript. It is checked as strictly typed
+ * `tbd setup` syncs this reference helper into `.tbd/docs/guidelines/scripts/`, which is
+ * gitignored. Copy and commit it into your repository (for example,
+ * `scripts/check-rust-gate.mjs`) so both local verification and clean CI checkouts run
+ * the exact same versioned script.
+ *
+ * This file remains dependency-free JavaScript because projects copy it into Rust and
+ * polyglot repositories that may not compile TypeScript. It is checked as strictly typed
  * JavaScript in the tbd repository. The narrow parser avoids making Commander.js a
  * runtime requirement for projects that use only this reference helper.
  *
@@ -19,12 +24,13 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
 /** @typedef {'local' | 'strict'} GateMode */
+/** @typedef {'lint-policy' | 'cross-targets' | 'plan-cross-targets'} GateCommand */
 
 /**
  * @typedef {object} CliOptions
@@ -53,12 +59,46 @@ import { fileURLToPath } from 'node:url';
  * @property {string[]} missing Required targets unavailable on this runner.
  */
 
+/**
+ * @typedef {{ type: 'bool', value: boolean }} TomlBool
+ * @typedef {{ type: 'table', entries: Array<{ path: string[], value: TomlValue }> }} TomlTable
+ * @typedef {{ type: 'other' }} TomlOther
+ * @typedef {TomlBool | TomlTable | TomlOther} TomlValue
+ */
+
 /** Exit statuses distinguish invalid invocation from a gate that ran and failed. */
 const EXIT_STATUS = Object.freeze({
   success: 0,
   operationalFailure: 1,
   usageError: 2,
 });
+
+/** Generous capture limit for `cargo metadata` on large workspaces (64 MiB). */
+const CAPTURE_MAX_BUFFER_BYTES = 64 * 1024 * 1024;
+
+/** Options permitted for each subcommand so misplaced flags fail fast instead of being ignored. */
+/** @type {Record<GateCommand, ReadonlySet<string>>} */
+const ALLOWED_OPTIONS = {
+  'lint-policy': new Set(['--manifest-path', '--metadata-file', '--help']),
+  'cross-targets': new Set([
+    '--manifest-path',
+    '--mode',
+    '--target',
+    '--all-features',
+    '--no-default-features',
+    '--features',
+    '--help',
+  ]),
+  'plan-cross-targets': new Set([
+    '--mode',
+    '--expected',
+    '--installed',
+    '--all-features',
+    '--no-default-features',
+    '--features',
+    '--help',
+  ]),
+};
 
 /** Invalid CLI input that should return the conventional usage-error status. */
 class UsageError extends Error {}
@@ -88,36 +128,57 @@ function errorMessage(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** @param {string} value */
-function splitCsv(value) {
-  return value
+/**
+ * Split a comma-separated option value and reject empty lists such as `,`.
+ *
+ * @param {string} value
+ * @param {string} option
+ */
+function splitCsv(value, option) {
+  const items = value
     .split(',')
     .map((item) => item.trim())
     .filter(Boolean);
+  if (items.length === 0) {
+    failUsage(`${option} requires at least one non-empty value`);
+  }
+  return items;
 }
 
 /**
- * Read the value following an option and reject a missing value at the parser boundary.
+ * Validate an option value from either `--flag=value` or `--flag value`.
  *
  * @param {string[]} args
  * @param {number} index
  * @param {string} option
+ * @param {string | undefined} inlineValue
+ * @returns {{ value: string, consumedNext: boolean }}
  */
-function nextOptionValue(args, index, option) {
+function nextOptionValue(args, index, option, inlineValue) {
+  if (inlineValue !== undefined) {
+    if (inlineValue.trim() === '') {
+      failUsage(`${option} requires a non-empty value`);
+    }
+    return { value: inlineValue, consumedNext: false };
+  }
   const value = args[index + 1];
-  if (value === undefined || value.startsWith('--')) {
+  if (value === undefined || value.trim() === '' || value.startsWith('--')) {
     failUsage(`${option} requires a value`);
   }
-  return value;
+  return { value, consumedNext: true };
 }
 
 /**
- * Parse the dependency-free command surface into one explicit option record.
+ * Parse the dependency-free command surface into one explicit option record,
+ * rejecting options that do not belong to the selected subcommand.
  *
+ * @param {GateCommand} command
  * @param {string[]} args Arguments after the subcommand.
  * @returns {CliOptions}
  */
-function parseOptions(args) {
+function parseOptions(command, args) {
+  const allowed = ALLOWED_OPTIONS[command];
+
   /** @type {CliOptions} */
   const options = {
     manifestPath: undefined,
@@ -132,47 +193,112 @@ function parseOptions(args) {
   };
 
   for (let index = 0; index < args.length; index += 1) {
-    const option = args[index];
-    if (option === undefined) {
+    const rawArg = args[index];
+    if (rawArg === undefined) {
       fail('argument traversal exceeded the parsed command line');
     }
 
+    let option = rawArg;
+    /** @type {string | undefined} */
+    let inlineValue;
+    if (rawArg.startsWith('--')) {
+      const equalsIndex = rawArg.indexOf('=');
+      if (equalsIndex !== -1) {
+        option = rawArg.slice(0, equalsIndex);
+        inlineValue = rawArg.slice(equalsIndex + 1);
+      }
+    }
+
+    if (!allowed.has(option)) {
+      if (
+        option === '--manifest-path' ||
+        option === '--metadata-file' ||
+        option === '--mode' ||
+        option === '--target' ||
+        option === '--expected' ||
+        option === '--installed' ||
+        option === '--all-features' ||
+        option === '--no-default-features' ||
+        option === '--features'
+      ) {
+        failUsage(`${option} is not valid for ${command}`);
+      }
+      failUsage(`unknown option: ${option}`);
+    }
+
     switch (option) {
-      case '--manifest-path':
-        options.manifestPath = nextOptionValue(args, index, option);
-        index += 1;
+      case '--manifest-path': {
+        const parsed = nextOptionValue(args, index, option, inlineValue);
+        options.manifestPath = parsed.value;
+        if (parsed.consumedNext) {
+          index += 1;
+        }
         break;
-      case '--metadata-file':
-        options.metadataFile = nextOptionValue(args, index, option);
-        index += 1;
+      }
+      case '--metadata-file': {
+        const parsed = nextOptionValue(args, index, option, inlineValue);
+        options.metadataFile = parsed.value;
+        if (parsed.consumedNext) {
+          index += 1;
+        }
         break;
-      case '--mode':
-        options.mode = nextOptionValue(args, index, option);
-        index += 1;
+      }
+      case '--mode': {
+        const parsed = nextOptionValue(args, index, option, inlineValue);
+        options.mode = parsed.value;
+        if (parsed.consumedNext) {
+          index += 1;
+        }
         break;
-      case '--target':
-        options.targets.push(nextOptionValue(args, index, option));
-        index += 1;
+      }
+      case '--target': {
+        const parsed = nextOptionValue(args, index, option, inlineValue);
+        options.targets.push(parsed.value.trim());
+        if (parsed.consumedNext) {
+          index += 1;
+        }
         break;
-      case '--expected':
-        options.targets.push(...splitCsv(nextOptionValue(args, index, option)));
-        index += 1;
+      }
+      case '--expected': {
+        const parsed = nextOptionValue(args, index, option, inlineValue);
+        options.targets.push(...splitCsv(parsed.value, option));
+        if (parsed.consumedNext) {
+          index += 1;
+        }
         break;
-      case '--installed':
-        options.installed = splitCsv(nextOptionValue(args, index, option));
-        index += 1;
+      }
+      case '--installed': {
+        const parsed = nextOptionValue(args, index, option, inlineValue);
+        options.installed = splitCsv(parsed.value, option);
+        if (parsed.consumedNext) {
+          index += 1;
+        }
         break;
+      }
       case '--all-features':
+        if (inlineValue !== undefined) {
+          failUsage(`${option} does not take a value`);
+        }
         options.allFeatures = true;
         break;
       case '--no-default-features':
+        if (inlineValue !== undefined) {
+          failUsage(`${option} does not take a value`);
+        }
         options.noDefaultFeatures = true;
         break;
-      case '--features':
-        options.features.push(...splitCsv(nextOptionValue(args, index, option)));
-        index += 1;
+      case '--features': {
+        const parsed = nextOptionValue(args, index, option, inlineValue);
+        options.features.push(...splitCsv(parsed.value, option));
+        if (parsed.consumedNext) {
+          index += 1;
+        }
         break;
+      }
       case '--help':
+        if (inlineValue !== undefined) {
+          failUsage(`${option} does not take a value`);
+        }
         options.help = true;
         break;
       default:
@@ -183,16 +309,17 @@ function parseOptions(args) {
 }
 
 /**
- * Run one required tool without a shell and preserve its stdout or failure diagnostics.
+ * Run one required tool without a shell and capture its stdout.
  *
  * @param {string} command Executable resolved by the caller's pinned toolchain.
  * @param {string[]} args Argument array passed without shell interpolation.
  * @param {string} cwd Working directory for the child process.
  */
-function run(command, args, cwd) {
+function runCapture(command, args, cwd) {
   const result = spawnSync(command, args, {
     cwd,
     encoding: 'utf8',
+    maxBuffer: CAPTURE_MAX_BUFFER_BYTES,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   if (result.error) {
@@ -206,6 +333,32 @@ function run(command, args, cwd) {
     fail(`${command} exited ${result.status}${detail ? `:\n${detail}` : ''}`);
   }
   return result.stdout;
+}
+
+/**
+ * Run one required tool without a shell and stream stdout/stderr live.
+ *
+ * Streaming avoids buffering large compiler/Clippy diagnostics in memory and preserves
+ * live progress output in CI logs.
+ *
+ * @param {string} command Executable resolved by the caller's pinned toolchain.
+ * @param {string[]} args Argument array passed without shell interpolation.
+ * @param {string} cwd Working directory for the child process.
+ */
+function runStreaming(command, args, cwd) {
+  const result = spawnSync(command, args, {
+    cwd,
+    stdio: ['ignore', 'inherit', 'inherit'],
+  });
+  if (result.error) {
+    fail(`${command} failed to start: ${result.error.message}`);
+  }
+  if (result.status === null) {
+    fail(`${command} terminated by ${result.signal ?? 'an unknown signal'}`);
+  }
+  if (result.status !== EXIT_STATUS.success) {
+    fail(`${command} exited ${result.status}`);
+  }
 }
 
 /** @param {unknown} value @returns {value is Record<string, unknown>} */
@@ -272,13 +425,17 @@ function parseCargoMetadata(content, source) {
  * @returns {CargoMetadata}
  */
 function loadMetadata(options) {
+  if (options.manifestPath !== undefined && options.metadataFile !== undefined) {
+    failUsage('--manifest-path cannot be combined with --metadata-file');
+  }
+
   if (options.metadataFile) {
     const metadataFile = resolve(options.metadataFile);
     return parseCargoMetadata(readFileSync(metadataFile, 'utf8'), metadataFile);
   }
 
   const manifestPath = resolve(options.manifestPath ?? 'Cargo.toml');
-  const stdout = run(
+  const stdout = runCapture(
     'cargo',
     ['metadata', '--locked', '--format-version=1', '--no-deps', '--manifest-path', manifestPath],
     dirname(manifestPath),
@@ -286,13 +443,457 @@ function loadMetadata(options) {
   return parseCargoMetadata(stdout, 'cargo metadata');
 }
 
-/** @param {string} content */
-function manifestDeclaresLintPolicy(content) {
-  return /^\s*\[lints(?:\.[^\]]+)?\]\s*(?:#.*)?$/m.test(content);
+/**
+ * Minimal dependency-free TOML v1.0 scanner used to inspect `[lints]` declarations
+ * accurately without false positives from comments or strings.
+ */
+class TomlScanner {
+  /** @param {string} content */
+  constructor(content) {
+    this.input = content.startsWith('\uFEFF') ? content.slice(1) : content;
+    this.pos = 0;
+    this.len = this.input.length;
+  }
+
+  /** @param {string} prefix */
+  peek(prefix) {
+    return this.input.startsWith(prefix, this.pos);
+  }
+
+  skipHorizontalWhitespace() {
+    while (this.pos < this.len) {
+      const ch = this.input[this.pos];
+      if (ch === ' ' || ch === '\t') {
+        this.pos += 1;
+      } else {
+        break;
+      }
+    }
+  }
+
+  skipWhitespaceAndComments() {
+    while (this.pos < this.len) {
+      const ch = this.input[this.pos];
+      if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
+        this.pos += 1;
+      } else if (ch === '#') {
+        this.skipToNextLine();
+      } else {
+        break;
+      }
+    }
+  }
+
+  skipToNextLine() {
+    while (this.pos < this.len) {
+      const ch = this.input[this.pos];
+      this.pos += 1;
+      if (ch === '\n') {
+        break;
+      }
+    }
+  }
+
+  /** @returns {string} */
+  readBasicString() {
+    if (this.peek('"""')) {
+      this.pos += 3;
+      if (this.peek('\r\n')) {
+        this.pos += 2;
+      } else if (this.peek('\n')) {
+        this.pos += 1;
+      }
+      let out = '';
+      while (this.pos < this.len) {
+        const ch = this.input[this.pos];
+        if (ch === '\\') {
+          this.pos += 1;
+          if (this.pos < this.len) {
+            const next = this.input[this.pos];
+            if (next === ' ' || next === '\t' || next === '\r' || next === '\n') {
+              // Line-ending backslash trims whitespace and newlines until next non-whitespace.
+              while (this.pos < this.len) {
+                const ws = this.input[this.pos];
+                if (ws === ' ' || ws === '\t' || ws === '\r' || ws === '\n') {
+                  this.pos += 1;
+                } else {
+                  break;
+                }
+              }
+            } else {
+              out += this.decodeEscape(next);
+              this.pos += 1;
+            }
+          }
+        } else if (this.peek('"""')) {
+          let quotes = 0;
+          while (this.pos + quotes < this.len && this.input[this.pos + quotes] === '"') {
+            quotes += 1;
+          }
+          const extra = Math.min(quotes - 3, 2);
+          out += '"'.repeat(extra);
+          this.pos += extra + 3;
+          return out;
+        } else {
+          out += ch ?? '';
+          this.pos += 1;
+        }
+      }
+      return out;
+    }
+
+    // Single-line basic string.
+    this.pos += 1;
+    let out = '';
+    while (this.pos < this.len) {
+      const ch = this.input[this.pos];
+      if (ch === '\\') {
+        this.pos += 1;
+        if (this.pos < this.len) {
+          out += this.decodeEscape(this.input[this.pos]);
+          this.pos += 1;
+        }
+      } else if (ch === '"') {
+        this.pos += 1;
+        return out;
+      } else if (ch === '\n') {
+        return out;
+      } else {
+        out += ch ?? '';
+        this.pos += 1;
+      }
+    }
+    return out;
+  }
+
+  /** @param {string | undefined} ch */
+  decodeEscape(ch) {
+    switch (ch) {
+      case 'b':
+        return '\b';
+      case 't':
+        return '\t';
+      case 'n':
+        return '\n';
+      case 'f':
+        return '\f';
+      case 'r':
+        return '\r';
+      case '"':
+        return '"';
+      case '\\':
+        return '\\';
+      default:
+        return ch ?? '';
+    }
+  }
+
+  /** @returns {string} */
+  readLiteralString() {
+    if (this.peek("'''")) {
+      this.pos += 3;
+      if (this.peek('\r\n')) {
+        this.pos += 2;
+      } else if (this.peek('\n')) {
+        this.pos += 1;
+      }
+      let out = '';
+      while (this.pos < this.len) {
+        if (this.peek("'''")) {
+          let quotes = 0;
+          while (this.pos + quotes < this.len && this.input[this.pos + quotes] === "'") {
+            quotes += 1;
+          }
+          const extra = Math.min(quotes - 3, 2);
+          out += "'".repeat(extra);
+          this.pos += extra + 3;
+          return out;
+        }
+        out += this.input.charAt(this.pos);
+        this.pos += 1;
+      }
+      return out;
+    }
+
+    // Single-line literal string.
+    this.pos += 1;
+    let out = '';
+    while (this.pos < this.len) {
+      const ch = this.input[this.pos];
+      if (ch === "'") {
+        this.pos += 1;
+        return out;
+      }
+      if (ch === '\n') {
+        return out;
+      }
+      out += ch ?? '';
+      this.pos += 1;
+    }
+    return out;
+  }
+
+  /** @returns {string | null} */
+  readKeySegment() {
+    this.skipHorizontalWhitespace();
+    if (this.pos >= this.len) {
+      return null;
+    }
+    const ch = this.input[this.pos];
+    if (ch === '"') {
+      if (this.peek('"""')) {
+        return null;
+      }
+      return this.readBasicString();
+    }
+    if (ch === "'") {
+      if (this.peek("'''")) {
+        return null;
+      }
+      return this.readLiteralString();
+    }
+    const start = this.pos;
+    while (this.pos < this.len) {
+      const c = this.input[this.pos];
+      if (
+        c !== undefined &&
+        ((c >= 'A' && c <= 'Z') ||
+          (c >= 'a' && c <= 'z') ||
+          (c >= '0' && c <= '9') ||
+          c === '_' ||
+          c === '-')
+      ) {
+        this.pos += 1;
+      } else {
+        break;
+      }
+    }
+    return this.pos > start ? this.input.slice(start, this.pos) : null;
+  }
+
+  /** @returns {string[] | null} */
+  readDottedKey() {
+    const first = this.readKeySegment();
+    if (first === null) {
+      return null;
+    }
+    const segments = [first];
+    while (this.pos < this.len) {
+      this.skipHorizontalWhitespace();
+      if (this.input[this.pos] !== '.') {
+        break;
+      }
+      this.pos += 1;
+      const next = this.readKeySegment();
+      if (next === null) {
+        return null;
+      }
+      segments.push(next);
+    }
+    return segments;
+  }
+
+  /** @returns {TomlValue} */
+  readValue() {
+    this.skipHorizontalWhitespace();
+    if (this.pos >= this.len) {
+      return { type: 'other' };
+    }
+    const ch = this.input[this.pos];
+    if (ch === '"') {
+      this.readBasicString();
+      return { type: 'other' };
+    }
+    if (ch === "'") {
+      this.readLiteralString();
+      return { type: 'other' };
+    }
+    if (ch === '[') {
+      this.skipArray();
+      return { type: 'other' };
+    }
+    if (ch === '{') {
+      return this.readInlineTable();
+    }
+    const start = this.pos;
+    while (this.pos < this.len) {
+      const c = this.input[this.pos];
+      if (
+        c === ' ' ||
+        c === '\t' ||
+        c === '\r' ||
+        c === '\n' ||
+        c === '#' ||
+        c === ',' ||
+        c === '}' ||
+        c === ']'
+      ) {
+        break;
+      }
+      this.pos += 1;
+    }
+    const raw = this.input.slice(start, this.pos);
+    if (raw === 'true') {
+      return { type: 'bool', value: true };
+    }
+    if (raw === 'false') {
+      return { type: 'bool', value: false };
+    }
+    return { type: 'other' };
+  }
+
+  skipArray() {
+    this.pos += 1;
+    while (this.pos < this.len) {
+      this.skipWhitespaceAndComments();
+      if (this.pos >= this.len) {
+        return;
+      }
+      const ch = this.input[this.pos];
+      if (ch === ']') {
+        this.pos += 1;
+        return;
+      }
+      if (ch === ',') {
+        this.pos += 1;
+        continue;
+      }
+      const before = this.pos;
+      this.readValue();
+      if (this.pos === before) {
+        this.pos += 1;
+      }
+    }
+  }
+
+  /** @returns {TomlTable} */
+  readInlineTable() {
+    this.pos += 1;
+    /** @type {Array<{ path: string[], value: TomlValue }>} */
+    const entries = [];
+    while (this.pos < this.len) {
+      this.skipWhitespaceAndComments();
+      if (this.pos >= this.len) {
+        break;
+      }
+      const ch = this.input[this.pos];
+      if (ch === '}') {
+        this.pos += 1;
+        break;
+      }
+      if (ch === ',') {
+        this.pos += 1;
+        continue;
+      }
+      const before = this.pos;
+      const key = this.readDottedKey();
+      this.skipHorizontalWhitespace();
+      if (key && this.input[this.pos] === '=') {
+        this.pos += 1;
+        const value = this.readValue();
+        entries.push({ path: key, value });
+      } else if (this.pos === before) {
+        this.pos += 1;
+      }
+    }
+    return { type: 'table', entries };
+  }
 }
 
 /**
- * Return each workspace manifest that lacks a `[lints]` or `[lints.*]` table.
+ * Return true when a key-value entry under `lints` declares at least one active policy.
+ *
+ * Accepts `[lints] workspace = true`, `[lints.<tool>]` tables with at least one lint key,
+ * `lints.workspace = true`, `lints = { workspace = true }`, and inline tool tables with
+ * keys. Rejects empty `[lints]`, empty `[lints.<tool>]`, and `workspace = false`.
+ *
+ * @param {string[]} subPath Path segments below `lints`.
+ * @param {TomlValue} value Parsed TOML value.
+ * @returns {boolean}
+ */
+function hasActiveLintEntry(subPath, value) {
+  if (subPath.length === 0) {
+    return (
+      value.type === 'table' &&
+      value.entries.some((entry) => hasActiveLintEntry(entry.path, entry.value))
+    );
+  }
+  if (subPath[0] === 'workspace') {
+    return subPath.length === 1 && value.type === 'bool' && value.value;
+  }
+  if (subPath.length === 1) {
+    return (
+      value.type === 'table' &&
+      value.entries.some((entry) => hasActiveLintEntry([...subPath, ...entry.path], entry.value))
+    );
+  }
+  if (value.type === 'table') {
+    return value.entries.length > 0;
+  }
+  return true;
+}
+
+/** @param {string} content */
+function manifestDeclaresLintPolicy(content) {
+  const scanner = new TomlScanner(content);
+  /** @type {string[]} */
+  let currentTable = [];
+  let currentIsArrayTable = false;
+
+  while (scanner.pos < scanner.len) {
+    scanner.skipWhitespaceAndComments();
+    if (scanner.pos >= scanner.len) {
+      break;
+    }
+
+    const before = scanner.pos;
+    if (scanner.peek('[[')) {
+      scanner.pos += 2;
+      const key = scanner.readDottedKey();
+      scanner.skipHorizontalWhitespace();
+      if (key && scanner.peek(']]')) {
+        scanner.pos += 2;
+        currentTable = key;
+        currentIsArrayTable = true;
+      }
+      scanner.skipToNextLine();
+      continue;
+    }
+
+    if (scanner.peek('[')) {
+      scanner.pos += 1;
+      const key = scanner.readDottedKey();
+      scanner.skipHorizontalWhitespace();
+      if (key && scanner.peek(']')) {
+        scanner.pos += 1;
+        currentTable = key;
+        currentIsArrayTable = false;
+      }
+      scanner.skipToNextLine();
+      continue;
+    }
+
+    const key = scanner.readDottedKey();
+    scanner.skipHorizontalWhitespace();
+    if (key && scanner.peek('=')) {
+      scanner.pos += 1;
+      const value = scanner.readValue();
+      if (!currentIsArrayTable) {
+        const fullPath = [...currentTable, ...key];
+        if (fullPath[0] === 'lints' && hasActiveLintEntry(fullPath.slice(1), value)) {
+          return true;
+        }
+      }
+    } else if (scanner.pos === before) {
+      scanner.skipToNextLine();
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Return each workspace manifest that lacks a `[lints]` or `[lints.*]` policy.
  *
  * An empty workspace is rejected here because an empty result must not make this gate
  * indistinguishable from a fully checked workspace.
@@ -382,9 +983,16 @@ function checkLintPolicy(options) {
   console.log('Rust lint policy: every workspace member declares [lints]');
 }
 
-/** Return rustup's installed target set; command failures remain gate failures. */
-function installedRustTargets() {
-  return run('rustup', ['target', 'list', '--installed'], process.cwd())
+/**
+ * Return rustup's installed target set for the toolchain active at `cwd`.
+ *
+ * Running rustup inside the manifest directory ensures `rust-toolchain.toml` overrides
+ * in that repository control which toolchain's installed targets are inspected.
+ *
+ * @param {string} cwd Working directory containing the target Cargo manifest.
+ */
+function installedRustTargets(cwd) {
+  return runCapture('rustup', ['target', 'list', '--installed'], cwd)
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean);
@@ -412,7 +1020,9 @@ function printTargetPlan(plan) {
  */
 function checkCrossTargets(options, execute) {
   const mode = options.mode ?? 'strict';
-  const installed = options.installed ?? installedRustTargets();
+  const manifestPath = resolve(options.manifestPath ?? 'Cargo.toml');
+  const manifestDir = dirname(manifestPath);
+  const installed = execute ? installedRustTargets(manifestDir) : (options.installed ?? []);
   const plan = planCrossTargets(options.targets, installed, mode);
   const featureArgs = cargoFeatureArgs(options);
   printTargetPlan(plan);
@@ -425,9 +1035,8 @@ function checkCrossTargets(options, execute) {
     return;
   }
 
-  const manifestPath = resolve(options.manifestPath ?? 'Cargo.toml');
   for (const target of plan.selected) {
-    run(
+    runStreaming(
       'cargo',
       [
         'clippy',
@@ -443,7 +1052,7 @@ function checkCrossTargets(options, execute) {
         '-D',
         'warnings',
       ],
-      dirname(manifestPath),
+      manifestDir,
     );
   }
 }
@@ -451,29 +1060,32 @@ function checkCrossTargets(options, execute) {
 /** Complete command and option help for this standalone gate helper. */
 function usage() {
   return `Usage:
-  check-rust-gate.mjs lint-policy [--manifest-path <Cargo.toml>]
-    [--metadata-file <cargo-metadata.json>]
+  check-rust-gate.mjs lint-policy [--manifest-path <Cargo.toml> | --metadata-file <cargo-metadata.json>]
   check-rust-gate.mjs cross-targets --mode strict|local --target <triple> [...]
+    [--manifest-path <Cargo.toml>]
     [--all-features | [--no-default-features] [--features <csv>]]
   check-rust-gate.mjs plan-cross-targets --mode strict|local
     --expected <csv> --installed <csv>
+    [--all-features | [--no-default-features] [--features <csv>]]
 
 Commands:
-  lint-policy        Fail unless every workspace member declares a [lints] policy.
-  cross-targets      Plan targets, then run Clippy once for every selected target.
-  plan-cross-targets Print the target plan without invoking Cargo; intended for tests.
+  lint-policy        Fail unless every workspace member declares an active [lints] policy.
+  cross-targets      Plan targets via rustup, then run Clippy once for every selected target.
+  plan-cross-targets Print the target plan without invoking Cargo or rustup; intended for tests.
 
 Options:
   --mode <mode>           strict rejects missing targets; local reports explicit skips.
-  --target <triple>       Add one required target from the project's support contract.
-  --expected <csv>        Add required targets to the planning-only command.
-  --installed <csv>       Supply installed targets to the planning-only command.
+  --target <triple>       Add one required target to cross-targets.
+  --expected <csv>        Add required targets to plan-cross-targets.
+  --installed <csv>       Supply installed targets to plan-cross-targets.
   --manifest-path <path>  Select the Cargo manifest; defaults to ./Cargo.toml.
   --metadata-file <path>  Read saved Cargo metadata instead of invoking Cargo.
   --all-features          Run the supported all-feature combination.
   --no-default-features   Disable Cargo's default features for this combination.
   --features <csv>        Enable the named feature combination.
   --help                  Print this help and exit successfully.
+
+Options that accept a value may be passed as either \`--flag value\` or \`--flag=value\`.
 
 Exit status:
   0  The requested plan or gate completed successfully.
@@ -495,7 +1107,15 @@ function main(args) {
     return;
   }
 
-  const options = parseOptions(optionArgs);
+  if (
+    command !== 'lint-policy' &&
+    command !== 'cross-targets' &&
+    command !== 'plan-cross-targets'
+  ) {
+    failUsage(`unknown command: ${command}\n\n${usage()}`);
+  }
+
+  const options = parseOptions(command, optionArgs);
   if (options.help) {
     console.log(usage());
     return;
@@ -514,15 +1134,27 @@ function main(args) {
       }
       checkCrossTargets(options, false);
       break;
-    default:
-      failUsage(`unknown command: ${command}\n\n${usage()}`);
+  }
+}
+
+/**
+ * Resolve symlinks when comparing the entry script path so invoking the gate through a
+ * symlinked workspace or binary path still executes `main()`.
+ *
+ * @param {string} path
+ */
+function canonicalPath(path) {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
   }
 }
 
 export { cargoFeatureArgs, manifestDeclaresLintPolicy, missingLintPolicies, planCrossTargets };
 
 const entryPath = process.argv[1];
-if (entryPath && resolve(entryPath) === resolve(fileURLToPath(import.meta.url))) {
+if (entryPath && canonicalPath(entryPath) === canonicalPath(fileURLToPath(import.meta.url))) {
   try {
     main(process.argv.slice(2));
   } catch (error) {
