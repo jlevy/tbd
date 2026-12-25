@@ -5,7 +5,7 @@ title: Comprehensive late-2026 refresh of bundled engineering guidelines
 kind: epic
 status: in_progress
 priority: 1
-version: 16
+version: 17
 spec_path: docs/project/reviews/review-2026-12-25-engineering-guidelines-correctness-review.md
 delegate: antigravity-1c6dfd17@spud10.local
 labels: []
@@ -24,10 +24,11 @@ child_order_hints:
   - is-01mapqxw69wja4hym5wv55qse7
   - is-01mapqxxjxwwtjaws3wavarv0m
   - is-01mapqxytb3hp0kkz01xxgk7jg
+  - is-01maqce2hs2mnn2k312x6asxp2
 hold: null
 hold_until: null
 created_at: 2026-12-25T00:48:29.402Z
-updated_at: 2026-12-25T19:15:34.876Z
+updated_at: 2026-12-25T19:56:49.589Z
 started_at: 2026-12-25T00:52:02.951Z
 ---
 Full correctness, security, currency, and cross-consistency refresh of all 48 bundled engineering guidelines and scripts/check-rust-gate.mjs based on docs/project/reviews/review-2026-12-25-engineering-guidelines-correctness-review.md (16 deduplicated Blockers, 44 High, 26 Medium groups, Low polish).
