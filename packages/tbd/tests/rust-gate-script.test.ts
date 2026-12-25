@@ -16,7 +16,6 @@ import { basename, delimiter, dirname, join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { manifestDeclaresLintPolicy } from '../docs/guidelines/scripts/check-rust-gate.mjs';
 import { subprocessTestTimeout } from './test-helpers.js';
 
 const SCRIPT = join(
@@ -118,7 +117,7 @@ describe('check-rust-gate guideline script', { timeout: subprocessTestTimeout() 
 
   it('executes main() when invoked through a symlink instead of silently exiting 0', async () => {
     const symlinkPath = join(root, 'check-rust-gate-link.mjs');
-    await symlink(SCRIPT, symlinkPath);
+    await symlink(SCRIPT, symlinkPath, 'file');
 
     const help = run(['--help'], process.env, symlinkPath);
     expect(help.status).toBe(0);
@@ -213,57 +212,95 @@ describe('check-rust-gate guideline script', { timeout: subprocessTestTimeout() 
   });
 
   describe('manifestDeclaresLintPolicy TOML scanning', () => {
-    it.each([
-      ['[lints] workspace = true', '[package]\nname = "a"\n[lints]\nworkspace = true\n'],
-      ['[lints.rust] with key', '[package]\nname = "a"\n[lints.rust]\nwarnings = "deny"\n'],
-      [
-        '[lints.clippy] inline table value',
-        '[lints.clippy]\npedantic = { level = "deny", priority = -1 }\n',
-      ],
-      ['dotted lints.workspace = true', 'lints.workspace = true\n'],
-      ['inline lints = { workspace = true }', 'lints = { workspace = true }\n'],
-      ['inline lints tool table with keys', 'lints = { rust = { warnings = "deny" } }\n'],
-      ['spaced and quoted header', '[ lints . "clippy" ]\nunwrap_used = "deny"\n'],
-      ['single-quoted header and key', '[\'lints\']\n"workspace" = true\n'],
-      ['dotted key inside [lints]', '[lints]\nrust.warnings = "deny"\n'],
-      ['UTF-8 BOM before [lints]', '\uFEFF[lints]\nworkspace = true\n'],
-    ])('accepts valid lint policy: %s', (_label, content) => {
-      expect(manifestDeclaresLintPolicy(content)).toBe(true);
+    // Evaluate check-rust-gate.mjs in native Node ESM rather than importing `.mjs`
+    // directly into Vitest, which resolves `.mjs` with shebangs inconsistently on Windows.
+    function evaluateCases(cases: readonly (readonly [string, string])[]): boolean[] {
+      const result = spawnSync(
+        process.execPath,
+        [
+          '--input-type=module',
+          '-e',
+          `
+import { pathToFileURL } from 'node:url';
+const { manifestDeclaresLintPolicy } = await import(pathToFileURL(process.env.RUST_GATE_SCRIPT).href);
+const inputs = JSON.parse(process.env.RUST_GATE_CASES);
+process.stdout.write(JSON.stringify(inputs.map((content) => manifestDeclaresLintPolicy(content))));
+          `,
+        ],
+        {
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            RUST_GATE_SCRIPT: SCRIPT,
+            RUST_GATE_CASES: JSON.stringify(cases.map(([, content]) => content)),
+          },
+        },
+      );
+      expect(result.status, result.stderr).toBe(0);
+      return JSON.parse(result.stdout) as boolean[];
+    }
+
+    it('accepts every valid lint policy form', () => {
+      const cases = [
+        ['[lints] workspace = true', '[package]\nname = "a"\n[lints]\nworkspace = true\n'],
+        ['[lints.rust] with key', '[package]\nname = "a"\n[lints.rust]\nwarnings = "deny"\n'],
+        [
+          '[lints.clippy] inline table value',
+          '[lints.clippy]\npedantic = { level = "deny", priority = -1 }\n',
+        ],
+        ['dotted lints.workspace = true', 'lints.workspace = true\n'],
+        ['inline lints = { workspace = true }', 'lints = { workspace = true }\n'],
+        ['inline lints tool table with keys', 'lints = { rust = { warnings = "deny" } }\n'],
+        ['spaced and quoted header', '[ lints . "clippy" ]\nunwrap_used = "deny"\n'],
+        ['single-quoted header and key', '[\'lints\']\n"workspace" = true\n'],
+        ['dotted key inside [lints]', '[lints]\nrust.warnings = "deny"\n'],
+        ['UTF-8 BOM before [lints]', '\uFEFF[lints]\nworkspace = true\n'],
+      ] as const;
+
+      const results = evaluateCases(cases);
+      cases.forEach(([label], index) => {
+        expect(results[index], label).toBe(true);
+      });
     });
 
-    it.each([
-      ['no lints section', '[package]\nname = "a"\n'],
-      ['empty [lints] at EOF', '[package]\nname = "a"\n[lints]\n'],
-      [
-        'empty [lints] before next table',
-        '[package]\nname = "a"\n[lints]\n# comment only\n[dependencies]\nserde = "1"\n',
-      ],
-      ['[lints] workspace = false', '[lints]\nworkspace = false\n'],
-      ['dotted lints.workspace = false', 'lints.workspace = false\n'],
-      ['empty inline lints = {}', 'lints = {}\n'],
-      ['inline lints = { workspace = false }', 'lints = { workspace = false }\n'],
-      ['empty inline tool table', 'lints = { rust = {} }\n'],
-      ['empty [lints.rust]', '[lints.rust]\n# nothing here\n'],
-      [
-        'workspace root [workspace.lints] does not opt package in',
-        '[workspace.lints.rust]\nwarnings = "deny"\n',
-      ],
-      ['[package.metadata.lints]', '[package.metadata.lints]\nworkspace = true\n'],
-      ['commented out [lints]', '# [lints]\n# workspace = true\n'],
-      [
-        'multiline basic string containing [lints]',
-        '[package]\ndescription = """\n[lints]\nworkspace = true\n"""\n',
-      ],
-      [
-        'multiline literal string containing [lints]',
-        "[package]\ndescription = '''\n[lints]\nworkspace = true\n'''\n",
-      ],
-      [
-        'escaped quotes inside multiline basic string',
-        '[package]\ndescription = """hello \\"""\n[lints]\nworkspace = true\n"""\n',
-      ],
-    ])('rejects missing, empty, false, or decoy lint policy: %s', (_label, content) => {
-      expect(manifestDeclaresLintPolicy(content)).toBe(false);
+    it('rejects missing, empty, false, or decoy lint policy forms', () => {
+      const cases = [
+        ['no lints section', '[package]\nname = "a"\n'],
+        ['empty [lints] at EOF', '[package]\nname = "a"\n[lints]\n'],
+        [
+          'empty [lints] before next table',
+          '[package]\nname = "a"\n[lints]\n# comment only\n[dependencies]\nserde = "1"\n',
+        ],
+        ['[lints] workspace = false', '[lints]\nworkspace = false\n'],
+        ['dotted lints.workspace = false', 'lints.workspace = false\n'],
+        ['empty inline lints = {}', 'lints = {}\n'],
+        ['inline lints = { workspace = false }', 'lints = { workspace = false }\n'],
+        ['empty inline tool table', 'lints = { rust = {} }\n'],
+        ['empty [lints.rust]', '[lints.rust]\n# nothing here\n'],
+        [
+          'workspace root [workspace.lints] does not opt package in',
+          '[workspace.lints.rust]\nwarnings = "deny"\n',
+        ],
+        ['[package.metadata.lints]', '[package.metadata.lints]\nworkspace = true\n'],
+        ['commented out [lints]', '# [lints]\n# workspace = true\n'],
+        [
+          'multiline basic string containing [lints]',
+          '[package]\ndescription = """\n[lints]\nworkspace = true\n"""\n',
+        ],
+        [
+          'multiline literal string containing [lints]',
+          "[package]\ndescription = '''\n[lints]\nworkspace = true\n'''\n",
+        ],
+        [
+          'escaped quotes inside multiline basic string',
+          '[package]\ndescription = """hello \\"""\n[lints]\nworkspace = true\n"""\n',
+        ],
+      ] as const;
+
+      const results = evaluateCases(cases);
+      cases.forEach(([label], index) => {
+        expect(results[index], label).toBe(false);
+      });
     });
   });
 
