@@ -70,6 +70,7 @@ describe('guidelineGroupFor', () => {
       'code-review-rules',
       'commit-conventions',
       'error-handling-rules',
+      'file-locking-and-concurrency-guidelines',
       'filesystem-rules',
       'general-coding-rules',
       'general-comment-rules',

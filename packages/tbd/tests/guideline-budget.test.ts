@@ -56,6 +56,7 @@ describe('always-load guideline budget', () => {
       'general-testing-rules',
       'general-tdd-guidelines',
       'ci-and-gates-rules',
+      'file-locking-and-concurrency-guidelines',
       'filesystem-rules',
       'release-engineering-rules',
       'code-review-rules',

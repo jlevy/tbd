@@ -58,6 +58,10 @@ Create a to-do list with the following items then perform all of them:
        visibility versus durability, failure injection at the commit point) and
        `backward-compatibility-rules` (the compatibility boundary for data written by
        released versions)
+     - File locking or multi-process filesystem coordination:
+       `file-locking-and-concurrency-guidelines` (lock-free layouts, portable `mkdir`
+       locks versus kernel locks by where the protected state lives and who can reach
+       it, portable-lock properties, dead-owner reclaim, and lease fencing)
      - Serialization or a persisted format: `golden-testing-guidelines`, and
        `typescript-yaml-handling-rules` for YAML
      - Ordering or sorting: `typescript-sorting-patterns`

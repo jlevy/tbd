@@ -16,6 +16,8 @@ This document owns what is specific to Rust: the types, the crates, and the enfo
 **Related**:
 
 - `filesystem-rules` (the behavior contract this implements)
+- `file-locking-and-concurrency-guidelines` (coordinating concurrent writers across
+  processes, hosts, and network filesystems)
 - `rust-lint-format-rules` (lint policy and the limits of method bans)
 - `rust-rules` (ownership, errors, and API design)
 - `rust-cli-rules` (destructive-command design)

@@ -455,7 +455,7 @@ Ask your agent to load a named document, or browse with `tbd shortcut --list`,
 
 <!-- BEGIN GENERATED guidelines (regenerate: pnpm --filter get-tbd generate:readme) -->
 
-**Available guidelines (48):**
+**Available guidelines (49):**
 
 | Group | Guideline | What it covers |
 | --- | --- | --- |
@@ -468,6 +468,7 @@ Ask your agent to load a named document, or browse with `tbd shortcut --list`,
 |  | [`code-review-rules`](packages/tbd/docs/guidelines/code-review-rules.md) | The language-neutral substance of a code review |
 |  | [`commit-conventions`](packages/tbd/docs/guidelines/commit-conventions.md) | Conventional Commits format with extensions for agentic workflows |
 |  | [`error-handling-rules`](packages/tbd/docs/guidelines/error-handling-rules.md) | Rules for handling errors, failures, and exceptional conditions |
+|  | [`file-locking-and-concurrency-guidelines`](packages/tbd/docs/guidelines/file-locking-and-concurrency-guidelines.md) | Language-neutral guidelines for coordinating concurrent writers across processes, hosts, and network filesystems |
 |  | [`filesystem-rules`](packages/tbd/docs/guidelines/filesystem-rules.md) | Language-neutral rules for code that reads directory trees or mutates files |
 |  | [`general-coding-rules`](packages/tbd/docs/guidelines/general-coding-rules.md) | Rules for constants, magic numbers, cryptographic hash checks, and general coding practices |
 |  | [`general-comment-rules`](packages/tbd/docs/guidelines/general-comment-rules.md) | Language-agnostic rules for writing clean, maintainable comments |

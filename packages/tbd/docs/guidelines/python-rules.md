@@ -9,7 +9,8 @@ examples:
 # Python Rules
 
 **Related**: `python-modern-guidelines` (uv and modern Python practices),
-`python-cli-patterns` (for CLI tools).
+`python-cli-patterns` (for CLI tools), `file-locking-and-concurrency-guidelines`
+(multi-process and shared-mount locking).
 
 These are general rules that *must* be followed on this project for Python code.
 
@@ -95,6 +96,11 @@ These are general rules that *must* be followed on this project for Python code.
   directly to the final path.
   See `python-modern-guidelines` for examples and `filesystem-rules` for the full
   decision boundary.
+
+- When processes must take turns on files at a user-chosen or possibly shared location,
+  use Strif’s `mkdir_lock` instead of `fcntl.flock`, `filelock.FileLock`, or
+  `portalocker`. See `python-modern-guidelines` for an example and
+  `file-locking-and-concurrency-guidelines` for when a kernel lock is still sound.
 
 ## Types and Type Annotations
 
