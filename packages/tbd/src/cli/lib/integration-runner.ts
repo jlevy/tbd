@@ -556,6 +556,20 @@ export async function runEnabledIntegrations(
         ]
       : undefined;
 
+    const bodyLimits = resolveIssueBodyLimits(config);
+    const validateBeadCandidate = (issue: Issue, existing: Issue | undefined): void => {
+      const bodyFieldsToCheck: { description?: string | null; notes?: string | null } = {};
+      if ((issue.description ?? null) !== (existing?.description ?? null)) {
+        bodyFieldsToCheck.description = issue.description;
+      }
+      if ((issue.notes ?? null) !== (existing?.notes ?? null)) {
+        bodyFieldsToCheck.notes = issue.notes;
+      }
+      const label = displayId(issue.id);
+      validateIssueBodyFields(bodyFieldsToCheck, bodyLimits, { label });
+      validateSerializedIssueSize(issue, { label });
+    };
+
     const report = await runSync({
       provider: entry.provider,
       adapter,
@@ -581,6 +595,9 @@ export async function runEnabledIntegrations(
       },
       callbacks: {
         readBead: (id) => readIssue(dataSyncDir, id),
+        validateBeadWrite: (candidate, existing) => {
+          validateBeadCandidate(candidate, existing);
+        },
         writeBead: async (issue) => {
           let existing: Issue | undefined;
           try {
@@ -590,16 +607,7 @@ export async function runEnabledIntegrations(
               throw error;
             }
           }
-          const bodyFieldsToCheck: { description?: string | null; notes?: string | null } = {};
-          if ((issue.description ?? null) !== (existing?.description ?? null)) {
-            bodyFieldsToCheck.description = issue.description;
-          }
-          if ((issue.notes ?? null) !== (existing?.notes ?? null)) {
-            bodyFieldsToCheck.notes = issue.notes;
-          }
-          const label = displayId(issue.id);
-          validateIssueBodyFields(bodyFieldsToCheck, resolveIssueBodyLimits(config), { label });
-          validateSerializedIssueSize(issue, { label });
+          validateBeadCandidate(issue, existing);
           await writeIssue(dataSyncDir, issue);
         },
         createBead: async (input) => {

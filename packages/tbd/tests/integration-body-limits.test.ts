@@ -13,6 +13,7 @@ import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { loadIdMapping } from '../src/file/id-mapping.js';
+import { listIntentFiles } from '../src/integrations/core/intents.js';
 import { LinearMockServer } from './helpers/linear-mock-server.js';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 });
@@ -20,7 +21,7 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 });
 const run = promisify(execFile);
 const BIN = fileURLToPath(new URL('../dist/bin.mjs', import.meta.url));
 
-describe('external tracker body limits (A1 and B3)', () => {
+describe('external tracker body limits (A1, B3, C1, and C4)', () => {
   let dir: string;
   let server: LinearMockServer;
 
@@ -236,5 +237,157 @@ describe('external tracker body limits (A1 and B3)', () => {
       description?: string;
     };
     expect(linked.description).toHaveLength(20_000);
+  });
+
+  it('preflights oversized inbound descriptions before provider writes or journaling in bidirectional sync (C1)', async () => {
+    expect((await tbd(['config', 'set', 'limits.max_body_bytes', '50000'])).code).toBe(0);
+    expect((await tbd(['config', 'set', 'limits.body_warn_bytes', '0'])).code).toBe(0);
+
+    // Import and settle a clean linked bead at P2 (Linear priority 3).
+    const linkedRemote = server.addIssue({
+      id: '11111111-1111-4111-8111-111111111106',
+      identifier: 'FIN-106',
+      title: 'Bidirectional preflight bead',
+      description: 'Initial small body',
+      priority: 3,
+      updatedAt: new Date(Date.now() + 420_000).toISOString(),
+    });
+    expect((await tbd(['integration', 'sync', '--pull', '--external', 'FIN-106'])).code).toBe(0);
+    // Settle the initial claim intent so the intent directory starts completely clean.
+    expect((await tbd(['integration', 'sync'])).code).toBe(0);
+
+    const listed = JSON.parse((await tbd(['list', '--all', '--json'])).stdout) as {
+      id: string;
+      title: string;
+    }[];
+    const bead = listed.find((i) => i.title === 'Bidirectional preflight bead');
+    expect(bead).toBeDefined();
+
+    // Create local outbound work (priority change + queued comment) AND an oversized remote description edit.
+    expect((await tbd(['update', bead!.id, '--priority', '1'])).code).toBe(0);
+    expect((await tbd(['integration', 'comment', bead!.id, 'Queued local comment'])).code).toBe(0);
+    linkedRemote.description = 'o'.repeat(60_000);
+    linkedRemote.updatedAt = new Date(Date.now() + 480_000).toISOString();
+
+    const commentsBefore = server.comments.filter((c) => c.issueId === linkedRemote.id).length;
+    const priorityBefore = linkedRemote.priority;
+
+    // Dry-run must report the failure and NOT claim it would push/pull the rejected pair.
+    const drySync = await tbd(['integration', 'sync', '--dry-run', '--json']);
+    const dryReports = JSON.parse(drySync.stdout) as {
+      pushed: string[];
+      pulled: string[];
+      commentsPushed: number;
+      failures: { beadId: string; error: string }[];
+    }[];
+    const dryReport = dryReports[0]!;
+    expect(dryReport.pushed).not.toContain(bead!.id);
+    expect(dryReport.pulled).not.toContain(bead!.id);
+    expect(dryReport.commentsPushed).toBe(0);
+    expect(
+      dryReport.failures.some(
+        (f) => f.beadId === bead!.id && f.error.includes('limits.max_body_bytes'),
+      ),
+    ).toBe(true);
+
+    // Real bidirectional sync must fail preflight cleanly: zero provider mutations,
+    // zero pushed comments, zero dirty intent files, and zero replayedOps on retry.
+    const realSync = await tbd(['integration', 'sync', '--json']);
+    const realReports = JSON.parse(realSync.stdout) as {
+      replayedOps: number;
+      pushed: string[];
+      pulled: string[];
+      commentsPushed: number;
+      failures: { beadId: string; error: string }[];
+    }[];
+    const realReport = realReports[0]!;
+    expect(realReport.pushed).not.toContain(bead!.id);
+    expect(realReport.pulled).not.toContain(bead!.id);
+    expect(realReport.commentsPushed).toBe(0);
+    expect(
+      realReport.failures.some(
+        (f) => f.beadId === bead!.id && f.error.includes('limits.max_body_bytes'),
+      ),
+    ).toBe(true);
+
+    // Provider state untouched (no priority push, no comment created).
+    expect(linkedRemote.priority).toBe(priorityBefore);
+    expect(server.comments.filter((c) => c.issueId === linkedRemote.id)).toHaveLength(
+      commentsBefore,
+    );
+
+    // Intent journal stays clean (no orphaned dirty intent files).
+    const syncDir = await dataSyncDir();
+    expect(await listIntentFiles(syncDir, 'linear')).toHaveLength(0);
+
+    // Local bead still holds original body; subsequent sync has zero replayedOps.
+    const stillOld = JSON.parse((await tbd(['show', bead!.id, '--json'])).stdout) as {
+      description?: string;
+    };
+    expect(stillOld.description).toBe('Initial small body');
+    const retrySync = await tbd(['integration', 'sync', '--json']);
+    const retryReports = JSON.parse(retrySync.stdout) as { replayedOps: number }[];
+    expect(retryReports[0]!.replayedOps).toBe(0);
+
+    // Clean up remote description so later tests start from a valid state.
+    linkedRemote.description = 'Initial small body';
+    linkedRemote.updatedAt = new Date(Date.now() + 540_000).toISOString();
+  });
+
+  it('allows tbd integration link --take remote on unchanged grandfathered description when another field differs (C4)', async () => {
+    expect((await tbd(['config', 'set', 'limits.max_body_bytes', '100000'])).code).toBe(0);
+    expect((await tbd(['config', 'set', 'limits.body_warn_bytes', '0'])).code).toBe(0);
+
+    const grandfatheredText = 'g'.repeat(70_000);
+    const bodyFile = join(dir, 'grandfathered-link.md');
+    await writeFile(bodyFile, grandfatheredText);
+
+    const beadSame = JSON.parse(
+      (await tbd(['create', 'Local grandfathered title', '--description-file', bodyFile, '--json']))
+        .stdout,
+    ) as { id: string };
+    const beadDiff = JSON.parse(
+      (
+        await tbd([
+          'create',
+          'Local grandfathered title 2',
+          '--description-file',
+          bodyFile,
+          '--json',
+        ])
+      ).stdout,
+    ) as { id: string };
+
+    // Lower cap below the 70 KB grandfathered description.
+    expect((await tbd(['config', 'set', 'limits.max_body_bytes', '50000'])).code).toBe(0);
+
+    // Remote 1 has IDENTICAL 70 KB description and different title -> --take remote must succeed.
+    server.addIssue({
+      id: '11111111-1111-4111-8111-111111111107',
+      identifier: 'FIN-107',
+      title: 'Remote adopted title',
+      description: grandfatheredText,
+      updatedAt: new Date(Date.now() + 600_000).toISOString(),
+    });
+    const linkSame = await tbd(['integration', 'link', beadSame.id, 'FIN-107', '--take', 'remote']);
+    expect(linkSame.code).toBe(0);
+    const afterSame = JSON.parse((await tbd(['show', beadSame.id, '--json'])).stdout) as {
+      title: string;
+      description?: string;
+    };
+    expect(afterSame.title).toBe('Remote adopted title');
+    expect(afterSame.description).toHaveLength(70_000);
+
+    // Remote 2 has a CHANGED 70 KB description -> --take remote must still fail with exit 2.
+    server.addIssue({
+      id: '11111111-1111-4111-8111-111111111108',
+      identifier: 'FIN-108',
+      title: 'Remote changed description',
+      description: 'h'.repeat(70_000),
+      updatedAt: new Date(Date.now() + 660_000).toISOString(),
+    });
+    const linkDiff = await tbd(['integration', 'link', beadDiff.id, 'FIN-108', '--take', 'remote']);
+    expect(linkDiff.code).toBe(2);
+    expect(linkDiff.stderr).toContain('limits.max_body_bytes');
   });
 });

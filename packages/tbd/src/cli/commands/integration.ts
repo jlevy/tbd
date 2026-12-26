@@ -748,11 +748,13 @@ class IntegrationLinkHandler extends BaseCommand {
         throw new CLIError(`Could not fetch ${externalRef} from ${provider}.`);
       }
 
+      const descriptionChanged =
+        descriptionHash(remote.description) !== descriptionHash(stored.description ?? null);
       const equal =
         remote.title === stored.title &&
         remote.status === stored.status &&
         remote.priority === stored.priority &&
-        descriptionHash(remote.description) === descriptionHash(stored.description ?? null);
+        !descriptionChanged;
 
       let stance: 'local' | 'remote' | undefined = take;
       if (!equal && !stance) {
@@ -771,7 +773,7 @@ class IntegrationLinkHandler extends BaseCommand {
       const displayId = formatDisplayId(internalId, context.mapping, config.display.id_prefix);
       let bodyWarnings: ReturnType<typeof validateIssueBodyFields> = [];
       if (!equal && stance === 'remote') {
-        if (remote.description != null) {
+        if (descriptionChanged && remote.description != null) {
           bodyWarnings = validateIssueBodyFields(
             { description: remote.description },
             resolveIssueBodyLimits(config),
@@ -783,7 +785,9 @@ class IntegrationLinkHandler extends BaseCommand {
           title: remote.title,
           status: remote.status,
           priority: remote.priority,
-          ...(remote.description != null ? { description: remote.description } : {}),
+          ...(descriptionChanged && remote.description != null
+            ? { description: remote.description }
+            : {}),
         };
       }
 

@@ -28,6 +28,7 @@ import { listIssues, readIssue, writeIssue } from '../src/file/storage.js';
 import { BoundedFileError } from '../src/file/bounded-file.js';
 import { writeAtticEntryFile } from '../src/file/attic-entry.js';
 import { initConfig, readConfig, writeConfig } from '../src/file/config.js';
+import { readBeadsImportFile } from '../src/cli/commands/import.js';
 import { CONFIG_FILE } from '../src/lib/paths.js';
 import { subprocessTestTimeout, TEST_ULIDS, testId } from './test-helpers.js';
 
@@ -326,6 +327,34 @@ describe('issue body limits (unit)', () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+
+  it('returns collected soft warnings from readBeadsImportFile so callers avoid duplicate validation (C2)', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'tbd-import-warnings-'));
+    try {
+      const jsonlPath = join(dir, 'beads.jsonl');
+      await writeFile(
+        jsonlPath,
+        `${JSON.stringify({
+          id: 'imp-w1',
+          title: 'Warned bead',
+          description: 'w'.repeat(70_000),
+          status: 'open',
+          priority: 2,
+          issue_type: 'task',
+        })}\n`,
+      );
+      const snapshot = await readBeadsImportFile(jsonlPath, 'f08', {
+        maxBodyBytes: 100_000,
+        bodyWarnBytes: 64_000,
+      });
+      expect(snapshot.issues).toHaveLength(1);
+      expect(snapshot.warnings).toHaveLength(1);
+      expect(snapshot.warnings[0]!.field).toBe('description');
+      expect(snapshot.warnings[0]!.message).toContain('imp-w1');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('issue body limits (CLI e2e)', { timeout: subprocessTestTimeout() }, () => {
@@ -615,6 +644,58 @@ describe('issue body limits (CLI e2e)', { timeout: subprocessTestTimeout() }, ()
     expect(stillUnchanged.notes).toBe('Short follow-up note');
   });
 
+  it('applies single-ID updates consistently across dry-run preflight and persistence (C3)', async () => {
+    await mkdir(join(repoDir, 'docs'), { recursive: true });
+    await writeFile(join(repoDir, 'docs', 'spec.md'), '# Spec\n');
+    const parent = JSON.parse(
+      requireOk(['create', 'Parent epic', '--spec', 'docs/spec.md', '--json']).stdout,
+    ) as { id: string; internalId: string };
+    const child = JSON.parse(
+      requireOk(['create', 'Child task', '--label', 'keep', '--label', 'drop', '--json']).stdout,
+    ) as { id: string; internalId: string };
+
+    // Self-parenting cycle is rejected on BOTH --dry-run and real run.
+    for (const extraArgs of [['--dry-run'], []]) {
+      const cycle = tbd(['update', child.id, '--parent', child.id, ...extraArgs]);
+      expect(cycle.status).toBe(2);
+    }
+
+    // Re-parenting inherits parent's spec_path, applies label add/remove, and closes cleanly.
+    requireOk([
+      'update',
+      child.id,
+      '--parent',
+      parent.id,
+      '--add-label',
+      'added',
+      '--remove-label',
+      'drop',
+      '--status',
+      'closed',
+    ]);
+    const closedChild = JSON.parse(requireOk(['show', child.id, '--json']).stdout) as {
+      parent_id?: string | null;
+      spec_path?: string | null;
+      labels: string[];
+      status: string;
+      closed_at?: string | null;
+    };
+    expect(closedChild.parent_id).toBe(parent.internalId);
+    expect(closedChild.spec_path).toBe('docs/spec.md');
+    expect(closedChild.labels).toEqual(['keep', 'added']);
+    expect(closedChild.status).toBe('closed');
+    expect(closedChild.closed_at).toBeTruthy();
+
+    // Moving back from closed to open clears closed_at via the shared applySingleUpdates path.
+    requireOk(['update', child.id, '--status', 'open']);
+    const reopenedChild = JSON.parse(requireOk(['show', child.id, '--json']).stdout) as {
+      status: string;
+      closed_at?: string | null;
+    };
+    expect(reopenedChild.status).toBe('open');
+    expect(reopenedChild.closed_at ?? null).toBeNull();
+  });
+
   it('preflights pause, resume, and reopen across full batches with dry-run parity and exit code 2', async () => {
     requireOk(['config', 'set', 'limits.max_body_bytes', '1000']);
     requireOk(['config', 'set', 'limits.body_warn_bytes', '500']);
@@ -847,6 +928,55 @@ describe('issue body limits (CLI e2e)', { timeout: subprocessTestTimeout() }, ()
         freshRepo,
       ).stdout.trim();
       expect(existsSync(join(commonDir, 'tbd', 'beads-import-pending.json'))).toBe(false);
+
+      // C2: --merge --dry-run must also preflight merged serialized size against existing beads
+      // (a 7.5 MiB row passing standalone validation that overflows 8 MiB when merged onto an
+      // existing bead with a ~950 KiB inline definition must fail exit 2 on BOTH --dry-run and real run).
+      const seedJsonl = join(freshRepo, 'seed.jsonl');
+      await writeFile(
+        seedJsonl,
+        `${JSON.stringify({
+          id: 'imp-m1',
+          title: 'Existing merge target',
+          description: 'initial',
+          status: 'open',
+          issue_type: 'task',
+        })}\n`,
+      );
+      requireOk(['import', seedJsonl], freshRepo);
+      const seededList = JSON.parse(requireOk(['list', '--json'], freshRepo).stdout) as {
+        id: string;
+        internalId: string;
+      }[];
+      const existingDataSyncDir = dataSyncDirOf(freshRepo);
+      const seededIssue = await readIssue(existingDataSyncDir, seededList[0]!.internalId);
+      await writeIssue(existingDataSyncDir, {
+        ...seededIssue,
+        definition: { source: 'inline', content: 'D'.repeat(950 * 1024) },
+      });
+
+      const mergeLabels = Array.from({ length: 1600 }, (_, i) => `ml-${i}-${'M'.repeat(1000)}`);
+      const mergeJsonl = join(freshRepo, 'merge-overflow.jsonl');
+      await writeFile(
+        mergeJsonl,
+        `${JSON.stringify({
+          id: 'imp-m1',
+          title: 'Merged >8 MiB row',
+          description: 'd'.repeat(MAX_CONFIGURABLE_BODY_BYTES),
+          notes: 'n'.repeat(MAX_CONFIGURABLE_BODY_BYTES),
+          labels: mergeLabels,
+          status: 'open',
+          issue_type: 'task',
+        })}\n`,
+      );
+      for (const extraArgs of [['--merge', '--dry-run'], ['--merge']]) {
+        const res = tbd(['import', mergeJsonl, ...extraArgs], freshRepo);
+        expect(res.status).toBe(2);
+        expect(res.stderr).toContain(`Serialized issue exceeds ${MAX_ISSUE_FILE_BYTES} bytes`);
+      }
+      const afterFailedMerge = await readIssue(existingDataSyncDir, seededList[0]!.internalId);
+      expect(afterFailedMerge.title).toBe('Existing merge target');
+      expect(afterFailedMerge.description).toBe('initial');
     } finally {
       await rm(freshRepo, { recursive: true, force: true });
     }

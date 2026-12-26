@@ -123,6 +123,7 @@ type BeadsIssue = z.infer<typeof BeadsIssueSchema>;
 interface BeadsExport {
   bytes: Buffer;
   issues: BeadsIssue[];
+  warnings: IssueBodyLimitWarning[];
 }
 
 /** Read one complete snapshot of the export before any import or setup writes. */
@@ -165,9 +166,9 @@ export async function readBeadsImportFile(
     }
   }
   validateBeadsKinds(issues, format);
-  validateBeadsBodies(issues, limits);
+  const warnings = validateBeadsBodies(issues, limits);
   validateBeadsSerializedSizes(issues);
-  return { bytes, issues };
+  return { bytes, issues, warnings };
 }
 
 function validateBeadsBodies(
@@ -210,6 +211,32 @@ function validateBeadsKinds(issues: BeadsIssue[], format: string): void {
       throw new ValidationError(`${bead.id}: ${kindFormatMessage(kind, format)}`);
     }
   }
+}
+
+function shouldSkipExistingImport(
+  beads: BeadsIssue,
+  existing: Issue,
+  merge: boolean | undefined,
+): boolean {
+  return (
+    merge !== true &&
+    beads.updated_at !== undefined &&
+    new Date(beads.updated_at) <= new Date(existing.updated_at)
+  );
+}
+
+function indexExistingByBeadsId(existingIssues: Issue[]): Map<string, Issue> {
+  const existingByBeadsId = new Map<string, Issue>();
+  for (const issue of existingIssues) {
+    const beadsExt = issue.extensions?.beads as { original_id?: string } | undefined;
+    if (beadsExt?.original_id) {
+      if (existingByBeadsId.has(beadsExt.original_id)) {
+        throw new ValidationError(`Multiple issues claim Beads ID ${beadsExt.original_id}`);
+      }
+      existingByBeadsId.set(beadsExt.original_id, issue);
+    }
+  }
+  return existingByBeadsId;
 }
 
 /**
@@ -437,7 +464,8 @@ class ImportHandler extends BaseCommand {
     if (file) {
       this.tbdRoot = await requireInit();
       if (this.ctx.dryRun) {
-        const { config, sharedPaths } = await previewDataSyncContext(this.tbdRoot);
+        const { config, sharedPaths, ready } = await previewDataSyncContext(this.tbdRoot);
+        this.dataSyncDir = ready ? sharedPaths.sharedDataSyncDir : '';
         await this.importFromFile(
           file,
           options,
@@ -728,21 +756,53 @@ class ImportHandler extends BaseCommand {
     sharedTbdDir: string,
     source?: BeadsExport,
   ): Promise<void> {
-    const beadsIssues = (source ?? (await readBeadsImportFile(filePath, format, limits))).issues;
+    const exportData = source ?? (await readBeadsImportFile(filePath, format, limits));
+    const beadsIssues = exportData.issues;
     if (beadsIssues.length === 0) {
       this.output.info('No valid issues found in file');
       return;
     }
 
-    // Preflight every kind, body limit, and whole-file serialized size before
-    // dry-run or changing the configured prefix, mappings, or any issue.
-    validateBeadsKinds(beadsIssues, format);
-    const preflightWarnings = validateBeadsBodies(beadsIssues, limits);
-    validateBeadsSerializedSizes(beadsIssues);
-    if (this.checkDryRun('Would import issues', { file: filePath })) {
-      emitIssueBodyWarnings(preflightWarnings, this.output);
-      this.output.info(`Would import ${beadsIssues.length} issues from ${filePath}`);
-      return;
+    // `readBeadsImportFile` already validates kinds, body limits, and standalone
+    // serialized sizes. Only re-run those checks when a caller supplied a pre-read
+    // snapshot (`source`), avoiding redundant full-batch serialization on plain imports.
+    let preflightWarnings: IssueBodyLimitWarning[];
+    if (source === undefined) {
+      preflightWarnings = exportData.warnings;
+    } else {
+      validateBeadsKinds(beadsIssues, format);
+      preflightWarnings = validateBeadsBodies(beadsIssues, limits);
+      validateBeadsSerializedSizes(beadsIssues);
+    }
+
+    if (this.ctx.dryRun) {
+      if (this.dataSyncDir) {
+        const existingIssues = await this.loadExistingIssues();
+        const existingByBeadsId = indexExistingByBeadsId(existingIssues);
+        const mergedCandidates = beadsIssues.filter((beads) => {
+          const existing = existingByBeadsId.get(beads.id);
+          return (
+            existing !== undefined && !shouldSkipExistingImport(beads, existing, options.merge)
+          );
+        });
+        if (mergedCandidates.length > 0) {
+          const previewMapping: BeadsTotbdMapping = Object.create(null) as BeadsTotbdMapping;
+          for (const beads of beadsIssues) {
+            previewMapping[beads.id] = existingByBeadsId.get(beads.id)?.id ?? generateInternalId();
+          }
+          for (const beads of mergedCandidates) {
+            const existing = existingByBeadsId.get(beads.id)!;
+            const converted = convertIssue(beads, existing.id, previewMapping);
+            const mergedIssue = mergeImportedIssue(existing, converted);
+            validateSerializedIssueSize(mergedIssue, { label: beads.id });
+          }
+        }
+      }
+      if (this.checkDryRun('Would import issues', { file: filePath })) {
+        emitIssueBodyWarnings(preflightWarnings, this.output);
+        this.output.info(`Would import ${beadsIssues.length} issues from ${filePath}`);
+        return;
+      }
     }
 
     // Refuse an incomplete destination graph before any prefix, mapping, or issue write.
@@ -753,16 +813,7 @@ class ImportHandler extends BaseCommand {
     const reservations = await loadBeadsReservations(reservationPath);
     const originalReservationCount = reservations.size;
     const existingIds = new Set(existingIssues.map((issue) => issue.id));
-    const existingByBeadsId = new Map<string, Issue>();
-    for (const issue of existingIssues) {
-      const beadsExt = issue.extensions?.beads as { original_id?: string } | undefined;
-      if (beadsExt?.original_id) {
-        if (existingByBeadsId.has(beadsExt.original_id)) {
-          throw new ValidationError(`Multiple issues claim Beads ID ${beadsExt.original_id}`);
-        }
-        existingByBeadsId.set(beadsExt.original_id, issue);
-      }
-    }
+    const existingByBeadsId = indexExistingByBeadsId(existingIssues);
 
     // Build beads-to-tbd mapping, preserving original short IDs
     // e.g., "tbd-100" preserves "100" as the short ID
@@ -814,15 +865,9 @@ class ImportHandler extends BaseCommand {
       const tbdId = beadsTotbd[beads.id]!;
       const existing = existingByBeadsId.get(beads.id);
 
-      if (existing && !options.merge) {
-        // Check if Beads is newer
-        if (
-          beads.updated_at !== undefined &&
-          new Date(beads.updated_at) <= new Date(existing.updated_at)
-        ) {
-          skipped++;
-          continue;
-        }
+      if (existing && shouldSkipExistingImport(beads, existing, options.merge)) {
+        skipped++;
+        continue;
       }
 
       const converted = convertIssue(beads, tbdId, beadsTotbd);

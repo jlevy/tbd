@@ -167,6 +167,158 @@ function validateReviewUpdate(
   }
 }
 
+interface ParsedUpdateFields {
+  title?: string;
+  status?: IssueStatusType;
+  kind?: IssueKindType;
+  priority?: PriorityType;
+  assignee?: string | null;
+  delegate?: string | null;
+  hold?: IssueHoldType | null;
+  review?: IssueReviewType | null;
+  description?: string | null;
+  notes?: string | null;
+  due_date?: string | null;
+  deferred_until?: string | null;
+  parent_id?: string | null;
+  spec_path?: string | null;
+  child_order_hints?: string[] | null;
+  addLabels?: string[];
+  removeLabels?: string[];
+  labels?: string[];
+  answer?: string | null;
+  definition?: unknown;
+}
+
+type SingleUpdateFields = Omit<ParsedUpdateFields, 'definition'>;
+
+/**
+ * Apply single-ID update fields and lifecycle transitions onto a shallow copy
+ * of `issue` so preflight validation and persistence always see the exact same
+ * candidate object.
+ */
+function applySingleUpdates(
+  issue: Issue,
+  previous: Issue,
+  params: {
+    updates: SingleUpdateFields;
+    definition: Issue['definition'];
+    leavesClosed: boolean;
+    actor: string;
+    explicitAnswer: string | undefined;
+    timestamp: string;
+    inheritedSpecPath?: string;
+  },
+): Issue {
+  const { updates, definition, leavesClosed, actor, explicitAnswer, timestamp, inheritedSpecPath } =
+    params;
+  const next: Issue = {
+    ...issue,
+    labels: [...issue.labels],
+  };
+
+  if (definition !== undefined) {
+    next.definition = definition;
+  }
+  if (updates.title !== undefined) {
+    next.title = updates.title;
+  }
+  if (updates.status !== undefined) {
+    next.status = updates.status;
+    if (leavesClosed) {
+      // As in `tbd reopen`: the terminal fields exist only while the work is
+      // terminal, and the write boundary rejects a resolution on open work.
+      next.closed_at = null;
+      next.close_reason = null;
+      next.resolution = null;
+      next.duplicate_of = null;
+    }
+    if (updates.status === 'closed') {
+      // As `tbd close` does: closed work records when it closed.
+      if (previous.status !== 'closed') {
+        next.closed_at = timestamp;
+      }
+      next.review = null;
+      if (next.hold !== undefined) {
+        next.hold = null;
+      }
+      if (next.hold_until !== undefined) {
+        next.hold_until = null;
+      }
+    }
+  }
+  if (updates.kind !== undefined) {
+    next.kind = updates.kind;
+  }
+  if (updates.priority !== undefined) {
+    next.priority = updates.priority;
+  }
+  if (updates.assignee !== undefined) {
+    next.assignee = updates.assignee;
+  }
+  if (updates.delegate !== undefined) {
+    next.delegate = updates.delegate;
+  }
+  if (updates.hold !== undefined) {
+    next.hold = updates.hold;
+    if (updates.hold !== 'paused') {
+      next.hold_until = null;
+    }
+  }
+  if (updates.review !== undefined) {
+    next.review = updates.review;
+  }
+  if (updates.answer !== undefined) {
+    next.answer = updates.answer;
+  }
+  if (updates.description !== undefined) {
+    next.description = updates.description;
+  }
+  if (updates.notes !== undefined) {
+    next.notes = updates.notes;
+  }
+  if (updates.due_date !== undefined) {
+    next.due_date = updates.due_date;
+  }
+  if (updates.deferred_until !== undefined) {
+    next.deferred_until = updates.deferred_until;
+  }
+  if (updates.parent_id !== undefined) {
+    next.parent_id = updates.parent_id;
+  }
+  if (updates.spec_path !== undefined) {
+    next.spec_path = updates.spec_path;
+  }
+  if (updates.child_order_hints !== undefined) {
+    next.child_order_hints = updates.child_order_hints;
+  }
+  if (inheritedSpecPath && !next.spec_path) {
+    next.spec_path = inheritedSpecPath;
+  }
+  if (updates.labels !== undefined) {
+    next.labels = [...updates.labels];
+  }
+  if (updates.addLabels && updates.addLabels.length > 0) {
+    const labelsSet = new Set(next.labels);
+    for (const label of updates.addLabels) {
+      labelsSet.add(label);
+    }
+    next.labels = [...labelsSet];
+  }
+  if (updates.removeLabels && updates.removeLabels.length > 0) {
+    const removeSet = new Set(updates.removeLabels);
+    next.labels = next.labels.filter((l) => !removeSet.has(l));
+  }
+
+  next.version = issue.version + 1;
+  next.updated_at = timestamp;
+  recordReviewTransition(previous, next, timestamp);
+  // Same inputs as the prediction above, so this cannot refuse now; it writes
+  // the approval with the write's own timestamp.
+  approveDecisionRelease(previous, next, actor, timestamp, explicitAnswer);
+  return next;
+}
+
 export class UpdateHandler extends BaseCommand {
   async run(ids: string[], options: UpdateOptions): Promise<void> {
     if (ids.length === 1) {
@@ -413,65 +565,50 @@ export class UpdateHandler extends BaseCommand {
             { label: displayId },
           );
 
-          const maxIssueBytes = snapshot?.maxBytes ?? MAX_ISSUE_FILE_BYTES;
-          const previewUpdatedAt = now();
-          const candidate: Issue = {
-            ...issue,
-            ...(definition === undefined ? {} : { definition }),
-            ...(updates.title === undefined ? {} : { title: updates.title }),
-            ...(updates.status === undefined ? {} : { status: updates.status }),
-            ...(leavesClosed
-              ? { closed_at: null, close_reason: null, resolution: null, duplicate_of: null }
-              : {}),
-            ...(updates.status === 'closed'
-              ? {
-                  closed_at: previous.status !== 'closed' ? previewUpdatedAt : issue.closed_at,
-                  review: null,
-                  ...(issue.hold !== undefined ? { hold: null } : {}),
-                  ...(issue.hold_until !== undefined ? { hold_until: null } : {}),
-                }
-              : {}),
-            ...(updates.kind === undefined ? {} : { kind: updates.kind }),
-            ...(updates.priority === undefined ? {} : { priority: updates.priority }),
-            ...(updates.assignee === undefined ? {} : { assignee: updates.assignee }),
-            ...(updates.delegate === undefined ? {} : { delegate: updates.delegate }),
-            ...(updates.hold === undefined
-              ? {}
-              : {
-                  hold: updates.hold,
-                  ...(updates.hold === 'paused' ? {} : { hold_until: null }),
-                }),
-            ...(updates.review === undefined ? {} : { review: updates.review }),
-            ...(updates.answer === undefined ? {} : { answer: updates.answer }),
-            ...(updates.description === undefined ? {} : { description: updates.description }),
-            ...(updates.notes === undefined ? {} : { notes: updates.notes }),
-            ...(updates.due_date === undefined ? {} : { due_date: updates.due_date }),
-            ...(updates.deferred_until === undefined
-              ? {}
-              : { deferred_until: updates.deferred_until }),
-            ...(updates.parent_id === undefined ? {} : { parent_id: updates.parent_id }),
-            ...(updates.spec_path === undefined ? {} : { spec_path: updates.spec_path }),
-            ...(updates.child_order_hints === undefined
-              ? {}
-              : { child_order_hints: updates.child_order_hints }),
-            ...(updates.labels === undefined ? {} : { labels: updates.labels }),
-            version: issue.version + 1,
-            updated_at: previewUpdatedAt,
-          };
-          if (updates.addLabels && updates.addLabels.length > 0) {
-            const labelsSet = new Set(candidate.labels);
-            for (const label of updates.addLabels) {
-              labelsSet.add(label);
+          if (updates.parent_id) {
+            // Reject a parent edge that would create a cycle or an
+            // unreasonably deep chain. A cycle makes every ancestor walk
+            // non-terminating, so it must never reach storage.
+            const all = await listIssues(dataSyncDir);
+            const parents = new Map(all.map((i) => [i.id, i.parent_id]));
+            // The issue's own pending change is not yet written; the walk
+            // starts from the proposed parent, so the stored map is correct.
+            const problem = checkParentAssignment(internalId, updates.parent_id, (id) =>
+              parents.get(id),
+            );
+            if (problem) {
+              throw new ValidationError(
+                describeHierarchyProblem(problem, (id) => formatDisplayId(id, mapping)),
+              );
             }
-            candidate.labels = [...labelsSet];
           }
-          if (updates.removeLabels && updates.removeLabels.length > 0) {
-            const removeSet = new Set(updates.removeLabels);
-            candidate.labels = candidate.labels.filter((l) => !removeSet.has(l));
+
+          // Inherit spec_path from new parent when re-parenting without explicit --spec
+          let inheritedSpecPath: string | undefined;
+          const effectiveSpecPath =
+            updates.spec_path !== undefined ? updates.spec_path : issue.spec_path;
+          if (updates.parent_id && options.spec === undefined && !effectiveSpecPath) {
+            try {
+              const parentIssue = await readIssue(dataSyncDir, updates.parent_id);
+              if (parentIssue.spec_path) {
+                inheritedSpecPath = parentIssue.spec_path;
+              }
+            } catch {
+              // Parent not found; skip inheritance
+            }
           }
-          recordReviewTransition(previous, candidate, previewUpdatedAt);
-          approveDecisionRelease(previous, candidate, actor, previewUpdatedAt, explicitAnswer);
-          validateSerializedIssueSize(candidate, { maxBytes: maxIssueBytes, label: displayId });
+
+          const maxIssueBytes = snapshot?.maxBytes ?? MAX_ISSUE_FILE_BYTES;
+          const updated = applySingleUpdates(issue, previous, {
+            updates,
+            definition,
+            leavesClosed,
+            actor,
+            explicitAnswer,
+            timestamp: now(),
+            inheritedSpecPath,
+          });
+          validateSerializedIssueSize(updated, { maxBytes: maxIssueBytes, label: displayId });
 
           if (
             this.checkDryRun('Would update issue', {
@@ -485,146 +622,13 @@ export class UpdateHandler extends BaseCommand {
             return;
           }
 
-          // Capture old spec_path before applying updates (for propagation)
-          const oldSpecPath = issue.spec_path;
+          // Capture old spec_path before persistence (for child propagation)
+          const oldSpecPath = previous.spec_path;
 
-          // Apply updates
-          if (definition !== undefined) {
-            issue.definition = definition;
-          }
-          if (updates.title !== undefined) {
-            issue.title = updates.title;
-          }
-          if (updates.status !== undefined) {
-            issue.status = updates.status;
-            if (leavesClosed) {
-              // As in `tbd reopen`: the terminal fields exist only while the work is
-              // terminal, and the write boundary rejects a resolution on open work.
-              issue.closed_at = null;
-              issue.close_reason = null;
-              issue.resolution = null;
-              issue.duplicate_of = null;
-            }
-            if (updates.status === 'closed') {
-              // As `tbd close` does: closed work records when it closed.
-              if (previous.status !== 'closed') {
-                issue.closed_at = now();
-              }
-              issue.review = null;
-              if (issue.hold !== undefined) {
-                issue.hold = null;
-              }
-              if (issue.hold_until !== undefined) {
-                issue.hold_until = null;
-              }
-            }
-          }
-          if (updates.kind !== undefined) {
-            issue.kind = updates.kind;
-          }
-          if (updates.priority !== undefined) {
-            issue.priority = updates.priority;
-          }
-          if (updates.assignee !== undefined) {
-            issue.assignee = updates.assignee;
-          }
-          if (updates.delegate !== undefined) {
-            issue.delegate = updates.delegate;
-          }
-          if (updates.hold !== undefined) {
-            issue.hold = updates.hold;
-            if (updates.hold !== 'paused') {
-              issue.hold_until = null;
-            }
-          }
-          if (updates.review !== undefined) {
-            issue.review = updates.review;
-          }
-          if (updates.answer !== undefined) {
-            issue.answer = updates.answer;
-          }
-          if (updates.description !== undefined) {
-            issue.description = updates.description;
-          }
-          if (updates.notes !== undefined) {
-            issue.notes = updates.notes;
-          }
-          if (updates.due_date !== undefined) {
-            issue.due_date = updates.due_date;
-          }
-          if (updates.deferred_until !== undefined) {
-            issue.deferred_until = updates.deferred_until;
-          }
-          if (updates.parent_id !== undefined) {
-            if (updates.parent_id) {
-              // Reject a parent edge that would create a cycle or an
-              // unreasonably deep chain. A cycle makes every ancestor walk
-              // non-terminating, so it must never reach storage.
-              const all = await listIssues(dataSyncDir);
-              const parents = new Map(all.map((i) => [i.id, i.parent_id]));
-              // The issue's own pending change is not yet written; the walk
-              // starts from the proposed parent, so the stored map is correct.
-              const problem = checkParentAssignment(internalId, updates.parent_id, (id) =>
-                parents.get(id),
-              );
-              if (problem) {
-                throw new ValidationError(
-                  describeHierarchyProblem(problem, (id) => formatDisplayId(id, mapping)),
-                );
-              }
-            }
-            issue.parent_id = updates.parent_id;
-          }
-          if (updates.spec_path !== undefined) {
-            issue.spec_path = updates.spec_path;
-          }
-          if (updates.child_order_hints !== undefined) {
-            issue.child_order_hints = updates.child_order_hints;
-          }
-
-          // Inherit spec_path from new parent when re-parenting without explicit --spec
-          if (updates.parent_id && options.spec === undefined && !issue.spec_path) {
-            try {
-              const parentIssue = await readIssue(dataSyncDir, updates.parent_id);
-              if (parentIssue.spec_path) {
-                issue.spec_path = parentIssue.spec_path;
-              }
-            } catch {
-              // Parent not found; skip inheritance
-            }
-          }
-
-          // Handle full labels replacement (from --from-file)
-          if (updates.labels !== undefined) {
-            issue.labels = updates.labels;
-          }
-
-          // Handle label updates
-          if (updates.addLabels && updates.addLabels.length > 0) {
-            const labelsSet = new Set(issue.labels);
-            for (const label of updates.addLabels) {
-              labelsSet.add(label);
-            }
-            issue.labels = [...labelsSet];
-          }
-          if (updates.removeLabels && updates.removeLabels.length > 0) {
-            const removeSet = new Set(updates.removeLabels);
-            issue.labels = issue.labels.filter((l) => !removeSet.has(l));
-          }
-
-          // Update metadata
-          issue.version += 1;
-          issue.updated_at = now();
-          recordReviewTransition(previous, issue, issue.updated_at);
-          // Same inputs as the prediction above, so this cannot refuse now; it writes
-          // the approval with the write's own timestamp.
-          approveDecisionRelease(previous, issue, actor, issue.updated_at, explicitAnswer);
-
-          validateSerializedIssueSize(issue, { maxBytes: maxIssueBytes, label: displayId });
-          await writeIssue(dataSyncDir, issue, snapshot);
+          await writeIssue(dataSyncDir, updated, snapshot);
           emitIssueBodyWarnings(bodyWarnings, this.output);
           if (impactClosure !== null) {
-            impact = impactReport(impactClosure, [issue.id]);
+            impact = impactReport(impactClosure, [updated.id]);
           }
 
           // When setting a new parent, append child to parent's child_order_hints
@@ -648,15 +652,15 @@ export class UpdateHandler extends BaseCommand {
           // Propagate spec_path to children when parent's spec changes
           if (
             updates.spec_path !== undefined &&
-            issue.spec_path &&
-            issue.spec_path !== oldSpecPath
+            updated.spec_path &&
+            updated.spec_path !== oldSpecPath
           ) {
             const allIssues = await listIssues(dataSyncDir);
-            const children = allIssues.filter((i) => i.parent_id === issue.id);
+            const children = allIssues.filter((i) => i.parent_id === updated.id);
             const timestamp = now();
             for (const child of children) {
               if (!child.spec_path || child.spec_path === oldSpecPath) {
-                child.spec_path = issue.spec_path;
+                child.spec_path = updated.spec_path;
                 child.version += 1;
                 child.updated_at = timestamp;
                 await writeIssue(dataSyncDir, child);
@@ -665,8 +669,8 @@ export class UpdateHandler extends BaseCommand {
           }
 
           displayId = this.ctx.debug
-            ? formatDebugId(issue.id, mapping, config.display.id_prefix)
-            : formatDisplayId(issue.id, mapping, config.display.id_prefix);
+            ? formatDebugId(updated.id, mapping, config.display.id_prefix)
+            : formatDisplayId(updated.id, mapping, config.display.id_prefix);
           didUpdate = true;
         },
       );
@@ -1006,50 +1010,8 @@ export class UpdateHandler extends BaseCommand {
     options: UpdateOptions,
     mapping: IdMapping,
     tbdRoot: string,
-  ): Promise<{
-    title?: string;
-    status?: IssueStatusType;
-    kind?: IssueKindType;
-    priority?: PriorityType;
-    assignee?: string | null;
-    delegate?: string | null;
-    hold?: IssueHoldType | null;
-    review?: IssueReviewType | null;
-    description?: string | null;
-    notes?: string | null;
-    due_date?: string | null;
-    deferred_until?: string | null;
-    parent_id?: string | null;
-    spec_path?: string | null;
-    child_order_hints?: string[] | null;
-    addLabels?: string[];
-    removeLabels?: string[];
-    labels?: string[];
-    answer?: string | null;
-    definition?: unknown;
-  } | null> {
-    const updates: {
-      title?: string;
-      status?: IssueStatusType;
-      kind?: IssueKindType;
-      priority?: PriorityType;
-      assignee?: string | null;
-      delegate?: string | null;
-      hold?: IssueHoldType | null;
-      review?: IssueReviewType | null;
-      description?: string | null;
-      notes?: string | null;
-      due_date?: string | null;
-      deferred_until?: string | null;
-      parent_id?: string | null;
-      spec_path?: string | null;
-      child_order_hints?: string[] | null;
-      addLabels?: string[];
-      removeLabels?: string[];
-      labels?: string[];
-      answer?: string | null;
-      definition?: unknown;
-    } = {};
+  ): Promise<ParsedUpdateFields | null> {
+    const updates: ParsedUpdateFields = {};
 
     // Handle --from-file: read all mutable fields from YAML+Markdown file
     if (options.fromFile) {
