@@ -297,6 +297,10 @@ export interface RawConfig {
     auto_sync?: boolean;
     doc_auto_sync_hours?: number;
   };
+  limits?: {
+    max_body_bytes?: number;
+    body_warn_bytes?: number;
+  };
   // Old format (f02 and earlier)
   docs?: {
     paths?: string[];

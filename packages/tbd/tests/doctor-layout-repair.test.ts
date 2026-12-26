@@ -42,6 +42,7 @@ describe('doctor layout repair uses locked state', () => {
         sync: { branch: 'tbd-sync', remote: 'origin', storage: 'git-common-dir-v1' },
         display: { id_prefix: 'test' },
         settings: { auto_sync: false, doc_auto_sync_hours: 24, use_gh_cli: true },
+        limits: { max_body_bytes: 262_144, body_warn_bytes: 65_536 },
       },
       migrated: false,
       changes: [],

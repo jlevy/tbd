@@ -31,6 +31,7 @@ import {
   OPEN_KIND_FORMAT,
   isCompatibleFormat,
 } from '../../lib/tbd-format.js';
+import { resolveIssueBodyLimits } from '../../lib/issue-body-limits.js';
 import type { Config } from '../../lib/types.js';
 import { insertAfterFrontmatter, normalizeLineEndings } from '../../utils/markdown-utils.js';
 import { pathExists } from '../../utils/file-utils.js';
@@ -2773,12 +2774,12 @@ class SetupDefaultHandler extends BaseCommand {
     }
 
     const jsonlPath = join(cwd, '.beads', 'issues.jsonl');
-    const format = initialized
-      ? (await previewDataSyncContext(cwd)).config.tbd_format
-      : CURRENT_FORMAT;
+    const previewedConfig = initialized ? (await previewDataSyncContext(cwd)).config : undefined;
+    const format = previewedConfig?.tbd_format ?? CURRENT_FORMAT;
+    const bodyLimits = resolveIssueBodyLimits(previewedConfig);
     // Missing is not an empty export. Invalid rows or unsupported kinds must leave
     // Beads active, without creating a misleading partial tbd installation.
-    const exportSnapshot = await readBeadsImportFile(jsonlPath, format);
+    const exportSnapshot = await readBeadsImportFile(jsonlPath, format, bodyLimits);
 
     if (this.ctx.dryRun) {
       this.output.dryRun('Would initialize tbd', { prefix });

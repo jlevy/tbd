@@ -98,6 +98,13 @@ const WATERMARK_OVERLAP_MS = 10 * 60 * 1000;
 export interface SyncCallbacks {
   /** Read the current stored bead (the engine's in-memory copy may be stale). */
   readBead(id: string): Promise<Issue>;
+  /**
+   * Optional preflight check run before conflict archiving, journaling, or
+   * provider writes. Throw to skip all writes for the pair when the planned
+   * bead update would violate local write boundaries (e.g. `limits.max_body_bytes`
+   * or `MAX_ISSUE_FILE_BYTES`).
+   */
+  validateBeadWrite?(candidate: Issue, existing: Issue): Promise<void> | void;
   /** Persist a bead. The caller bumps nothing; the engine already did. */
   writeBead(issue: Issue): Promise<void>;
   /** Create a bead from an inbound import. Returns the stored issue. */
@@ -1240,8 +1247,11 @@ export async function runSync(options: SyncEngineOptions): Promise<SyncRunReport
   // The managed region is a projection, not a merge-owned description field.
   // Re-splice it after any prose write, and backfill or refresh it when the
   // provider snapshot differs. Inbound-only runs never write provider chrome.
+  // Pairs whose managed block is malformed or whose planned inbound bead write
+  // violates local write limits are excluded here before conflict archiving,
+  // journaling, or provider writes so no partial cross-boundary side effects occur.
   const managedBlocks = new Map<string, string>();
-  const malformedManagedBeads = new Set<string>();
+  const skippedPairBeadIds = new Set<string>();
   for (const pair of pairs) {
     const statusPushSkipped = pair.result.skippedPushes.some(
       (skipped) => skipped.field === 'status',
@@ -1259,12 +1269,33 @@ export async function runSync(options: SyncEngineOptions): Promise<SyncRunReport
     const block = mirrorExtrasFor(projectedBead).block;
     const spliced = spliceManagedBlock(pair.remote.description, block);
     if ('error' in spliced) {
-      malformedManagedBeads.add(pair.bead.id);
+      skippedPairBeadIds.add(pair.bead.id);
       report.failures.push({
         beadId: options.displayId(pair.bead.id),
         error: `Managed block markers in ${pair.remote.key ?? pair.remote.id} are malformed; skipped all writes for this pair.`,
       });
       continue;
+    }
+    if (callbacks.validateBeadWrite) {
+      const preflightAt = options.now();
+      const patched = applyBeadPatch(pair.bead, pair.result.beadPatch, preflightAt);
+      if (patched.changed) {
+        const candidate: Issue = {
+          ...patched.issue,
+          version: pair.bead.version + 1,
+          updated_at: preflightAt,
+        };
+        try {
+          await callbacks.validateBeadWrite(candidate, pair.bead);
+        } catch (error) {
+          skippedPairBeadIds.add(pair.bead.id);
+          report.failures.push({
+            beadId: options.displayId(pair.bead.id),
+            error: error instanceof Error ? error.message : String(error),
+          });
+          continue;
+        }
+      }
     }
     // Compare normalized, never raw. Linear rewrites the block's own markdown on the
     // way in — a plain `[name](url)` comes back `[name](<url>)` — so a raw comparison
@@ -1280,7 +1311,7 @@ export async function runSync(options: SyncEngineOptions): Promise<SyncRunReport
       managedBlocks.set(pair.bead.id, block);
     }
   }
-  const synchronizablePairs = pairs.filter((pair) => !malformedManagedBeads.has(pair.bead.id));
+  const synchronizablePairs = pairs.filter((pair) => !skippedPairBeadIds.has(pair.bead.id));
   const synchronizableBeadIds = new Set(synchronizablePairs.map((pair) => pair.bead.id));
   const synchronizableCommentPushes = commentPushes.filter((push) =>
     synchronizableBeadIds.has(push.bead.id),
@@ -1706,12 +1737,14 @@ export async function runSync(options: SyncEngineOptions): Promise<SyncRunReport
       // Bead-side changes ride the normal write path via the caller.
       let stored = await callbacks.readBead(pair.bead.id);
       let dirty = false;
+      let pulledBead = false;
+      let pulledComments = 0;
       const pulledAt = options.now();
       const patched = applyBeadPatch(stored, pair.result.beadPatch, pulledAt);
       if (patched.changed) {
         stored = patched.issue;
         dirty = true;
-        report.pulled.push(displayId);
+        pulledBead = true;
       }
 
       // Comments: push local-authored, then fold in the remote sequence.
@@ -1733,7 +1766,7 @@ export async function runSync(options: SyncEngineOptions): Promise<SyncRunReport
         if (mergedComments.added > 0) {
           stored = mergedComments.issue;
           dirty = true;
-          report.commentsPulled += mergedComments.added;
+          pulledComments = mergedComments.added;
         }
       }
 
@@ -1742,6 +1775,10 @@ export async function runSync(options: SyncEngineOptions): Promise<SyncRunReport
         stored.updated_at = pulledAt;
         await callbacks.writeBead(stored);
       }
+      if (pulledBead) {
+        report.pulled.push(displayId);
+      }
+      report.commentsPulled += pulledComments;
 
       // Base advance: only now, after every write above landed. An inbound-only
       // run advances the base only when it pushed nothing that the base would

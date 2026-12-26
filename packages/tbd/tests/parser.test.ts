@@ -253,4 +253,28 @@ describe('serializeIssue', () => {
 
     expect(content1).toBe(content2);
   });
+
+  it('normalizes CRLF line endings in description and notes on serialization', () => {
+    const issue = {
+      type: 'is' as const,
+      id: testId(TEST_ULIDS.ULID_3),
+      version: 1,
+      kind: 'task' as const,
+      title: 'CRLF body test',
+      status: 'open' as const,
+      priority: 2,
+      labels: [],
+      dependencies: [],
+      created_at: '2025-01-01T00:00:00Z',
+      updated_at: '2025-01-01T00:00:00Z',
+      description: 'line 1\r\nline 2\r\n',
+      notes: 'note 1\r\nnote 2\r\n',
+    };
+
+    const serialized = serializeIssue(issue);
+    expect(serialized).not.toContain('\r');
+    const parsed = parseIssue(serialized);
+    expect(parsed.description).toBe('line 1\nline 2');
+    expect(parsed.notes).toBe('note 1\nnote 2');
+  });
 });

@@ -9,6 +9,11 @@ import { z } from 'zod';
 
 import { DISPLAY_PREFIX_PATTERN_SOURCE, EXTERNAL_SHORT_ID_PATTERN_SOURCE } from './display-id.js';
 import { KNOWN_KINDS } from './kinds.js';
+import {
+  DEFAULT_BODY_WARN_BYTES,
+  DEFAULT_MAX_BODY_BYTES,
+  MAX_CONFIGURABLE_BODY_BYTES,
+} from './settings.js';
 
 // =============================================================================
 // Common Types (§2.6.1)
@@ -192,9 +197,16 @@ export const IssueApproval = z
 export const ISSUE_TITLE_MAX_LENGTH = 500;
 
 /**
- * Maximum issue body section length to keep issue files practical to review and sync.
+ * Default hard write limit (in UTF-8 bytes) per issue body section (`description` or `notes`).
+ *
+ * Configurable per repository via `limits.max_body_bytes` in `.tbd/config.yml`
+ * (see `DEFAULT_MAX_BODY_BYTES` in `settings.ts`). Enforced on write/import only;
+ * reads accept up to `MAX_ISSUE_FILE_BYTES` (8 MiB) so adjusting limits never hides beads.
+ *
+ * @deprecated Prefer `DEFAULT_MAX_BODY_BYTES` from `./settings.js`; `IssueSchema` no longer
+ * enforces this cap on read.
  */
-export const ISSUE_BODY_MAX_LENGTH = 50_000;
+export const ISSUE_BODY_MAX_LENGTH = DEFAULT_MAX_BODY_BYTES;
 
 /**
  * Issue title text as persisted in issue files.
@@ -327,9 +339,12 @@ const IssueDeclaredShape = BaseEntity.extend({
   status: IssueStatus.default('open'),
   priority: Priority.default(2),
 
-  // Body content (serialized outside frontmatter)
-  description: z.string().max(ISSUE_BODY_MAX_LENGTH).nullable().optional(),
-  notes: z.string().max(ISSUE_BODY_MAX_LENGTH).nullable().optional(),
+  // Body content (serialized outside frontmatter).
+  // Size limits (`limits.max_body_bytes` / `limits.body_warn_bytes`) are enforced on write
+  // rather than read so raising or adjusting them never hides existing beads; raw issue
+  // files remain bounded by `MAX_ISSUE_FILE_BYTES` (8 MiB) at the storage layer.
+  description: z.string().nullable().optional(),
+  notes: z.string().nullable().optional(),
 
   // Linkages
   spec_path: z.string().nullable().optional(),
@@ -1124,6 +1139,42 @@ export const IntegrationsConfigSchema = z
   // survives a read/write round trip instead of being silently dropped.
   .loose();
 
+/**
+ * Configurable repository-wide issue size limits (`.tbd/config.yml` → `limits:`).
+ *
+ * Top-level (rather than nested under `settings:`) because `ConfigSchema` preserves
+ * unknown top-level keys from f07 onward, whereas `settings:` strips unknown keys on
+ * older clients. Passthrough here so future limit keys survive older writers too.
+ */
+export const LimitsConfigSchema = z
+  .object({
+    /**
+     * Hard write limit (in UTF-8 bytes) for a single issue body section
+     * (`description` or `notes`). Defaults to 262,144 (256 KiB); ceiling is
+     * `MAX_CONFIGURABLE_BODY_BYTES` (3,145,728 = 3 MiB per section) so combined
+     * sections plus inline definitions stay inside the 8 MiB whole-file ceiling
+     * (`MAX_ISSUE_FILE_BYTES`). Enforced on write/import only.
+     */
+    max_body_bytes: z
+      .number()
+      .int()
+      .min(1)
+      .max(MAX_CONFIGURABLE_BODY_BYTES)
+      .default(DEFAULT_MAX_BODY_BYTES),
+    /**
+     * Soft warning threshold (in UTF-8 bytes) for a single issue body section
+     * (`description` or `notes`). Defaults to 65,536 (64 KiB); max 3,145,728
+     * (3 MiB); set to 0 to disable.
+     */
+    body_warn_bytes: z
+      .number()
+      .int()
+      .min(0)
+      .max(MAX_CONFIGURABLE_BODY_BYTES)
+      .default(DEFAULT_BODY_WARN_BYTES),
+  })
+  .loose();
+
 export const ConfigSchema = z
   .object({
     /**
@@ -1187,6 +1238,11 @@ export const ConfigSchema = z
         use_gh_cli: z.boolean().default(true),
       })
       .prefault({}),
+    /**
+     * Configurable issue body size limits (`max_body_bytes`, `body_warn_bytes`).
+     * Top-level so f07+ clients preserve the block across config rewrites.
+     */
+    limits: LimitsConfigSchema.prefault({}),
     /**
      * Documentation cache configuration (consolidated).
      * Contains files to sync and lookup paths.
@@ -1385,6 +1441,7 @@ export const CONFIG_FIELD_ORDER = [
   'display',
   'sync',
   'settings',
+  'limits',
   'docs_cache',
   'integrations',
 ] as const;

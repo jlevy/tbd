@@ -27,7 +27,7 @@ import {
   type IssueSnapshot,
 } from '../src/lib/issue-changes.js';
 import type { Issue } from '../src/lib/types.js';
-import { ISSUE_BODY_MAX_LENGTH } from '../src/lib/schemas.js';
+import { DEFAULT_MAX_BODY_BYTES } from '../src/lib/settings.js';
 import { stringifyYaml } from '../src/utils/yaml-utils.js';
 import { createTestIssue, subprocessTestTimeout, testId, TEST_ULIDS } from './test-helpers.js';
 
@@ -300,8 +300,8 @@ describe('createIssueChangesReport', () => {
   });
 
   it('bounds a pathological diff at the maximum valid issue-body size', () => {
-    const beforeBody = 'a\n'.repeat(ISSUE_BODY_MAX_LENGTH / 2);
-    const afterBody = 'b\n'.repeat(ISSUE_BODY_MAX_LENGTH / 2);
+    const beforeBody = 'a\n'.repeat(DEFAULT_MAX_BODY_BYTES / 2);
+    const afterBody = 'b\n'.repeat(DEFAULT_MAX_BODY_BYTES / 2);
     const before = issue(ISSUE_A, 'Maximum body', { notes: beforeBody });
     const after = issue(ISSUE_A, 'Maximum body', { notes: afterBody });
 
@@ -310,8 +310,8 @@ describe('createIssueChangesReport', () => {
     const elapsedMs = performance.now() - startedAt;
     const notes = result.changes[0]!.fields.find((field) => field.field === 'notes');
 
-    expect(beforeBody).toHaveLength(ISSUE_BODY_MAX_LENGTH);
-    expect(afterBody).toHaveLength(ISSUE_BODY_MAX_LENGTH);
+    expect(beforeBody).toHaveLength(DEFAULT_MAX_BODY_BYTES);
+    expect(afterBody).toHaveLength(DEFAULT_MAX_BODY_BYTES);
     expect(notes?.hunks_omitted).toBe('complexity_limit');
     expect(notes?.hunks).toBeUndefined();
     expect(elapsedMs).toBeLessThan(2_000);
@@ -320,8 +320,8 @@ describe('createIssueChangesReport', () => {
   it('applies a static bead selector before diffing a large changed graph', () => {
     const count = 1_000;
     const { ids, internalIds } = generatedSnapshotIssues(count);
-    const beforeBody = 'a\n'.repeat(ISSUE_BODY_MAX_LENGTH / 2);
-    const afterBody = 'b\n'.repeat(ISSUE_BODY_MAX_LENGTH / 2);
+    const beforeBody = 'a\n'.repeat(DEFAULT_MAX_BODY_BYTES / 2);
+    const afterBody = 'b\n'.repeat(DEFAULT_MAX_BODY_BYTES / 2);
     const before = internalIds.map((id, index) =>
       issue(id, `Issue ${index}`, { notes: index === 0 ? 'selected' : beforeBody }),
     );

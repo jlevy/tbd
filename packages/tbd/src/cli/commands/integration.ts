@@ -31,8 +31,14 @@ import type {
 import { withDataSyncContext } from '../lib/data-context.js';
 import { listIssues, readIssue, writeIssue } from '../../file/storage.js';
 import { formatDisplayId } from '../../lib/ids.js';
+import { resolveIssueBodyLimits } from '../../lib/issue-body-limits.js';
 import { stripControlCharacters } from '../../lib/format-utils.js';
 import { now } from '../../utils/time-utils.js';
+import {
+  emitIssueBodyWarnings,
+  validateIssueBodyFields,
+  validateSerializedIssueSize,
+} from '../lib/issue-input-validation.js';
 
 import {
   buildAdapter,
@@ -742,11 +748,13 @@ class IntegrationLinkHandler extends BaseCommand {
         throw new CLIError(`Could not fetch ${externalRef} from ${provider}.`);
       }
 
+      const descriptionChanged =
+        descriptionHash(remote.description) !== descriptionHash(stored.description ?? null);
       const equal =
         remote.title === stored.title &&
         remote.status === stored.status &&
         remote.priority === stored.priority &&
-        descriptionHash(remote.description) === descriptionHash(stored.description ?? null);
+        !descriptionChanged;
 
       let stance: 'local' | 'remote' | undefined = take;
       if (!equal && !stance) {
@@ -762,13 +770,24 @@ class IntegrationLinkHandler extends BaseCommand {
         stance = takeLocal ? 'local' : 'remote';
       }
 
+      const displayId = formatDisplayId(internalId, context.mapping, config.display.id_prefix);
+      let bodyWarnings: ReturnType<typeof validateIssueBodyFields> = [];
       if (!equal && stance === 'remote') {
+        if (descriptionChanged && remote.description != null) {
+          bodyWarnings = validateIssueBodyFields(
+            { description: remote.description },
+            resolveIssueBodyLimits(config),
+            { label: displayId },
+          );
+        }
         stored = {
           ...stored,
           title: remote.title,
           status: remote.status,
           priority: remote.priority,
-          ...(remote.description != null ? { description: remote.description } : {}),
+          ...(descriptionChanged && remote.description != null
+            ? { description: remote.description }
+            : {}),
         };
       }
 
@@ -780,7 +799,6 @@ class IntegrationLinkHandler extends BaseCommand {
         linked_at: now(),
       });
 
-      const displayId = formatDisplayId(internalId, context.mapping, config.display.id_prefix);
       const claim = {
         url: beadAttachmentUrl(displayId),
         title: `${displayId} · ${stored.kind}`,
@@ -788,7 +806,9 @@ class IntegrationLinkHandler extends BaseCommand {
       };
       stored.version += 1;
       stored.updated_at = now();
+      validateSerializedIssueSize(stored, { label: displayId });
       await writeIssue(context.dataSyncDir, stored);
+      emitIssueBodyWarnings(bodyWarnings, this.output);
 
       // Seed the base so the next sync flows the right direction: adopting
       // local means base := remote (local diffs push); adopting remote (or

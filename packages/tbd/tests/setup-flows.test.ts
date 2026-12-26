@@ -10,6 +10,7 @@ import { delimiter, join } from 'node:path';
 import { execSync, spawnSync } from 'node:child_process';
 import { subprocessTestTimeout } from './test-helpers.js';
 import { CURRENT_FORMAT } from '../src/lib/tbd-format.js';
+import { DEFAULT_MAX_BODY_BYTES } from '../src/lib/settings.js';
 import { AGENT_INTEGRATION_FORMAT } from '../src/lib/integration-paths.js';
 import { TBD_INSTALL_COMMAND } from '../src/lib/install-advice.js';
 import { refreshSetupConfig } from '../src/cli/commands/setup.js';
@@ -667,7 +668,11 @@ describe('setup flows', { timeout: subprocessTestTimeout() }, () => {
       ['oversized title', JSON.stringify({ id: 'oldproj-work', title: 'x'.repeat(501) })],
       [
         'oversized body',
-        JSON.stringify({ id: 'oldproj-work', title: 'Work', description: 'x'.repeat(50_001) }),
+        JSON.stringify({
+          id: 'oldproj-work',
+          title: 'Work',
+          description: 'x'.repeat(DEFAULT_MAX_BODY_BYTES + 1),
+        }),
       ],
     ])(
       'keeps Beads active and avoids initialization for a %s export',
@@ -1274,6 +1279,7 @@ describe('setup config writer serialization', () => {
         sync: { branch: 'tbd-sync', remote: 'origin', storage: 'git-common-dir-v1' },
         display: { id_prefix: 'test' },
         settings: { auto_sync: false, doc_auto_sync_hours: 24, use_gh_cli: true },
+        limits: { max_body_bytes: 262_144, body_warn_bytes: 65_536 },
       },
       migrated: false,
       changes: [],

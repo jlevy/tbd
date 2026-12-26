@@ -41,8 +41,10 @@ import {
 } from '../lib/decision-answer.js';
 import { answerApproved } from '../../lib/issue-selection.js';
 import { IssueSchema } from '../../lib/schemas.js';
+import { resolveIssueBodyLimits } from '../../lib/issue-body-limits.js';
 import { serializeIssue } from '../../file/parser.js';
 import { formatZodError } from '../../utils/zod-error-utils.js';
+import { emitIssueBodyWarnings, validateIssueBodyFields } from '../lib/issue-input-validation.js';
 import { withDataSyncContext } from '../lib/data-context.js';
 import {
   resolveAllIds,
@@ -256,6 +258,7 @@ export class ReviewHandler extends BaseCommand {
           }
 
           const actor = (await identityFor(tbdRoot)).name;
+          const bodyLimits = resolveIssueBodyLimits(config);
           const prepared = toMutate.map((item) => {
             const issue = { ...item.issue };
             spec.apply(issue, options.reason);
@@ -278,6 +281,12 @@ export class ReviewHandler extends BaseCommand {
             if (refusal !== null) {
               throw new ValidationError(`${displayIds.get(item.internalId)!}: ${refusal}`);
             }
+            const bodyWarnings =
+              this.verb === 'reject'
+                ? validateIssueBodyFields({ notes: issue.notes }, bodyLimits, {
+                    label: displayIds.get(item.internalId),
+                  })
+                : [];
             const result = IssueSchema.safeParse(issue);
             if (!result.success) {
               throw new ValidationError(formatZodError(result.error));
@@ -285,7 +294,12 @@ export class ReviewHandler extends BaseCommand {
             if (Buffer.byteLength(serializeIssue(result.data), 'utf-8') > REVIEW_MAX_ISSUE_BYTES) {
               throw new ValidationError(`Serialized issue exceeds ${REVIEW_MAX_ISSUE_BYTES} bytes`);
             }
-            return { ...item, issue: result.data, snapshot: snapshots.get(item.internalId)! };
+            return {
+              ...item,
+              issue: result.data,
+              snapshot: snapshots.get(item.internalId)!,
+              bodyWarnings,
+            };
           });
 
           // Read the reachable closure before changing any selected bead.
@@ -306,12 +320,15 @@ export class ReviewHandler extends BaseCommand {
               ids: toMutate.map((t) => t.internalId),
             })
           ) {
+            for (const item of prepared) {
+              emitIssueBodyWarnings(item.bodyWarnings, this.output);
+            }
             wasDryRun = true;
             return;
           }
 
           const rejected: string[] = [];
-          for (const { input, internalId, issue, snapshot } of prepared) {
+          for (const { input, internalId, issue, snapshot, bodyWarnings } of prepared) {
             try {
               await writeIssue(dataSyncDir, issue, snapshot);
             } catch (error) {
@@ -324,6 +341,7 @@ export class ReviewHandler extends BaseCommand {
               });
               continue;
             }
+            emitIssueBodyWarnings(bodyWarnings, this.output);
             outcomes.set(input, { id: displayIds.get(internalId)!, action: spec.action, ok: true });
             rejected.push(issue.id);
           }

@@ -10,6 +10,7 @@ import { promisify } from 'node:util';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import { serializeIssue } from '../src/file/parser.js';
+import { MAX_ISSUE_FILE_BYTES } from '../src/lib/settings.js';
 import { CURRENT_FORMAT } from '../src/lib/tbd-format.js';
 import { stringifyYaml } from '../src/utils/yaml-utils.js';
 import { createTestIssue, subprocessTestTimeout, testId, TEST_ULIDS } from './test-helpers.js';
@@ -199,6 +200,33 @@ describe('tbd changes', () => {
 
       expect(result.status).toBe(1);
       expect(result.stderr).toContain('Run tbd sync first');
+    },
+    CLI_TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'rejects committed issue blobs exceeding MAX_ISSUE_FILE_BYTES (8 MiB)',
+    async () => {
+      const fixture = await createChangesRepo();
+      await git(fixture.repoDir, 'checkout', 'tbd-sync');
+      const hugeIssue = createTestIssue({
+        id: ISSUE_ID,
+        title: 'Oversized blob',
+        description: 'x'.repeat(MAX_ISSUE_FILE_BYTES + 1024),
+        version: 3,
+      });
+      await writeFile(
+        join(fixture.repoDir, '.tbd', 'data-sync', 'issues', `${ISSUE_ID}.md`),
+        serializeIssue(hugeIssue),
+      );
+      await git(fixture.repoDir, 'add', '.tbd/data-sync');
+      await git(fixture.repoDir, 'commit', '-m', 'oversized issue');
+      await git(fixture.repoDir, 'checkout', 'main');
+
+      const result = runTbd(fixture.repoDir, ['changes', '--since', fixture.since, '--json']);
+
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`File exceeds ${MAX_ISSUE_FILE_BYTES} bytes`);
     },
     CLI_TEST_TIMEOUT_MS,
   );

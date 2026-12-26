@@ -20,6 +20,7 @@ import type {
   LinkedEntry,
   ProviderName,
   ConfigSchema,
+  LimitsConfigSchema,
   IntegrationsConfigSchema,
   IntegrationSelectSchema,
   InboundClauseSchema,
@@ -108,6 +109,11 @@ export type ProviderNameType = z.infer<typeof ProviderName>;
  * Project configuration.
  */
 export type Config = z.infer<typeof ConfigSchema>;
+
+/**
+ * Configurable issue body size limits.
+ */
+export type LimitsConfig = z.infer<typeof LimitsConfigSchema>;
 
 /**
  * External tracker integration configuration.

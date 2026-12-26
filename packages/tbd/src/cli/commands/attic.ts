@@ -18,9 +18,15 @@ import { resolveToInternalId, type IdMapping } from '../../file/id-mapping.js';
 import { resolveAtticDir } from '../../lib/paths.js';
 import { formatTimestampAgo } from '../../lib/format-utils.js';
 import { now } from '../../utils/time-utils.js';
-import type { AtticEntry } from '../../lib/types.js';
+import type { AtticEntry, Config, Issue } from '../../lib/types.js';
 import { AtticEntrySchema } from '../../lib/schemas.js';
+import { resolveIssueBodyLimits } from '../../lib/issue-body-limits.js';
 import { loadDataContext, withDataSyncContext } from '../lib/data-context.js';
+import {
+  emitIssueBodyWarnings,
+  validateIssueBodyFields,
+  validateSerializedIssueSize,
+} from '../lib/issue-input-validation.js';
 import { AMBIGUOUS_REVIEW_REBLOCK, writeAtticEntryFile } from '../../file/attic-entry.js';
 
 /** Parse attic entry filename into its filterable components. */
@@ -253,10 +259,60 @@ class AtticShowHandler extends BaseCommand {
 
 // Restore from attic
 class AtticRestoreHandler extends BaseCommand {
+  private prepareRestore(
+    issue: Issue,
+    entry: AtticEntry,
+    config: Config,
+    displayId: string,
+  ): {
+    candidate: Issue;
+    current: string | null | undefined;
+    restored: string | null;
+    restoredAt: string;
+    bodyWarnings: ReturnType<typeof validateIssueBodyFields>;
+  } {
+    const field = entry.field;
+    if (field !== 'description' && field !== 'notes' && field !== 'title') {
+      throw new ValidationError(`Cannot restore field: ${entry.field}`);
+    }
+    const restored = decodeAtticTextValue(entry.lost_value);
+    const current = issue[field];
+    const restoredAt = now();
+    const candidate: Issue = { ...issue, version: issue.version + 1, updated_at: restoredAt };
+    let bodyWarnings: ReturnType<typeof validateIssueBodyFields> = [];
+
+    if (restored === null) {
+      if (field === 'title') {
+        throw new ValidationError('Cannot restore a null title');
+      }
+      if (field === 'description') {
+        delete candidate.description;
+      } else {
+        delete candidate.notes;
+      }
+    } else {
+      if (field === 'description' || field === 'notes') {
+        bodyWarnings = validateIssueBodyFields(
+          { [field]: restored },
+          resolveIssueBodyLimits(config),
+          { label: displayId },
+        );
+      }
+      candidate[field] = restored;
+    }
+
+    const validated = validateSerializedIssueSize(candidate, { label: displayId });
+    return { candidate: validated, current, restored, restoredAt, bodyWarnings };
+  }
+
   async run(id: string, timestamp: string): Promise<void> {
     const tbdRoot = await requireInit();
 
-    const { mapping } = await loadDataContext(tbdRoot);
+    const {
+      dataSyncDir: previewDir,
+      mapping,
+      config: previewConfig,
+    } = await loadDataContext(tbdRoot);
 
     const normalizedId = resolveAtticIssueId(id, mapping);
     const entries = await listAtticEntries(tbdRoot, normalizedId);
@@ -270,8 +326,26 @@ class AtticRestoreHandler extends BaseCommand {
       throw new NotFoundError('Attic entry', `${id} at ${timestamp}`);
     }
 
-    if (this.checkDryRun('Would restore from attic', { id: normalizedId, field: entry.field })) {
-      return;
+    if (this.ctx.dryRun) {
+      let previewIssue: Issue;
+      try {
+        previewIssue = await readIssue(previewDir, normalizedId);
+      } catch {
+        throw new NotFoundError('Issue', id);
+      }
+      const previewDisplayId = this.ctx.debug
+        ? formatDebugId(normalizedId, mapping, previewConfig.display.id_prefix)
+        : formatDisplayId(normalizedId, mapping, previewConfig.display.id_prefix);
+      const { bodyWarnings } = this.prepareRestore(
+        previewIssue,
+        entry,
+        previewConfig,
+        previewDisplayId,
+      );
+      if (this.checkDryRun('Would restore from attic', { id: normalizedId, field: entry.field })) {
+        emitIssueBodyWarnings(bodyWarnings, this.output);
+        return;
+      }
     }
 
     let displayId = id;
@@ -289,55 +363,34 @@ class AtticRestoreHandler extends BaseCommand {
             throw new NotFoundError('Issue', id);
           }
 
-          // Restore the field value
-          const field: keyof typeof issue = entry.field;
-          if (field === 'description' || field === 'notes' || field === 'title') {
-            const restored = decodeAtticTextValue(entry.lost_value);
-            const current = issue[field];
-            if (restored === null) {
-              if (field === 'title') {
-                throw new ValidationError('Cannot restore a null title');
-              }
-              if (field === 'description') {
-                const withoutDescription = { ...issue };
-                delete withoutDescription.description;
-                issue = withoutDescription;
-              } else {
-                const withoutNotes = { ...issue };
-                delete withoutNotes.notes;
-                issue = withoutNotes;
-              }
-            } else {
-              (issue as Record<string, unknown>)[field] = restored;
-            }
-
-            if ((current ?? null) !== restored) {
-              const restoredAt = now();
-              await writeAtticEntryFile(
-                join(dataSyncDir, 'attic'),
-                buildRestorationAtticEntry({
-                  original: entry,
-                  currentValue: typeof current === 'string' ? current : null,
-                  currentVersion: issue.version,
-                  currentUpdatedAt: issue.updated_at,
-                  restoredAt,
-                }),
-              );
-              issue.updated_at = restoredAt;
-            } else {
-              issue.updated_at = now();
-            }
-          } else {
-            throw new ValidationError(`Cannot restore field: ${entry.field}`);
-          }
-
-          issue.version += 1;
-
-          await writeIssue(dataSyncDir, issue);
-
           displayId = this.ctx.debug
             ? formatDebugId(normalizedId, mapping, config.display.id_prefix)
             : formatDisplayId(normalizedId, mapping, config.display.id_prefix);
+
+          // Validate body limits and serialized whole-file size BEFORE writing a
+          // reverse attic archive or modifying the issue file.
+          const { candidate, current, restored, restoredAt, bodyWarnings } = this.prepareRestore(
+            issue,
+            entry,
+            config,
+            displayId,
+          );
+
+          if ((current ?? null) !== restored) {
+            await writeAtticEntryFile(
+              join(dataSyncDir, 'attic'),
+              buildRestorationAtticEntry({
+                original: entry,
+                currentValue: typeof current === 'string' ? current : null,
+                currentVersion: issue.version,
+                currentUpdatedAt: issue.updated_at,
+                restoredAt,
+              }),
+            );
+          }
+
+          await writeIssue(dataSyncDir, candidate);
+          emitIssueBodyWarnings(bodyWarnings, this.output);
         },
       );
     }, 'Failed to restore from attic');

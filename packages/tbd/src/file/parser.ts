@@ -140,14 +140,20 @@ export function serializeIssue(issue: Issue): string {
   const parts = ['---', yaml.trim(), '---'];
 
   if (description) {
-    parts.push(description.trim());
+    const normalizedDescription = normalizeLineEndings(description).trim();
+    if (normalizedDescription) {
+      parts.push(normalizedDescription);
+    }
   }
 
   if (notes) {
-    parts.push('');
-    parts.push('## Notes');
-    parts.push('');
-    parts.push(notes.trim());
+    const normalizedNotes = normalizeLineEndings(notes).trim();
+    if (normalizedNotes) {
+      parts.push('');
+      parts.push('## Notes');
+      parts.push('');
+      parts.push(normalizedNotes);
+    }
   }
 
   // Single newline at end

@@ -14,6 +14,7 @@ import { createIssueChangesReport, validateIssueChangeSelection } from '../lib/i
 import { gitLocalReadEnv } from '../lib/git-env.js';
 import { extractUlidFromInternalId } from '../lib/ids.js';
 import { DATA_SYNC_DIR } from '../lib/paths.js';
+import { MAX_ISSUE_FILE_BYTES } from '../lib/settings.js';
 import { parseIssue } from './parser.js';
 import { parseIdMappingFromYaml } from './id-mapping.js';
 import { gitLocalRead } from './git.js';
@@ -254,6 +255,16 @@ async function readSnapshot(
   const issueEntries = entries
     .filter(({ path }) => path.startsWith(issuePathPrefix) && path.endsWith('.md'))
     .sort((left, right) => left.path.localeCompare(right.path));
+  for (const { path, bytes } of issueEntries) {
+    if (path.slice(issuePathPrefix.length).includes('/')) {
+      throw new Error(`Invalid issue path at ${ref}:${path}: issue files must not be nested`);
+    }
+    if (bytes > MAX_ISSUE_FILE_BYTES) {
+      throw new Error(
+        `Invalid issue at ${ref}:${path}: File exceeds ${MAX_ISSUE_FILE_BYTES} bytes`,
+      );
+    }
+  }
   const mappingEntry = entries.find(({ path }) => path === mappingPath);
   const selectedEntries = mappingEntry ? [...issueEntries, mappingEntry] : issueEntries;
   const objectContents = await readObjects(
@@ -264,12 +275,14 @@ async function readSnapshot(
   const issues = new Map<string, ReturnType<typeof parseIssue>>();
 
   for (const { objectId, path } of issueEntries) {
-    if (path.slice(issuePathPrefix.length).includes('/')) {
-      throw new Error(`Invalid issue path at ${ref}:${path}: issue files must not be nested`);
+    const content = objectContents.get(objectId);
+    if (content !== undefined && Buffer.byteLength(content, 'utf8') > MAX_ISSUE_FILE_BYTES) {
+      throw new Error(
+        `Invalid issue at ${ref}:${path}: File exceeds ${MAX_ISSUE_FILE_BYTES} bytes`,
+      );
     }
     let issue;
     try {
-      const content = objectContents.get(objectId);
       if (content === undefined) {
         throw new Error(`missing blob ${objectId}`);
       }
