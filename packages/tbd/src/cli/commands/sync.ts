@@ -14,6 +14,8 @@ import {
   classifySyncError,
 } from '../lib/errors.js';
 import { listIssues, writeIssue, type InvalidIssueFile } from '../../file/storage.js';
+import { serializeIssue } from '../../file/parser.js';
+import { MAX_ISSUE_FILE_BYTES } from '../../lib/settings.js';
 import { saveConflictToAttic } from '../../file/attic-entry.js';
 import {
   describeGitFailure,
@@ -1251,6 +1253,15 @@ class SyncHandler extends BaseCommand {
         .map((f) => f.trim())
         .filter((f) => f.endsWith('.md'))
         .map((f) => basename(f, '.md'));
+      // Resolve every conflicted bead in memory before writing any file.
+      // Parse/merge failures (e.g. corrupt remote YAML) intentionally preserve
+      // MERGE_HEAD so sync refuses lossy retries until repaired (see
+      // sync-lifecycle-recovery.test.ts). Whole-file size overflows (>8 MiB) or
+      // write failures abort MERGE_HEAD cleanly so sync is never wedged.
+      const resolvedMerges: {
+        id: string;
+        result: NonNullable<Awaited<ReturnType<typeof mergeBeadAcrossRefs>>>;
+      }[] = [];
       for (const id of conflictedIds) {
         // The helper returns null only for a legitimately absent bead. Any
         // thrown error is corruption (e.g. a committed bead that fails to
@@ -1265,9 +1276,31 @@ class SyncHandler extends BaseCommand {
           );
         }
         if (result) {
+          resolvedMerges.push({ id, result });
+        }
+      }
+
+      try {
+        for (const { id, result } of resolvedMerges) {
+          const serializedBytes = Buffer.byteLength(serializeIssue(result.merged), 'utf8');
+          if (serializedBytes > MAX_ISSUE_FILE_BYTES) {
+            throw new SyncError(
+              `Failed to merge bead ${id} during sync: Serialized issue exceeds ${MAX_ISSUE_FILE_BYTES} bytes`,
+            );
+          }
+        }
+        for (const { result } of resolvedMerges) {
           await writeIssue(this.dataSyncDir, result.merged);
           conflicts.push(...result.conflicts);
         }
+      } catch (error) {
+        await git('-C', worktreePath, 'merge', '--abort').catch(() => undefined);
+        if (error instanceof SyncError) {
+          throw error;
+        }
+        throw new SyncError(
+          `Failed to write resolved merge conflicts during sync: ${(error as Error).message}`,
+        );
       }
 
       // Resolve conflicted bridge state (integration link records, intents,

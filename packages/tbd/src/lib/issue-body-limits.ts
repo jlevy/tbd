@@ -7,7 +7,14 @@
  * hides existing beads.
  */
 
-import { DEFAULT_BODY_WARN_BYTES, DEFAULT_MAX_BODY_BYTES } from './settings.js';
+import {
+  DEFAULT_BODY_WARN_BYTES,
+  DEFAULT_MAX_BODY_BYTES,
+  MAX_CONFIGURABLE_BODY_BYTES,
+} from './settings.js';
+
+const BYTES_PER_KIB = 1024;
+const BYTES_PER_MIB = BYTES_PER_KIB * 1024;
 
 export type IssueBodyField = 'description' | 'notes';
 
@@ -52,6 +59,20 @@ export function utf8ByteLength(text: string): number {
   return utf8Encoder.encode(text).byteLength;
 }
 
+function assertValidMaxBodyBytes(value: number): number {
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new RangeError(`maxBodyBytes must be a positive safe integer, got ${value}`);
+  }
+  return value;
+}
+
+function assertValidBodyWarnBytes(value: number): number {
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new RangeError(`bodyWarnBytes must be a nonnegative safe integer, got ${value}`);
+  }
+  return value;
+}
+
 function formatGroupedInteger(value: number): string {
   return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
@@ -59,17 +80,21 @@ function formatGroupedInteger(value: number): string {
 /** Format a byte count deterministically for CLI errors and warnings. */
 export function formatByteSize(bytes: number): string {
   const exact = `${formatGroupedInteger(bytes)} bytes`;
-  if (bytes >= 1024 * 1024 && bytes % (1024 * 1024) === 0) {
-    return `${exact} (${bytes / (1024 * 1024)} MiB)`;
+  if (bytes >= BYTES_PER_MIB && bytes % BYTES_PER_MIB === 0) {
+    return `${exact} (${bytes / BYTES_PER_MIB} MiB)`;
   }
-  if (bytes >= 1024 && bytes % 1024 === 0) {
-    return `${exact} (${bytes / 1024} KiB)`;
+  if (bytes >= BYTES_PER_KIB && bytes % BYTES_PER_KIB === 0) {
+    return `${exact} (${bytes / BYTES_PER_KIB} KiB)`;
   }
-  if (bytes >= 1024 * 1024) {
-    return `${exact} (~${(bytes / (1024 * 1024)).toFixed(1)} MiB)`;
+  if (bytes >= BYTES_PER_MIB) {
+    return `${exact} (~${(bytes / BYTES_PER_MIB).toFixed(1)} MiB)`;
   }
-  if (bytes >= 1024) {
-    return `${exact} (~${(bytes / 1024).toFixed(1)} KiB)`;
+  if (bytes >= BYTES_PER_KIB) {
+    const kib = (bytes / BYTES_PER_KIB).toFixed(1);
+    if (kib === '1024.0') {
+      return `${exact} (~1.0 MiB)`;
+    }
+    return `${exact} (~${kib} KiB)`;
   }
   return exact;
 }
@@ -78,10 +103,15 @@ export function formatByteSize(bytes: number): string {
 export function resolveIssueBodyLimits(
   config?: IssueBodyLimitConfigSource | null,
 ): IssueBodyLimits {
-  return {
-    maxBodyBytes: config?.limits?.max_body_bytes ?? DEFAULT_MAX_BODY_BYTES,
-    bodyWarnBytes: config?.limits?.body_warn_bytes ?? DEFAULT_BODY_WARN_BYTES,
-  };
+  const maxBodyBytes =
+    config?.limits?.max_body_bytes === undefined
+      ? DEFAULT_MAX_BODY_BYTES
+      : assertValidMaxBodyBytes(config.limits.max_body_bytes);
+  const bodyWarnBytes =
+    config?.limits?.body_warn_bytes === undefined
+      ? DEFAULT_BODY_WARN_BYTES
+      : assertValidBodyWarnBytes(config.limits.body_warn_bytes);
+  return { maxBodyBytes, bodyWarnBytes };
 }
 
 /**
@@ -95,6 +125,9 @@ export function checkIssueBodyFields(
   limits: IssueBodyLimits,
   options?: { label?: string },
 ): IssueBodyLimitCheckResult {
+  assertValidMaxBodyBytes(limits.maxBodyBytes);
+  assertValidBodyWarnBytes(limits.bodyWarnBytes);
+
   const violations: IssueBodyLimitViolation[] = [];
   const warnings: IssueBodyLimitWarning[] = [];
   const prefix = options?.label ? `${options.label}: ` : '';
@@ -106,15 +139,20 @@ export function checkIssueBodyFields(
     }
     const bytes = utf8ByteLength(value);
     if (bytes > limits.maxBodyBytes) {
+      const remediation =
+        limits.maxBodyBytes >= MAX_CONFIGURABLE_BODY_BYTES
+          ? 'Move large documents into a committed file (link with --definition-path or docs), ' +
+            'or use --definition-file (up to 1 MiB).'
+          : 'Move large documents into a committed file (link with --definition-path or docs), ' +
+            'use --definition-file (up to 1 MiB), or raise the limit with ' +
+            '`tbd config set limits.max_body_bytes <bytes>`.';
       violations.push({
         field,
         bytes,
         maxBytes: limits.maxBodyBytes,
         message:
           `${prefix}${field} is ${formatByteSize(bytes)}, exceeding limits.max_body_bytes ` +
-          `(${formatByteSize(limits.maxBodyBytes)}). Move large documents into a committed file ` +
-          `(link with --definition-path or docs), use --definition-file (up to 1 MiB), or raise ` +
-          `the limit with \`tbd config set limits.max_body_bytes <bytes>\`.`,
+          `(${formatByteSize(limits.maxBodyBytes)}). ${remediation}`,
       });
     } else if (limits.bodyWarnBytes > 0 && bytes > limits.bodyWarnBytes) {
       warnings.push({

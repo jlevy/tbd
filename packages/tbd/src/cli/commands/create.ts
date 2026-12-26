@@ -30,6 +30,7 @@ import {
   parseDateOption,
   validateIssueBodyFields,
   validateIssueTitle,
+  validateSerializedIssueSize,
 } from '../lib/issue-input-validation.js';
 import {
   withDataSyncContext,
@@ -110,15 +111,45 @@ class CreateHandler extends BaseCommand {
       }
     }
 
+    const dueDate = options.due === undefined ? undefined : parseDateOption(options.due, '--due');
+    const deferredUntil =
+      options.defer === undefined ? undefined : parseDateOption(options.defer, '--defer');
+
+    const timestamp = now();
+    const id = generateInternalId();
+    const ulid = extractUlidFromInternalId(id);
+    const maxIssueBytes = definition === undefined ? MAX_ISSUE_FILE_BYTES : REVIEW_MAX_ISSUE_BYTES;
+
     if (this.ctx.dryRun) {
       const { config } = await previewDataSyncContext(tbdRoot);
       if (!kindAllowedOnFormat(kind, config.tbd_format)) {
         throw new ValidationError(kindFormatMessage(kind, config.tbd_format));
       }
-      emitIssueBodyWarnings(
-        validateIssueBodyFields({ description }, resolveIssueBodyLimits(config)),
-        this.output,
+      const bodyWarnings = validateIssueBodyFields({ description }, resolveIssueBodyLimits(config));
+      validateSerializedIssueSize(
+        {
+          type: 'is',
+          id,
+          version: 1,
+          title: validatedTitle,
+          kind,
+          status: 'open',
+          priority,
+          labels: options.label ?? [],
+          dependencies: [],
+          created_at: timestamp,
+          updated_at: timestamp,
+          description: description ?? undefined,
+          ...(definition === undefined ? {} : { definition }),
+          assignee: options.assignee ?? undefined,
+          delegate: options.delegate ?? undefined,
+          due_date: dueDate,
+          deferred_until: deferredUntil,
+          spec_path: specPath,
+        },
+        { maxBytes: maxIssueBytes },
       );
+      emitIssueBodyWarnings(bodyWarnings, this.output);
     }
     if (
       this.checkDryRun('Would create issue', {
@@ -132,10 +163,6 @@ class CreateHandler extends BaseCommand {
     ) {
       return;
     }
-
-    const timestamp = now();
-    const id = generateInternalId();
-    const ulid = extractUlidFromInternalId(id);
 
     let shortId: string;
     let prefix: string;
@@ -232,12 +259,12 @@ class CreateHandler extends BaseCommand {
             ...(definition === undefined ? {} : { definition }),
             assignee: options.assignee ?? undefined,
             delegate: options.delegate ?? undefined,
-            due_date: options.due === undefined ? undefined : parseDateOption(options.due, '--due'),
-            deferred_until:
-              options.defer === undefined ? undefined : parseDateOption(options.defer, '--defer'),
+            due_date: dueDate,
+            deferred_until: deferredUntil,
             parent_id: parentId,
             spec_path: specPath,
           };
+          validateSerializedIssueSize(issue, { maxBytes: maxIssueBytes });
 
           // Write both the issue and the mapping
           await writeIssue(

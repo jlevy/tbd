@@ -29,8 +29,12 @@ import {
 import { issueNotFoundHint } from '../lib/id-suggestions.js';
 import { IssueHold } from '../../lib/schemas.js';
 import { resolveIssueBodyLimits } from '../../lib/issue-body-limits.js';
-import type { IssueHoldType } from '../../lib/types.js';
-import { emitIssueBodyWarnings, validateIssueBodyFields } from '../lib/issue-input-validation.js';
+import type { Issue, IssueHoldType } from '../../lib/types.js';
+import {
+  emitIssueBodyWarnings,
+  validateIssueBodyFields,
+  validateSerializedIssueSize,
+} from '../lib/issue-input-validation.js';
 
 interface HoldOptions {
   until?: string;
@@ -123,35 +127,46 @@ class HoldHandler extends BaseCommand {
             toMutate.push(item);
           }
 
+          const bodyLimits = resolveIssueBodyLimits(config);
+          const prepared = toMutate.map((item) => {
+            const displayId = this.ctx.debug
+              ? formatDebugId(item.issue.id, mapping, config.display.id_prefix)
+              : formatDisplayId(item.issue.id, mapping, config.display.id_prefix);
+            const updated: Issue = {
+              ...item.issue,
+              hold: this.hold,
+              // `hold_until` belongs to the pause it qualifies, so it goes when the pause
+              // goes rather than lingering as a date nothing refers to.
+              hold_until: this.hold === 'paused' ? holdUntil : null,
+              version: item.issue.version + 1,
+              updated_at: now(),
+            };
+            if (options.reason) {
+              updated.notes = `${updated.notes ? `${updated.notes}\n\n` : ''}${
+                this.hold ? 'Paused' : 'Resumed'
+              }: ${options.reason}`;
+            }
+            const bodyWarnings = options.reason
+              ? validateIssueBodyFields({ notes: updated.notes }, bodyLimits, { label: displayId })
+              : [];
+            const validatedIssue = validateSerializedIssueSize(updated, { label: displayId });
+            return { ...item, displayId, issue: validatedIssue, bodyWarnings };
+          });
+
           if (
-            this.checkDryRun(`Would ${this.verb} ${toMutate.length} issue(s)`, {
-              ids: toMutate.map((t) => t.internalId),
+            this.checkDryRun(`Would ${this.verb} ${prepared.length} issue(s)`, {
+              ids: prepared.map((t) => t.internalId),
             })
           ) {
+            for (const item of prepared) {
+              emitIssueBodyWarnings(item.bodyWarnings, this.output);
+            }
             wasDryRun = true;
             return;
           }
 
-          const bodyLimits = resolveIssueBodyLimits(config);
-          for (const { input, issue } of toMutate) {
-            const displayId = this.ctx.debug
-              ? formatDebugId(issue.id, mapping, config.display.id_prefix)
-              : formatDisplayId(issue.id, mapping, config.display.id_prefix);
-            issue.hold = this.hold;
-            // `hold_until` belongs to the pause it qualifies, so it goes when the pause
-            // goes rather than lingering as a date nothing refers to.
-            issue.hold_until = this.hold === 'paused' ? holdUntil : null;
-            if (options.reason) {
-              issue.notes = `${issue.notes ? `${issue.notes}\n\n` : ''}${
-                this.hold ? 'Paused' : 'Resumed'
-              }: ${options.reason}`;
-            }
-            issue.version += 1;
-            issue.updated_at = now();
+          for (const { input, displayId, issue, bodyWarnings } of prepared) {
             try {
-              const bodyWarnings = options.reason
-                ? validateIssueBodyFields({ notes: issue.notes }, bodyLimits, { label: displayId })
-                : [];
               await writeIssue(dataSyncDir, issue);
               emitIssueBodyWarnings(bodyWarnings, this.output);
             } catch (error) {

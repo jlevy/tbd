@@ -148,8 +148,9 @@ settings:
   use_gh_cli: true
 # Issue body size limits (UTF-8 bytes per description or notes section).
 # Adjust with `tbd config set limits.max_body_bytes <bytes>` (default: 262144 = 256 KiB;
-# max: 8388608 = 8 MiB) and `limits.body_warn_bytes` (default: 65536 = 64 KiB; 0 disables).
-# Enforced on write only; reads accept up to 8 MiB. Clients <= v0.14.0 enforce 50,000 chars.
+# max: 3145728 = 3 MiB per section) and `limits.body_warn_bytes` (default: 65536 = 64 KiB;
+# 0 disables). Enforced on write only; reads accept up to 8 MiB whole-file ceiling.
+# Clients <= v0.14.0 skip >50,000-char beads in list/ready (dropping blocks) and fail sync.
 limits:
   max_body_bytes: 262144
   body_warn_bytes: 65536

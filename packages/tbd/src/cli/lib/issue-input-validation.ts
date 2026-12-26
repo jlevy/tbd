@@ -4,10 +4,15 @@
 
 import {
   checkIssueBodyFields,
+  formatByteSize,
   type IssueBodyLimitWarning,
   type IssueBodyLimits,
 } from '../../lib/issue-body-limits.js';
-import { ISSUE_TITLE_MAX_LENGTH, IssueTitle } from '../../lib/schemas.js';
+import { ISSUE_TITLE_MAX_LENGTH, IssueSchema, IssueTitle } from '../../lib/schemas.js';
+import { MAX_ISSUE_FILE_BYTES } from '../../lib/settings.js';
+import type { Issue } from '../../lib/types.js';
+import { serializeIssue } from '../../file/parser.js';
+import { normalizeLineEndings } from '../../utils/markdown-utils.js';
 import { formatZodError } from '../../utils/zod-error-utils.js';
 import { ValidationError } from './errors.js';
 
@@ -18,9 +23,17 @@ interface IssueTitleValidationOptions {
   rejectBlank?: boolean;
 }
 
+function normalizeBodyFieldForWrite(value: string | null | undefined): string | null | undefined {
+  return typeof value === 'string' ? normalizeLineEndings(value).trim() : value;
+}
+
 /**
  * Validate CLI-provided issue body fields (`description` and/or `notes`) against
  * the repository's configured limits.
+ *
+ * Normalizes line endings and trims whitespace to match canonical `serializeIssue`
+ * persistence so `--description-file`, `--notes-file`, and `--from-file` agree at
+ * exact byte boundaries.
  *
  * Throws `ValidationError` when a field exceeds `limits.maxBodyBytes`, and
  * returns soft warnings for any field above `limits.bodyWarnBytes` so the caller
@@ -31,11 +44,45 @@ export function validateIssueBodyFields(
   limits: IssueBodyLimits,
   options?: { label?: string },
 ): IssueBodyLimitWarning[] {
-  const { violations, warnings } = checkIssueBodyFields(fields, limits, options);
+  const { violations, warnings } = checkIssueBodyFields(
+    {
+      description: normalizeBodyFieldForWrite(fields.description),
+      notes: normalizeBodyFieldForWrite(fields.notes),
+    },
+    limits,
+    options,
+  );
   if (violations.length > 0) {
     throw new ValidationError(violations.map((v) => v.message).join('\n'));
   }
   return warnings;
+}
+
+/**
+ * Validate an issue against `IssueSchema` and confirm its serialized Markdown
+ * representation fits within the whole-file ceiling (`MAX_ISSUE_FILE_BYTES` by default).
+ *
+ * Throws `ValidationError` (exit 2) so callers can preflight before `--dry-run`
+ * and before mutating any disk state.
+ */
+export function validateSerializedIssueSize(
+  issue: Issue,
+  options?: { maxBytes?: number; label?: string },
+): Issue {
+  const prefix = options?.label ? `${options.label}: ` : '';
+  const result = IssueSchema.safeParse(issue);
+  if (!result.success) {
+    throw new ValidationError(`${prefix}${formatZodError(result.error)}`);
+  }
+  const maxBytes = options?.maxBytes ?? MAX_ISSUE_FILE_BYTES;
+  const serializedBytes = Buffer.byteLength(serializeIssue(result.data), 'utf8');
+  if (serializedBytes > maxBytes) {
+    throw new ValidationError(
+      `${prefix}Serialized issue exceeds ${maxBytes} bytes ` +
+        `(${formatByteSize(serializedBytes)} vs whole-file limit ${formatByteSize(maxBytes)}).`,
+    );
+  }
+  return result.data;
 }
 
 /** Emit any soft issue body limit warnings via a command's OutputManager. */

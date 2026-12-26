@@ -61,7 +61,7 @@ import type {
 import { now } from '../../utils/time-utils.js';
 import { kindAllowedOnFormat, kindFormatMessage } from '../../lib/tbd-format.js';
 import { resolveIssueBodyLimits } from '../../lib/issue-body-limits.js';
-import { validateIssueBodyFields } from './issue-input-validation.js';
+import { validateIssueBodyFields, validateSerializedIssueSize } from './issue-input-validation.js';
 import { CLIError } from './errors.js';
 import { checkParentAssignment, describeHierarchyProblem } from '../../lib/issue-hierarchy.js';
 
@@ -581,11 +581,29 @@ export async function runEnabledIntegrations(
       },
       callbacks: {
         readBead: (id) => readIssue(dataSyncDir, id),
-        writeBead: (issue) => writeIssue(dataSyncDir, issue),
+        writeBead: async (issue) => {
+          let existing: Issue | undefined;
+          try {
+            existing = await readIssue(dataSyncDir, issue.id);
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+              throw error;
+            }
+          }
+          const bodyFieldsToCheck: { description?: string | null; notes?: string | null } = {};
+          if ((issue.description ?? null) !== (existing?.description ?? null)) {
+            bodyFieldsToCheck.description = issue.description;
+          }
+          if ((issue.notes ?? null) !== (existing?.notes ?? null)) {
+            bodyFieldsToCheck.notes = issue.notes;
+          }
+          const label = displayId(issue.id);
+          validateIssueBodyFields(bodyFieldsToCheck, resolveIssueBodyLimits(config), { label });
+          validateSerializedIssueSize(issue, { label });
+          await writeIssue(dataSyncDir, issue);
+        },
         createBead: async (input) => {
           const id = generateInternalId();
-          const shortId = generateUniqueShortId(mapping);
-          addIdMapping(mapping, extractUlidFromInternalId(id), shortId);
           const timestamp = now();
           let parent: Issue | undefined;
           if (input.parentId) {
@@ -632,7 +650,12 @@ export async function runEnabledIntegrations(
             ...(input.assignee ? { assignee: input.assignee } : {}),
             ...(parent?.spec_path ? { spec_path: parent.spec_path } : {}),
           };
+          validateSerializedIssueSize(issue);
           await writeIssue(dataSyncDir, issue);
+          // Mutate shared `mapping` only after all validations and the issue write
+          // succeed so a rejected inbound candidate cannot leak an orphan ID mapping.
+          const shortId = generateUniqueShortId(mapping);
+          addIdMapping(mapping, extractUlidFromInternalId(id), shortId);
           if (parent && !parent.child_order_hints?.includes(id)) {
             parent.child_order_hints = [...(parent.child_order_hints ?? []), id];
             parent.version += 1;

@@ -14,6 +14,7 @@ import { BaseCommand } from '../lib/base-command.js';
 import { requireInit, ValidationError, NotFoundError } from '../lib/errors.js';
 import { writeIssue, listIssues } from '../../file/storage.js';
 import { decodeUtf8Fatal } from '../../file/bounded-file.js';
+import { serializeIssue } from '../../file/parser.js';
 import {
   generateInternalId,
   extractShortId,
@@ -28,9 +29,19 @@ import {
   hasShortId,
   deriveShortIdFromUlid,
 } from '../../file/id-mapping.js';
-import { IssueId, IssueSchema, IssueStatus, IssueTitle, ShortId } from '../../lib/schemas.js';
-import { resolveIssueBodyLimits, type IssueBodyLimits } from '../../lib/issue-body-limits.js';
-import { emitIssueBodyWarnings, validateIssueBodyFields } from '../lib/issue-input-validation.js';
+import { IssueId, IssueStatus, IssueTitle, ShortId } from '../../lib/schemas.js';
+import {
+  formatByteSize,
+  resolveIssueBodyLimits,
+  type IssueBodyLimits,
+  type IssueBodyLimitWarning,
+} from '../../lib/issue-body-limits.js';
+import { MAX_ISSUE_FILE_BYTES } from '../../lib/settings.js';
+import {
+  emitIssueBodyWarnings,
+  validateIssueBodyFields,
+  validateSerializedIssueSize,
+} from '../lib/issue-input-validation.js';
 import { decisionUsesApproval, recordReviewTransition } from '../../lib/issue-review.js';
 import { answerApproved } from '../../lib/issue-selection.js';
 import type { Issue, IssueStatusType, IssueKindType, DependencyType } from '../../lib/types.js';
@@ -155,14 +166,40 @@ export async function readBeadsImportFile(
   }
   validateBeadsKinds(issues, format);
   validateBeadsBodies(issues, limits);
+  validateBeadsSerializedSizes(issues);
   return { bytes, issues };
 }
 
-function validateBeadsBodies(issues: BeadsIssue[], limits: IssueBodyLimits): void {
+function validateBeadsBodies(
+  issues: BeadsIssue[],
+  limits: IssueBodyLimits,
+): IssueBodyLimitWarning[] {
+  const warnings: IssueBodyLimitWarning[] = [];
   for (const bead of issues) {
-    validateIssueBodyFields({ description: bead.description, notes: bead.notes }, limits, {
-      label: bead.id,
-    });
+    warnings.push(
+      ...validateIssueBodyFields({ description: bead.description, notes: bead.notes }, limits, {
+        label: bead.id,
+      }),
+    );
+  }
+  return warnings;
+}
+
+function validateBeadsSerializedSizes(issues: BeadsIssue[]): void {
+  const previewMapping: BeadsTotbdMapping = Object.create(null) as BeadsTotbdMapping;
+  for (const bead of issues) {
+    previewMapping[bead.id] = generateInternalId();
+  }
+  for (const bead of issues) {
+    const candidate = convertIssue(bead, previewMapping[bead.id]!, previewMapping);
+    const serializedBytes = Buffer.byteLength(serializeIssue(candidate), 'utf8');
+    if (serializedBytes > MAX_ISSUE_FILE_BYTES) {
+      throw new ValidationError(
+        `${bead.id}: Serialized issue exceeds ${MAX_ISSUE_FILE_BYTES} bytes ` +
+          `(${formatByteSize(serializedBytes)} vs whole-file limit ` +
+          `${formatByteSize(MAX_ISSUE_FILE_BYTES)}).`,
+      );
+    }
   }
 }
 
@@ -697,10 +734,13 @@ class ImportHandler extends BaseCommand {
       return;
     }
 
-    // Preflight every kind and body limit before changing the configured prefix, mappings, or any issue.
+    // Preflight every kind, body limit, and whole-file serialized size before
+    // dry-run or changing the configured prefix, mappings, or any issue.
     validateBeadsKinds(beadsIssues, format);
-    validateBeadsBodies(beadsIssues, limits);
+    const preflightWarnings = validateBeadsBodies(beadsIssues, limits);
+    validateBeadsSerializedSizes(beadsIssues);
     if (this.checkDryRun('Would import issues', { file: filePath })) {
+      emitIssueBodyWarnings(preflightWarnings, this.output);
       this.output.info(`Would import ${beadsIssues.length} issues from ${filePath}`);
       return;
     }
@@ -792,8 +832,8 @@ class ImportHandler extends BaseCommand {
           label: beads.id,
         }),
       );
-      IssueSchema.parse(issue);
-      writes.push({ beadsId: beads.id, issue, existing: existing !== undefined });
+      const validatedIssue = validateSerializedIssueSize(issue, { label: beads.id });
+      writes.push({ beadsId: beads.id, issue: validatedIssue, existing: existing !== undefined });
     }
 
     if (reservations.size > originalReservationCount) {

@@ -12,7 +12,7 @@ import { KNOWN_KINDS } from './kinds.js';
 import {
   DEFAULT_BODY_WARN_BYTES,
   DEFAULT_MAX_BODY_BYTES,
-  MAX_ISSUE_FILE_BYTES,
+  MAX_CONFIGURABLE_BODY_BYTES,
 } from './settings.js';
 
 // =============================================================================
@@ -202,6 +202,9 @@ export const ISSUE_TITLE_MAX_LENGTH = 500;
  * Configurable per repository via `limits.max_body_bytes` in `.tbd/config.yml`
  * (see `DEFAULT_MAX_BODY_BYTES` in `settings.ts`). Enforced on write/import only;
  * reads accept up to `MAX_ISSUE_FILE_BYTES` (8 MiB) so adjusting limits never hides beads.
+ *
+ * @deprecated Prefer `DEFAULT_MAX_BODY_BYTES` from `./settings.js`; `IssueSchema` no longer
+ * enforces this cap on read.
  */
 export const ISSUE_BODY_MAX_LENGTH = DEFAULT_MAX_BODY_BYTES;
 
@@ -1148,23 +1151,26 @@ export const LimitsConfigSchema = z
     /**
      * Hard write limit (in UTF-8 bytes) for a single issue body section
      * (`description` or `notes`). Defaults to 262,144 (256 KiB); ceiling is
-     * `MAX_ISSUE_FILE_BYTES` (8 MiB). Enforced on write/import only.
+     * `MAX_CONFIGURABLE_BODY_BYTES` (3,145,728 = 3 MiB per section) so combined
+     * sections plus inline definitions stay inside the 8 MiB whole-file ceiling
+     * (`MAX_ISSUE_FILE_BYTES`). Enforced on write/import only.
      */
     max_body_bytes: z
       .number()
       .int()
       .min(1)
-      .max(MAX_ISSUE_FILE_BYTES)
+      .max(MAX_CONFIGURABLE_BODY_BYTES)
       .default(DEFAULT_MAX_BODY_BYTES),
     /**
      * Soft warning threshold (in UTF-8 bytes) for a single issue body section
-     * (`description` or `notes`). Defaults to 65,536 (64 KiB); set to 0 to disable.
+     * (`description` or `notes`). Defaults to 65,536 (64 KiB); max 3,145,728
+     * (3 MiB); set to 0 to disable.
      */
     body_warn_bytes: z
       .number()
       .int()
       .min(0)
-      .max(MAX_ISSUE_FILE_BYTES)
+      .max(MAX_CONFIGURABLE_BODY_BYTES)
       .default(DEFAULT_BODY_WARN_BYTES),
   })
   .loose();

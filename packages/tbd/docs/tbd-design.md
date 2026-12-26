@@ -1822,8 +1822,8 @@ settings:
 
 # Issue body size limits (UTF-8 bytes per description or notes section)
 limits:
-  max_body_bytes: 262144 # Hard write cap (256 KiB default; max 8 MiB); reads accept up to 8 MiB
-  body_warn_bytes: 65536 # Soft stderr warning threshold (64 KiB default; 0 disables)
+  max_body_bytes: 262144 # Hard write cap (256 KiB default; max 3 MiB per section); reads accept up to 8 MiB whole-file ceiling
+  body_warn_bytes: 65536 # Soft stderr warning threshold (64 KiB default; max 3 MiB; 0 disables)
 
 # Optional docs_cache and integrations blocks may follow.
 ```
@@ -1831,8 +1831,8 @@ limits:
 ```typescript
 const LimitsConfigSchema = z
   .object({
-    max_body_bytes: z.number().int().min(1).max(8 * 1024 * 1024).default(256 * 1024),
-    body_warn_bytes: z.number().int().min(0).max(8 * 1024 * 1024).default(64 * 1024),
+    max_body_bytes: z.number().int().min(1).max(3 * 1024 * 1024).default(256 * 1024),
+    body_warn_bytes: z.number().int().min(0).max(3 * 1024 * 1024).default(64 * 1024),
   })
   .passthrough();
 
@@ -3295,12 +3295,18 @@ Update offers the same input forms through `--notes` and `--notes-file`. Relativ
 files resolve from the caller’s directory.
 Use one source per field and one stdin reader per command.
 Descriptions and notes retain their Markdown section parsing and enforce configurable
-per-section UTF-8 byte limits on write (`limits.max_body_bytes`, default 256 KiB,
-ceiling 8 MiB; soft stderr warning above `limits.body_warn_bytes`, default 64 KiB, `0`
-disables). Reads accept up to the 8 MiB whole-file ceiling so adjusting write limits
-never hides existing beads; clients on v0.14.0 and earlier enforce a 50,000-character
-read cap on `description` and `notes`. Use an included definition when headings such as
-`## Notes` and document whitespace must round-trip exactly.
+per-section UTF-8 byte limits on write (`limits.max_body_bytes`, default 256 KiB, max
+3,145,728 = 3 MiB per section; soft stderr warning above `limits.body_warn_bytes`,
+default 64 KiB, `0` disables).
+Reads accept up to the 8 MiB whole-file ceiling (`MAX_ISSUE_FILE_BYTES`, covering
+frontmatter, description, notes, and any inline definition) so adjusting write limits
+never hides existing beads.
+Clients on v0.14.0 and earlier enforce a 50,000-character read cap on `description` and
+`notes`—they not only reject >50,000-character beads on read, they also silently skip
+them in `tbd list`/`tbd ready` (dropping their `blocks` edges) and fail `tbd sync` until
+upgraded or capped with `tbd config set limits.max_body_bytes 50000`. Use an included
+definition when headings such as `## Notes` and document whitespace must round-trip
+exactly.
 
 ```bash
 tbd create "Save repro" --description - < repro.md

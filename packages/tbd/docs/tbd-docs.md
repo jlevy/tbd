@@ -688,11 +688,13 @@ Create and update support the same pattern with `--description` and
 source per field and one stdin reader per command.
 Files are read from the calling directory, and description and notes use the usual bead
 Markdown parsing. Writes enforce configurable per-section UTF-8 byte limits
-(`limits.max_body_bytes`, default 256 KiB; soft stderr warning above
-`limits.body_warn_bytes`, default 64 KiB, `0` disables), while reads accept up to the 8
-MiB file ceiling. Note that tbd clients on v0.14.0 and earlier reject `description` or
-`notes` longer than 50,000 characters on read, so upgrade collaborators before authoring
-larger bodies (or set `limits.max_body_bytes` to `50000` until upgraded).
+(`limits.max_body_bytes`, default 256 KiB, max 3,145,728 = 3 MiB per section; soft
+stderr warning above `limits.body_warn_bytes`, default 64 KiB, `0` disables), while
+reads accept up to the 8 MiB whole-file ceiling (`MAX_ISSUE_FILE_BYTES`). Note that tbd
+clients on v0.14.0 and earlier enforce a 50,000-character read cap on `description` and
+`notes`—they not only reject >50,000-character beads on read, they also silently skip
+them in `tbd list`/`tbd ready` (dropping their `blocks` edges) and fail `tbd sync` until
+upgraded or capped via `tbd config set limits.max_body_bytes 50000`.
 
 **Sync is stage-then-publish.** Every write lands in the local `tbd-sync` worktree
 immediately; nothing reaches the remote until you run `tbd sync`. There is no
@@ -1303,9 +1305,11 @@ Common config keys:
 - `sync.branch` - Sync branch name
 - `sync.remote` - Remote name
 - `limits.max_body_bytes` - Hard write cap in UTF-8 bytes per `description` or `notes`
-  section (default `262144` = 256 KiB; max `8388608` = 8 MiB; enforced on write only)
+  section (default `262144` = 256 KiB; max `3145728` = 3 MiB per section, inside the 8
+  MiB whole-file ceiling; enforced on write only)
 - `limits.body_warn_bytes` - Soft stderr warning threshold in UTF-8 bytes per
-  `description` or `notes` section (default `65536` = 64 KiB; `0` disables)
+  `description` or `notes` section (default `65536` = 64 KiB; max `3145728` = 3 MiB; `0`
+  disables)
 
 ### policy
 

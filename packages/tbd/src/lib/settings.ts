@@ -17,7 +17,8 @@ import type { DocumentOptions, SchemaOptions, ToStringOptions } from 'yaml';
  * (`description` or `notes`) when authoring or importing issues.
  *
  * Configurable per repository in `.tbd/config.yml` via `limits.max_body_bytes`
- * (or `tbd config set limits.max_body_bytes <bytes>`).
+ * (or `tbd config set limits.max_body_bytes <bytes>`, up to
+ * `MAX_CONFIGURABLE_BODY_BYTES` = 3 MiB per section).
  *
  * Why 256 KiB:
  * - Clears GitHub's 65,536-character and Linear's ~200 KB description ceilings
@@ -27,9 +28,10 @@ import type { DocumentOptions, SchemaOptions, ToStringOptions } from 'yaml';
  *   so raising or adjusting this setting never hides existing beads.
  *
  * Compatibility note: tbd clients <= v0.14.0 enforce a 50,000-character read
- * cap on `description` and `notes`. Repositories with older clients should
- * upgrade before authoring >50 KB bodies (or set `limits.max_body_bytes` to
- * 50000 until all collaborators have upgraded).
+ * cap on `description` and `notes`. They not only reject >50,000-char beads on
+ * read, they silently skip them in `tbd list`/`tbd ready` (dropping their
+ * `blocks` edges) and fail `tbd sync` until upgraded or capped via
+ * `tbd config set limits.max_body_bytes 50000`.
  */
 export const DEFAULT_MAX_BODY_BYTES = 256 * 1024;
 
@@ -38,7 +40,7 @@ export const DEFAULT_MAX_BODY_BYTES = 256 * 1024;
  * section (`description` or `notes`) when authoring via the CLI.
  *
  * Configurable per repository in `.tbd/config.yml` via `limits.body_warn_bytes`
- * (set to 0 to disable warnings).
+ * (set to 0 to disable warnings; max `MAX_CONFIGURABLE_BODY_BYTES` = 3 MiB).
  *
  * Writes above this threshold still succeed, emitting a stderr warning that
  * nudges authors toward committed repository files (`--definition-path`, `docs`,
@@ -47,8 +49,20 @@ export const DEFAULT_MAX_BODY_BYTES = 256 * 1024;
 export const DEFAULT_BODY_WARN_BYTES = 64 * 1024;
 
 /**
- * Hard ceiling (in UTF-8 bytes) for raw issue file reads/writes and for the
- * configurable `limits.max_body_bytes` setting (8 MiB).
+ * Maximum configurable per-section limit (in UTF-8 bytes) for
+ * `limits.max_body_bytes` and `limits.body_warn_bytes` (3 MiB = 3,145,728 bytes).
+ *
+ * Capped strictly below half of `MAX_ISSUE_FILE_BYTES` (8 MiB) with headroom for
+ * a 1 MiB inline definition and YAML frontmatter so concurrent three-way merges
+ * combining valid `description` and `notes` edits always stay within the 8 MiB
+ * whole-file ceiling.
+ */
+export const MAX_CONFIGURABLE_BODY_BYTES = 3 * 1024 * 1024;
+
+/**
+ * Whole-file hard ceiling (in UTF-8 bytes) for raw issue file reads and writes
+ * (8 MiB = 8,388,608 bytes), covering frontmatter, `description`, `notes`, and
+ * any inline `definition`.
  */
 export const MAX_ISSUE_FILE_BYTES = 8 * 1024 * 1024;
 

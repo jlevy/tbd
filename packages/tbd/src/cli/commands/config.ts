@@ -75,12 +75,17 @@ class ConfigSetHandler extends BaseCommand {
       );
     }
 
+    let renderedValue = value;
+    let shadowedWarnNotice: string | undefined;
+
     const setValue = async (): Promise<void> => {
       // Read inside the same lock used by activation and setup, so a settings edit
       // cannot restore a stale format or fallback after waiting for another writer.
       const config = await readConfig(tbdRoot);
+      const keys = key.split('.');
+      const parsedValue = this.parseValue(value);
       try {
-        this.setNestedValue(config, key.split('.'), this.parseValue(value));
+        this.setNestedValue(config, keys, parsedValue);
       } catch {
         throw new ValidationError(`Invalid key: ${key}`);
       }
@@ -93,7 +98,23 @@ class ConfigSetHandler extends BaseCommand {
         }
         throw error;
       }
-      if (this.checkDryRun('Would set config', { key, value })) {
+      const normalizedValue = this.getNestedValue(validated, keys);
+      renderedValue = String(normalizedValue);
+      if (
+        keys[0] === 'limits' &&
+        validated.limits.body_warn_bytes > 0 &&
+        validated.limits.body_warn_bytes >= validated.limits.max_body_bytes
+      ) {
+        shadowedWarnNotice =
+          `limits.body_warn_bytes (${validated.limits.body_warn_bytes}) is >= ` +
+          `limits.max_body_bytes (${validated.limits.max_body_bytes}); soft body warnings ` +
+          `are shadowed until limits.body_warn_bytes is set below limits.max_body_bytes ` +
+          `(or 0 to disable).`;
+      }
+      if (this.checkDryRun('Would set config', { key, value: normalizedValue })) {
+        if (shadowedWarnNotice) {
+          this.output.warn(shadowedWarnNotice);
+        }
         return;
       }
       await writeConfig(tbdRoot, validated);
@@ -109,7 +130,10 @@ class ConfigSetHandler extends BaseCommand {
     }, 'Failed to write config');
 
     if (!this.ctx.dryRun) {
-      this.output.success(`Set ${key} = ${value}`);
+      if (shadowedWarnNotice) {
+        this.output.warn(shadowedWarnNotice);
+      }
+      this.output.success(`Set ${key} = ${renderedValue}`);
     }
   }
 
@@ -124,12 +148,23 @@ class ConfigSetHandler extends BaseCommand {
     // Parse number
     if (value.trim() !== '') {
       const num = Number(value);
-      if (!isNaN(num)) {
-        return num;
+      if (!Number.isNaN(num)) {
+        return Object.is(num, -0) ? 0 : num;
       }
     }
     // Return as string
     return value;
+  }
+
+  private getNestedValue(obj: Record<string, unknown>, keys: string[]): unknown {
+    let current: unknown = obj;
+    for (const k of keys) {
+      if (typeof current !== 'object' || current === null || !Object.hasOwn(current, k)) {
+        return undefined;
+      }
+      current = (current as Record<string, unknown>)[k];
+    }
+    return current;
   }
 
   private setNestedValue(obj: Record<string, unknown>, keys: string[], value: unknown): void {
