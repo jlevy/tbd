@@ -5,7 +5,8 @@
  */
 
 import { Command } from 'commander';
-import { readFile } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
 
 import { BaseCommand } from '../lib/base-command.js';
@@ -65,7 +66,15 @@ import { formatZodError } from '../../utils/zod-error-utils.js';
 import { decodeUtf8Fatal } from '../../file/bounded-file.js';
 import { resolveToInternalId, type IdMapping } from '../../file/id-mapping.js';
 import { resolveSpecArg, getPathErrorMessage } from '../../lib/project-paths.js';
-import { parseDateOption, validateIssueTitle } from '../lib/issue-input-validation.js';
+import { MAX_ISSUE_FILE_BYTES } from '../../lib/settings.js';
+import { resolveIssueBodyLimits } from '../../lib/issue-body-limits.js';
+import {
+  emitIssueBodyWarnings,
+  parseDateOption,
+  validateIssueBodyFields,
+  validateIssueTitle,
+  validateSerializedIssueSize,
+} from '../lib/issue-input-validation.js';
 import { checkParentAssignment, describeHierarchyProblem } from '../../lib/issue-hierarchy.js';
 import { withDataSyncContext } from '../lib/data-context.js';
 import {
@@ -191,12 +200,14 @@ export class UpdateHandler extends BaseCommand {
         value: options.description,
         fileName: '--description-file',
         file: options.descriptionFile,
+        maxBytes: MAX_ISSUE_FILE_BYTES,
       };
       const notesInput = {
         name: '--notes',
         value: options.notes,
         fileName: '--notes-file',
         file: options.notesFile,
+        maxBytes: MAX_ISSUE_FILE_BYTES,
       };
       const bodyInputs = options.fromFile ? [] : [descriptionInput, notesInput];
       for (const input of bodyInputs) {
@@ -383,6 +394,85 @@ export class UpdateHandler extends BaseCommand {
             : null;
           impactClosure?.unreadable.push(...chains.unreadable);
 
+          const bodyFieldsToCheck: { description?: string | null; notes?: string | null } = {};
+          if (
+            updates.description !== undefined &&
+            (!options.fromFile || (updates.description ?? null) !== (issue.description ?? null))
+          ) {
+            bodyFieldsToCheck.description = updates.description;
+          }
+          if (
+            updates.notes !== undefined &&
+            (!options.fromFile || (updates.notes ?? null) !== (issue.notes ?? null))
+          ) {
+            bodyFieldsToCheck.notes = updates.notes;
+          }
+          const bodyWarnings = validateIssueBodyFields(
+            bodyFieldsToCheck,
+            resolveIssueBodyLimits(config),
+            { label: displayId },
+          );
+
+          const maxIssueBytes = snapshot?.maxBytes ?? MAX_ISSUE_FILE_BYTES;
+          const previewUpdatedAt = now();
+          const candidate: Issue = {
+            ...issue,
+            ...(definition === undefined ? {} : { definition }),
+            ...(updates.title === undefined ? {} : { title: updates.title }),
+            ...(updates.status === undefined ? {} : { status: updates.status }),
+            ...(leavesClosed
+              ? { closed_at: null, close_reason: null, resolution: null, duplicate_of: null }
+              : {}),
+            ...(updates.status === 'closed'
+              ? {
+                  closed_at: previous.status !== 'closed' ? previewUpdatedAt : issue.closed_at,
+                  review: null,
+                  ...(issue.hold !== undefined ? { hold: null } : {}),
+                  ...(issue.hold_until !== undefined ? { hold_until: null } : {}),
+                }
+              : {}),
+            ...(updates.kind === undefined ? {} : { kind: updates.kind }),
+            ...(updates.priority === undefined ? {} : { priority: updates.priority }),
+            ...(updates.assignee === undefined ? {} : { assignee: updates.assignee }),
+            ...(updates.delegate === undefined ? {} : { delegate: updates.delegate }),
+            ...(updates.hold === undefined
+              ? {}
+              : {
+                  hold: updates.hold,
+                  ...(updates.hold === 'paused' ? {} : { hold_until: null }),
+                }),
+            ...(updates.review === undefined ? {} : { review: updates.review }),
+            ...(updates.answer === undefined ? {} : { answer: updates.answer }),
+            ...(updates.description === undefined ? {} : { description: updates.description }),
+            ...(updates.notes === undefined ? {} : { notes: updates.notes }),
+            ...(updates.due_date === undefined ? {} : { due_date: updates.due_date }),
+            ...(updates.deferred_until === undefined
+              ? {}
+              : { deferred_until: updates.deferred_until }),
+            ...(updates.parent_id === undefined ? {} : { parent_id: updates.parent_id }),
+            ...(updates.spec_path === undefined ? {} : { spec_path: updates.spec_path }),
+            ...(updates.child_order_hints === undefined
+              ? {}
+              : { child_order_hints: updates.child_order_hints }),
+            ...(updates.labels === undefined ? {} : { labels: updates.labels }),
+            version: issue.version + 1,
+            updated_at: previewUpdatedAt,
+          };
+          if (updates.addLabels && updates.addLabels.length > 0) {
+            const labelsSet = new Set(candidate.labels);
+            for (const label of updates.addLabels) {
+              labelsSet.add(label);
+            }
+            candidate.labels = [...labelsSet];
+          }
+          if (updates.removeLabels && updates.removeLabels.length > 0) {
+            const removeSet = new Set(updates.removeLabels);
+            candidate.labels = candidate.labels.filter((l) => !removeSet.has(l));
+          }
+          recordReviewTransition(previous, candidate, previewUpdatedAt);
+          approveDecisionRelease(previous, candidate, actor, previewUpdatedAt, explicitAnswer);
+          validateSerializedIssueSize(candidate, { maxBytes: maxIssueBytes, label: displayId });
+
           if (
             this.checkDryRun('Would update issue', {
               id: internalId,
@@ -391,6 +481,7 @@ export class UpdateHandler extends BaseCommand {
               ...(impactClosure ? impactJson(impactReport(impactClosure, [internalId])) : {}),
             })
           ) {
+            emitIssueBodyWarnings(bodyWarnings, this.output);
             return;
           }
 
@@ -529,7 +620,9 @@ export class UpdateHandler extends BaseCommand {
           // the approval with the write's own timestamp.
           approveDecisionRelease(previous, issue, actor, issue.updated_at, explicitAnswer);
 
+          validateSerializedIssueSize(issue, { maxBytes: maxIssueBytes, label: displayId });
           await writeIssue(dataSyncDir, issue, snapshot);
+          emitIssueBodyWarnings(bodyWarnings, this.output);
           if (impactClosure !== null) {
             impact = impactReport(impactClosure, [issue.id]);
           }
@@ -960,12 +1053,7 @@ export class UpdateHandler extends BaseCommand {
 
     // Handle --from-file: read all mutable fields from YAML+Markdown file
     if (options.fromFile) {
-      let bytes: Buffer;
-      try {
-        bytes = await readFile(options.fromFile);
-      } catch {
-        throw new CLIError(`Failed to read file: ${options.fromFile}`);
-      }
+      const bytes = await readBoundedFromFile(options.fromFile, MAX_ISSUE_FILE_BYTES);
 
       try {
         const content = decodeUtf8Fatal(bytes, 'Bead export');
@@ -1049,6 +1137,9 @@ export class UpdateHandler extends BaseCommand {
         updates.description = description || null;
         updates.notes = notes || null;
       } catch (error) {
+        if (error instanceof ValidationError) {
+          throw error;
+        }
         throw new CLIError(
           `Failed to parse file: ${options.fromFile}: ${error instanceof Error ? error.message : String(error)}`,
         );
@@ -1208,6 +1299,42 @@ export class UpdateHandler extends BaseCommand {
 
     return updates;
   }
+}
+
+async function readBoundedFromFile(filePath: string, maxBytes: number): Promise<Buffer> {
+  let fileStat;
+  try {
+    fileStat = await stat(filePath);
+  } catch {
+    throw new CLIError(`Failed to read file: ${filePath}`);
+  }
+  if (fileStat.isDirectory()) {
+    throw new CLIError(`Failed to read file: ${filePath}`);
+  }
+  if (fileStat.isFile() && fileStat.size > maxBytes) {
+    throw new ValidationError(`File exceeds ${maxBytes} bytes`);
+  }
+
+  const stream = createReadStream(filePath);
+  const chunks: Buffer[] = [];
+  let total = 0;
+  try {
+    for await (const chunk of stream) {
+      const buf = chunk as Buffer;
+      total += buf.byteLength;
+      if (total > maxBytes) {
+        stream.destroy();
+        throw new ValidationError(`File exceeds ${maxBytes} bytes`);
+      }
+      chunks.push(buf);
+    }
+  } catch (error) {
+    if (error instanceof ValidationError) {
+      throw error;
+    }
+    throw new CLIError(`Failed to read file: ${filePath}`);
+  }
+  return Buffer.concat(chunks, total);
 }
 
 export const updateCommand = new Command('update')

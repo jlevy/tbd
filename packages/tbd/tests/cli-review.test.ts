@@ -15,6 +15,7 @@ import * as errors from '../src/cli/lib/errors.js';
 import { loadIdMapping, resolveToInternalId } from '../src/file/id-mapping.js';
 import { reviewCommand } from '../src/cli/commands/review.js';
 import { REVIEW_MAX_ISSUE_BYTES } from '../src/file/storage.js';
+import { DEFAULT_MAX_BODY_BYTES } from '../src/lib/settings.js';
 
 // Each case spawns the built CLI several times; match the other binary-driving suites.
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 });
@@ -775,7 +776,7 @@ it('validates appended rejection notes for every target before previews or write
   const second = create('Notes preflight second');
   tbd(['review', 'request', first, second]);
   const notesPath = join(repo, 'preflight-notes.txt');
-  await writeFile(notesPath, 'x'.repeat(50_000));
+  await writeFile(notesPath, 'x'.repeat(DEFAULT_MAX_BODY_BYTES));
   try {
     tbd(['update', second, '--notes-file', notesPath]);
   } finally {

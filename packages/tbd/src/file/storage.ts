@@ -8,17 +8,20 @@
  * See: tbd-design.md §3.2 Storage Layer
  */
 
-import { readFile, unlink, readdir } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { lstat, open, unlink, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { writeFile } from 'atomically';
 
 import type { Issue } from '../lib/types.js';
 import { IssueSchema } from '../lib/schemas.js';
+import { MAX_ISSUE_FILE_BYTES } from '../lib/settings.js';
 import { ZodError } from 'zod';
 
 import { formatUnknownError, formatZodError } from '../utils/zod-error-utils.js';
 import { parseIssue, serializeIssue } from './parser.js';
 import {
+  BoundedFileError,
   assertRealDirectories,
   decodeUtf8Fatal,
   readBoundedRegularFileSnapshot,
@@ -31,8 +34,11 @@ import {
  */
 const ISSUE_READ_BATCH_SIZE = 200;
 
-/** Raw record bound for guarded issue reads and writes. */
-export const REVIEW_MAX_ISSUE_BYTES = 8 * 1024 * 1024;
+/** Fallback chunk size for empty/growing regular files in bounded issue reads. */
+const INITIAL_READ_CHUNK_BYTES = 8 * 1024;
+
+/** Raw record bound for issue reads and writes (8 MiB). */
+export const REVIEW_MAX_ISSUE_BYTES = MAX_ISSUE_FILE_BYTES;
 
 /**
  * Parse or read failure for an issue file.
@@ -68,12 +74,121 @@ function getIssuePath(baseDir: string, id: string): string {
 }
 
 /**
+ * Read one regular issue file without buffering more than `maxBytes` into memory.
+ *
+ * Pre-checks `lstat()` and opens with `O_NOFOLLOW | O_NONBLOCK` on POSIX so
+ * symlinks, directories, devices, and FIFOs are rejected without blocking or
+ * escaping `issues/`. Sizes the initial buffer to `metadata.size + 1` (capped
+ * at `maxBytes + 1`) so an unchanged regular file reads and probes EOF in-place
+ * with a single allocation instead of doubling multi-MiB buffers.
+ */
+async function readIssueFileWithinLimit(
+  filePath: string,
+  maxBytes: number,
+  strictUtf8: boolean,
+  label: string,
+): Promise<string> {
+  const pathStat = await lstat(filePath);
+  if (!pathStat.isFile() || pathStat.isSymbolicLink()) {
+    throw new BoundedFileError('not-regular', `Path is not a regular file: ${filePath}`);
+  }
+  if (pathStat.size > maxBytes) {
+    throw new BoundedFileError('too-large', `File exceeds ${maxBytes} bytes: ${filePath}`);
+  }
+
+  const openFlags =
+    constants.O_RDONLY |
+    (process.platform === 'win32' ? 0 : constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  let handle;
+  try {
+    handle = await open(filePath, openFlags);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ELOOP') {
+      throw new BoundedFileError('not-regular', `Path is not a regular file: ${filePath}`, {
+        cause: error,
+      });
+    }
+    throw error;
+  }
+
+  try {
+    const metadata = await handle.stat();
+    if (!metadata.isFile()) {
+      throw new BoundedFileError('not-regular', `Path is not a regular file: ${filePath}`);
+    }
+    if (metadata.size > maxBytes) {
+      throw new BoundedFileError('too-large', `File exceeds ${maxBytes} bytes: ${filePath}`);
+    }
+
+    const firstBufferSize = Math.min(
+      metadata.size > 0 ? metadata.size + 1 : INITIAL_READ_CHUNK_BYTES,
+      maxBytes + 1,
+    );
+    const firstBuffer = Buffer.allocUnsafe(firstBufferSize);
+    let filled = 0;
+    let total = 0;
+    let eof = false;
+
+    while (filled < firstBuffer.length) {
+      const { bytesRead } = await handle.read(
+        firstBuffer,
+        filled,
+        firstBuffer.length - filled,
+        null,
+      );
+      if (bytesRead === 0) {
+        eof = true;
+        break;
+      }
+      filled += bytesRead;
+      total += bytesRead;
+      if (total > maxBytes) {
+        throw new BoundedFileError('too-large', `File exceeds ${maxBytes} bytes: ${filePath}`);
+      }
+    }
+
+    let bytes: Buffer;
+    if (eof) {
+      bytes = firstBuffer.subarray(0, filled);
+    } else {
+      const chunks: Buffer[] = [firstBuffer];
+      while (true) {
+        const remaining = maxBytes + 1 - total;
+        if (remaining <= 0) {
+          throw new BoundedFileError('too-large', `File exceeds ${maxBytes} bytes: ${filePath}`);
+        }
+        const chunkBuffer = Buffer.allocUnsafe(Math.min(INITIAL_READ_CHUNK_BYTES, remaining));
+        const { bytesRead } = await handle.read(chunkBuffer, 0, chunkBuffer.length, null);
+        if (bytesRead === 0) {
+          break;
+        }
+        total += bytesRead;
+        if (total > maxBytes) {
+          throw new BoundedFileError('too-large', `File exceeds ${maxBytes} bytes: ${filePath}`);
+        }
+        chunks.push(chunkBuffer.subarray(0, bytesRead));
+      }
+      bytes = Buffer.concat(chunks, total);
+    }
+
+    return strictUtf8 ? decodeUtf8Fatal(bytes, label) : bytes.toString('utf-8');
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
  * Read an issue from the worktree.
- * @throws If the issue file doesn't exist or is invalid.
+ * @throws If the issue file doesn't exist, exceeds `MAX_ISSUE_FILE_BYTES`, or is invalid.
  */
 export async function readIssue(baseDir: string, id: string): Promise<Issue> {
   const filePath = getIssuePath(baseDir, id);
-  const content = await readFile(filePath, 'utf-8');
+  const content = await readIssueFileWithinLimit(
+    filePath,
+    MAX_ISSUE_FILE_BYTES,
+    false,
+    `Issue ${id}`,
+  );
   return parseIssue(content);
 }
 
@@ -128,8 +243,11 @@ export async function writeIssue(
   if (expected !== undefined && validIssue.id !== expected.id) {
     throw new Error('Cannot publish an issue under a different selected ID');
   }
-  const limit = expected?.maxBytes ?? maxNewIssueBytes;
-  if (limit !== undefined && Buffer.byteLength(content, 'utf8') > limit) {
+  const limit = Math.min(
+    expected?.maxBytes ?? maxNewIssueBytes ?? MAX_ISSUE_FILE_BYTES,
+    MAX_ISSUE_FILE_BYTES,
+  );
+  if (Buffer.byteLength(content, 'utf8') > limit) {
     throw new Error(`Serialized issue exceeds ${limit} bytes`);
   }
   if (expected !== undefined) {
@@ -192,9 +310,12 @@ export async function listIssues(
                   (await readBoundedRegularFileSnapshot(filePath, maxBytes)).bytes,
                   `Issue file ${file}`,
                 )
-              : options.strictUtf8 === true
-                ? decodeUtf8Fatal(await readFile(filePath), `Issue file ${file}`)
-                : await readFile(filePath, 'utf-8');
+              : await readIssueFileWithinLimit(
+                  filePath,
+                  MAX_ISSUE_FILE_BYTES,
+                  options.strictUtf8 === true,
+                  `Issue file ${file}`,
+                );
           return { file, content };
         } catch (error) {
           return { file, error: formatUnknownError(error) };

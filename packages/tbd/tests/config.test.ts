@@ -89,6 +89,7 @@ describe('config operations', () => {
       sync: { branch: 'tbd-sync', remote: 'origin', storage: 'git-common-dir-v1' },
       display: { id_prefix: 'test' },
       settings: { auto_sync: false, doc_auto_sync_hours: 24, use_gh_cli: true },
+      limits: { max_body_bytes: 262_144, body_warn_bytes: 65_536 },
     };
 
     it('never lowers the fallback pin, which may name the only release that reads the format', () => {
@@ -257,6 +258,7 @@ describe('config operations', () => {
         sync: { branch: 'custom-branch', remote: 'upstream', storage: 'git-common-dir-v1' },
         display: { id_prefix: 'td' },
         settings: { auto_sync: true, doc_auto_sync_hours: 24, use_gh_cli: true },
+        limits: { max_body_bytes: 262_144, body_warn_bytes: 65_536 },
         docs_cache: { lookup_path: ['.tbd/docs/shortcuts/system', '.tbd/docs/shortcuts/standard'] },
       };
 

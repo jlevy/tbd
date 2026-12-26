@@ -1706,12 +1706,14 @@ export async function runSync(options: SyncEngineOptions): Promise<SyncRunReport
       // Bead-side changes ride the normal write path via the caller.
       let stored = await callbacks.readBead(pair.bead.id);
       let dirty = false;
+      let pulledBead = false;
+      let pulledComments = 0;
       const pulledAt = options.now();
       const patched = applyBeadPatch(stored, pair.result.beadPatch, pulledAt);
       if (patched.changed) {
         stored = patched.issue;
         dirty = true;
-        report.pulled.push(displayId);
+        pulledBead = true;
       }
 
       // Comments: push local-authored, then fold in the remote sequence.
@@ -1733,7 +1735,7 @@ export async function runSync(options: SyncEngineOptions): Promise<SyncRunReport
         if (mergedComments.added > 0) {
           stored = mergedComments.issue;
           dirty = true;
-          report.commentsPulled += mergedComments.added;
+          pulledComments = mergedComments.added;
         }
       }
 
@@ -1742,6 +1744,10 @@ export async function runSync(options: SyncEngineOptions): Promise<SyncRunReport
         stored.updated_at = pulledAt;
         await callbacks.writeBead(stored);
       }
+      if (pulledBead) {
+        report.pulled.push(displayId);
+      }
+      report.commentsPulled += pulledComments;
 
       // Base advance: only now, after every write above landed. An inbound-only
       // run advances the base only when it pushed nothing that the base would

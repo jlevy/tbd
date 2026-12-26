@@ -1571,8 +1571,8 @@ const IssueDeclaredShape = BaseEntity.extend({
   type: z.literal('is'),
 
   title: z.string().min(1).max(500),
-  description: z.string().max(50000).nullable().optional(),
-  notes: z.string().max(50000).nullable().optional(),
+  description: z.string().nullable().optional(),
+  notes: z.string().nullable().optional(),
 
   kind: IssueKind.default('task'),
   status: IssueStatus.default('open'),
@@ -1820,10 +1820,22 @@ settings:
   doc_auto_sync_hours: 24
   use_gh_cli: true
 
+# Issue body size limits (UTF-8 bytes per description or notes section)
+limits:
+  max_body_bytes: 262144 # Hard write cap (256 KiB default; max 3 MiB per section); reads accept up to 8 MiB whole-file ceiling
+  body_warn_bytes: 65536 # Soft stderr warning threshold (64 KiB default; max 3 MiB; 0 disables)
+
 # Optional docs_cache and integrations blocks may follow.
 ```
 
 ```typescript
+const LimitsConfigSchema = z
+  .object({
+    max_body_bytes: z.number().int().min(1).max(3 * 1024 * 1024).default(256 * 1024),
+    body_warn_bytes: z.number().int().min(0).max(3 * 1024 * 1024).default(64 * 1024),
+  })
+  .passthrough();
+
 const ConfigSchema = z.object({
   tbd_format: z.string(),
   tbd_version: z.string(),
@@ -1846,6 +1858,7 @@ const ConfigSchema = z.object({
       use_gh_cli: z.boolean().default(true),
     })
     .default({}),
+  limits: LimitsConfigSchema.default({}),
   docs_cache: DocsCacheSchema.optional(),
   integrations: IntegrationsConfigSchema.optional(),
 }).passthrough();
@@ -3281,9 +3294,19 @@ Create also accepts `-f` and `--file` as aliases for the file option.
 Update offers the same input forms through `--notes` and `--notes-file`. Relative input
 files resolve from the caller’s directory.
 Use one source per field and one stdin reader per command.
-Descriptions and notes retain their Markdown section parsing and 50,000-character
-limits. Use an included definition when headings such as `## Notes` and document
-whitespace must round-trip exactly.
+Descriptions and notes retain their Markdown section parsing and enforce configurable
+per-section UTF-8 byte limits on write (`limits.max_body_bytes`, default 256 KiB, max
+3,145,728 = 3 MiB per section; soft stderr warning above `limits.body_warn_bytes`,
+default 64 KiB, `0` disables).
+Reads accept up to the 8 MiB whole-file ceiling (`MAX_ISSUE_FILE_BYTES`, covering
+frontmatter, description, notes, and any inline definition) so adjusting write limits
+never hides existing beads.
+Clients on v0.14.0 and earlier enforce a 50,000-character read cap on `description` and
+`notes`—they not only reject >50,000-character beads on read, they also silently skip
+them in `tbd list`/`tbd ready` (dropping their `blocks` edges) and fail `tbd sync` until
+upgraded or capped with `tbd config set limits.max_body_bytes 50000`. Use an included
+definition when headings such as `## Notes` and document whitespace must round-trip
+exactly.
 
 ```bash
 tbd create "Save repro" --description - < repro.md
@@ -4450,6 +4473,9 @@ tbd config set <key> <value>       # Set a configuration value
 ```bash
 tbd config show
 tbd config get display.id_prefix
+tbd config get limits.max_body_bytes
+tbd config set limits.max_body_bytes 524288
+tbd config set limits.body_warn_bytes 0
 tbd config set sync.remote upstream
 tbd config set display.id_prefix cd
 ```

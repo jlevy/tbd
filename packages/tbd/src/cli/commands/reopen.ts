@@ -32,6 +32,14 @@ import {
   type BulkItemResult,
 } from '../lib/bulk.js';
 import { resolveBodyInput } from '../lib/body-input.js';
+import { MAX_ISSUE_FILE_BYTES } from '../../lib/settings.js';
+import { resolveIssueBodyLimits } from '../../lib/issue-body-limits.js';
+import type { Issue } from '../../lib/types.js';
+import {
+  emitIssueBodyWarnings,
+  validateIssueBodyFields,
+  validateSerializedIssueSize,
+} from '../lib/issue-input-validation.js';
 import { issueNotFoundHint } from '../lib/id-suggestions.js';
 import {
   impactJson,
@@ -66,6 +74,7 @@ class ReopenHandler extends BaseCommand {
           value: options.reason,
           fileName: '--reason-file',
           file: options.reasonFile,
+          maxBytes: MAX_ISSUE_FILE_BYTES,
         },
         {},
       );
@@ -162,51 +171,66 @@ class ReopenHandler extends BaseCommand {
           impactClosure.unreadable.push(...chains.unreadable);
           const reblocked: string[] = [];
 
-          // Dry-run stops here — after resolution, reads, and state checks —
-          // so it previews exactly the writes a real run would perform. A lone
-          // not-closed ID has already errored above, so every remaining shape
-          // previews, including a lone --ignore-missing skip (which mutates
-          // nothing but must not fall through to the real-run summary).
-          const loneMutation = ids.length === 1 && toMutate.length === 1;
+          const bodyLimits = resolveIssueBodyLimits(config);
+          const prepared = toMutate.map((item) => {
+            const displayId = this.ctx.debug
+              ? formatDebugId(item.issue.id, mapping, config.display.id_prefix)
+              : formatDisplayId(item.issue.id, mapping, config.display.id_prefix);
+            const previous = { ...item.issue };
+            const updated: Issue = {
+              ...item.issue,
+              status: 'open',
+              closed_at: null,
+              close_reason: null,
+              // The terminal axis only exists while the work is terminal. Leaving it
+              // behind would claim a reason for ending on a bead that is open again,
+              // which the write boundary rejects outright.
+              resolution: null,
+              duplicate_of: null,
+              version: item.issue.version + 1,
+              updated_at: now(),
+            };
+            recordReviewTransition(previous, updated, updated.updated_at);
+            // Optionally record the reopen reason in notes.
+            if (reason) {
+              const reopenNote = `Reopened: ${reason}`;
+              updated.notes = updated.notes ? `${updated.notes}\n\n${reopenNote}` : reopenNote;
+            }
+            const bodyWarnings = reason
+              ? validateIssueBodyFields({ notes: updated.notes }, bodyLimits, { label: displayId })
+              : [];
+            const validatedIssue = validateSerializedIssueSize(updated, { label: displayId });
+            return { ...item, displayId, issue: validatedIssue, bodyWarnings };
+          });
+
+          // Dry-run stops here — after resolution, reads, state checks, and
+          // body/size preflight — so it previews exactly the writes a real run
+          // would perform. A lone not-closed ID has already errored above, so
+          // every remaining shape previews, including a lone --ignore-missing
+          // skip (which mutates nothing but must not fall through to the real-run
+          // summary).
+          const loneMutation = ids.length === 1 && prepared.length === 1;
           const dryRunMessage = loneMutation
             ? 'Would reopen issue'
-            : `Would reopen ${toMutate.length} issues`;
+            : `Would reopen ${prepared.length} issues`;
           const preview = impactJson(impactReport(impactClosure, reblocking));
           const dryRunDetail = loneMutation
-            ? { id: toMutate[0]!.internalId, reason, ...preview }
-            : { ids: toMutate.map((t) => t.internalId), ...preview };
+            ? { id: prepared[0]!.internalId, reason, ...preview }
+            : { ids: prepared.map((t) => t.internalId), ...preview };
           if (this.checkDryRun(dryRunMessage, dryRunDetail)) {
+            for (const item of prepared) {
+              emitIssueBodyWarnings(item.bodyWarnings, this.output);
+            }
             wasDryRun = true;
             return;
           }
 
           // Apply. A write failure mid-batch is captured as a `failed` result
           // (bulk) so the caller still learns exactly what was written.
-          for (const { input, issue } of toMutate) {
-            const displayId = this.ctx.debug
-              ? formatDebugId(issue.id, mapping, config.display.id_prefix)
-              : formatDisplayId(issue.id, mapping, config.display.id_prefix);
-            const previous = { ...issue };
-            issue.status = 'open';
-            issue.closed_at = null;
-            issue.close_reason = null;
-            // The terminal axis only exists while the work is terminal. Leaving it
-            // behind would claim a reason for ending on a bead that is open again,
-            // which the write boundary rejects outright.
-            issue.resolution = null;
-            issue.duplicate_of = null;
-            issue.version += 1;
-            issue.updated_at = now();
-            recordReviewTransition(previous, issue, issue.updated_at);
-
-            // Optionally record the reopen reason in notes.
-            if (reason) {
-              const reopenNote = `Reopened: ${reason}`;
-              issue.notes = issue.notes ? `${issue.notes}\n\n${reopenNote}` : reopenNote;
-            }
-
+          for (const { input, displayId, issue, bodyWarnings } of prepared) {
             try {
               await writeIssue(dataSyncDir, issue);
+              emitIssueBodyWarnings(bodyWarnings, this.output);
             } catch (error) {
               if (!isBulk) {
                 throw error;
