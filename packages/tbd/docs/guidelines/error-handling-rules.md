@@ -35,7 +35,7 @@ Many failures don’t throw—Result types, status codes, and partial failures s
 continue. The only safe pattern is to verify success before claiming it:
 
 ```typescript
-// ✅ GOOD: Success only after verification
+// GOOD: Success only after verification
 const result = await operation();
 if (!result.success) {
   console.error(`Failed: ${result.error}`);
@@ -53,22 +53,24 @@ Don’t infer success from the absence of failure indicators.
 Track operation outcomes explicitly:
 
 ```typescript
-// ✅ GOOD: Explicit state tracking
-let pullSucceeded = false;
-let pushSucceeded = false;
-
-pullSucceeded = await pull();
-pushSucceeded = await push();
-
-if (pullSucceeded && pushSucceeded) {
-  console.log('Sync complete');
-} else {
-  console.log('Sync incomplete');  // Can't forget this case
+const pullResult = await pull();
+if (!pullResult.success) {
+  console.error(`Pull failed: ${pullResult.error}`);
+  process.exitCode = 1;
+  return;
 }
+
+const pushResult = await push();
+if (!pushResult.success) {
+  console.error(`Pulled changes, but push failed: ${pushResult.error}`);
+  process.exitCode = 1;
+  return;
+}
+console.log('Sync complete');
 ```
 
-This is more verbose but harder to get wrong.
-The compiler forces you to handle both states.
+For multi-variant outcomes, use a discriminated union with an exhaustiveness check so
+the compiler verifies every branch.
 
 ### Principle 4: Choose Exception vs Result Based on Recoverability
 
@@ -77,19 +79,22 @@ Better heuristic—choose based on what the caller can do:
 
 | Failure Type | Pattern | Why |
 | --- | --- | --- |
-| Caller cannot recover | `throw` | Forces handling, can’t be ignored |
-| Caller might retry or degrade | `Result<T>` | Makes recovery explicit |
-| Should never happen | `throw` / assertion | Fail fast, debug fast |
+| Caller cannot recover | Propagate up to boundary (`throw` in exception-based languages; `Result` / `error` return in Rust/Go) | Forces handling at the top-level boundary |
+| Caller might retry or degrade | Typed `Result<T, E>` / structured error return | Makes recovery branches explicit |
+| Programmer bug / broken invariant | Assertion / panic (`throw` / `unreachable!` / `assert`) | Fail fast, debug fast |
 
-For CLI tools, most failures should throw or exit.
-Result types are better for library code where the caller has recovery options.
+In exception-based languages (TypeScript, Python), CLI commands typically let
+unrecoverable errors throw to a central top-level handler that prints the error and sets
+the exit code, while library APIs use `Result` types when callers have recovery options.
+In value-error languages (Rust, Go), return `Result`/`error` all the way to `main` and
+reserve panics strictly for broken invariants (see `rust-rules`).
 
 ### Principle 5: Logging is Not Handling
 
 A common misconception: “I logged it, so it’s handled.”
 
 ```typescript
-// ❌ Logging alone is not handling
+// BAD: Logging alone is not handling
 if (error) {
   logger.warn(error);
 }
@@ -170,11 +175,15 @@ Make this distinction explicit in your error types:
 | **Permanent** | 404, invalid input, auth failure | No | Fix the problem |
 
 ```typescript
-// ✅ GOOD: Error types encode retriability
+// GOOD: Error types encode retriability
 class TransientError extends Error {
   readonly retryable = true;
-  constructor(message: string, public retryAfterMs?: number) {
-    super(message);
+  constructor(
+    message: string,
+    public retryAfterMs?: number,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
   }
 }
 
@@ -205,7 +214,7 @@ Learn to recognize them.
 **The pattern**: Error is logged to debug level, invisible to users.
 
 ```typescript
-// ❌ BAD: Error hidden from user
+// BAD: Error hidden from user
 if (!result.success) {
   this.output.debug(`Operation failed: ${result.error}`);
 }
@@ -219,7 +228,7 @@ The type checker is satisfied, but the user is left in the dark.
 **The fix**: User-impacting failures must produce user-visible output.
 
 ```typescript
-// ✅ GOOD: Error visible to user
+// GOOD: Error visible to user
 if (!result.success) {
   this.output.error(`Operation failed: ${result.error}`);
   return;  // Or throw
@@ -231,7 +240,7 @@ if (!result.success) {
 **The pattern**: Success reported without verifying all operations succeeded.
 
 ```typescript
-// ❌ BAD: Success assumed
+// BAD: Success assumed
 await pull();
 await push();  // Might have returned { success: false }!
 console.log('Sync complete!');
@@ -240,26 +249,15 @@ console.log('Sync complete!');
 **Why it happens**: The natural flow is “do stuff, then say done.”
 But operations that return Result types don’t throw on failure—they silently continue.
 
-**The fix**: Guard success messages with explicit checks.
-
-```typescript
-// ✅ GOOD: Success verified
-const pullOk = await pull();
-const pushOk = await push();
-if (pullOk && pushOk) {
-  console.log('Sync complete!');
-} else {
-  console.error('Sync incomplete. See errors above.');
-  process.exit(1);
-}
-```
+**The fix**: Check each result before its dependent operation and report success only
+after all steps succeed, as in Principle 3.
 
 ### Anti-Pattern 3: Empty Catch Blocks
 
 **The pattern**: Exception caught and silently ignored.
 
 ```typescript
-// ❌ BAD: Error swallowed
+// BAD: Error swallowed
 try {
   await riskyOperation();
 } catch (e) {
@@ -274,7 +272,7 @@ Or they’re “temporarily” ignoring it during development.
 **The fix**: Either handle meaningfully or re-throw.
 
 ```typescript
-// ✅ GOOD: Handle or re-throw
+// GOOD: Handle or re-throw
 try {
   await riskyOperation();
 } catch (e) {
@@ -290,7 +288,7 @@ try {
 **The pattern**: Error caught, logged, but execution continues as if nothing happened.
 
 ```typescript
-// ❌ BAD: Catch and continue
+// BAD: Catch and continue
 try {
   await saveToDatabase();
 } catch (e) {
@@ -305,7 +303,7 @@ But continuing after failure means the system is now in an inconsistent state.
 **The fix**: Errors must change control flow.
 
 ```typescript
-// ✅ GOOD: Error changes control flow
+// GOOD: Error changes control flow
 try {
   await saveToDatabase();
 } catch (e) {
@@ -322,10 +320,14 @@ await notifyUser('Save complete!');
 than tracking operation outcomes directly.
 
 ```typescript
-// ❌ BAD: Inferring success
+// BAD: Inferring success
 let message = '';
-if (pulled) message += 'Pulled. ';
-if (pushed) message += 'Pushed. ';
+if (pulled) {
+  message += 'Pulled. ';
+}
+if (pushed) {
+  message += 'Pushed. ';
+}
 
 if (!message) {
   console.log('Already in sync');  // Wrong if push failed silently!
@@ -339,10 +341,14 @@ success.
 **The fix**: Track success explicitly with boolean flags.
 
 ```typescript
-// ✅ GOOD: Explicit tracking
+// GOOD: Explicit tracking
 let allSucceeded = true;
-if (!pullResult.success) allSucceeded = false;
-if (!pushResult.success) allSucceeded = false;
+if (!pullResult.success) {
+  allSucceeded = false;
+}
+if (!pushResult.success) {
+  allSucceeded = false;
+}
 
 if (allSucceeded) {
   console.log('Sync complete');
@@ -356,7 +362,7 @@ if (allSucceeded) {
 **The pattern**: Function returns `{ success: boolean }` but caller ignores it.
 
 ```typescript
-// ❌ BAD: Result ignored
+// BAD: Result ignored
 await operation();  // Returns { success: false } but we don't check
 doNextThing();
 ```
@@ -369,7 +375,7 @@ Consider using exceptions for critical operations where ignoring failure would b
 catastrophic.
 
 ```typescript
-// ✅ GOOD: Result checked
+// GOOD: Result checked
 const result = await operation();
 if (!result.success) {
   throw new Error(`Operation failed: ${result.error}`);
@@ -383,7 +389,7 @@ doNextThing();
 branches.
 
 ```typescript
-// ❌ BAD: Default success
+// BAD: Default success
 function process(): Result {
   if (badCondition) {
     return { success: false, error: 'Bad condition' };
@@ -399,7 +405,7 @@ success at the end. But any unhandled failure path falls through to success.
 **The fix**: Track success explicitly throughout, or throw on any failure.
 
 ```typescript
-// ✅ GOOD: Throw on failure, success is earned
+// GOOD: Throw on failure, success is earned
 function process(): void {
   if (badCondition) {
     throw new Error('Bad condition');
@@ -415,19 +421,10 @@ function process(): void {
 provider, HTTP status, nested cause, or type-specific properties.
 
 ```typescript
-// ❌ BAD: Loses context
 try {
-  await openaiClient.chat(messages);
-} catch (e) {
-  throw new Error(`API call failed: ${e.message}`);
-  // Lost: which provider, HTTP status, rate limit headers, request ID
-}
-
-// ❌ BAD: Generic logging loses type information
-catch (e) {
-  console.error('Error:', e.message);
-  // If e is an AxiosError, we lost: status, headers, config, response body
-  // If e is an OpenAI APIError, we lost: status, error code, type
+  await openaiClient.chat.completions.create(request);
+} catch {
+  throw new Error('API call failed'); // Loses provider, status, and request ID
 }
 ```
 
@@ -439,35 +436,16 @@ retry-after values—that’s essential for debugging and proper handling.
 Log or wrap with full details.
 
 ```typescript
-// ✅ GOOD: Preserve context when wrapping
 try {
-  await openaiClient.chat(messages);
-} catch (e) {
+  await openaiClient.chat.completions.create(request);
+} catch (error) {
+  const apiError = error instanceof OpenAI.APIError ? error : undefined;
   throw new ProviderError('OpenAI chat failed', {
-    cause: e,  // Preserve original error
+    cause: error,
     provider: 'openai',
-    status: e.status,
-    requestId: e.headers?.['x-request-id'],
+    status: apiError?.status,
+    requestId: apiError?.requestID ?? undefined,
   });
-}
-
-// ✅ GOOD: Type-aware logging
-catch (e) {
-  if (e instanceof AxiosError) {
-    console.error('HTTP error:', {
-      status: e.response?.status,
-      url: e.config?.url,
-      data: e.response?.data,
-    });
-  } else if (e instanceof OpenAI.APIError) {
-    console.error('OpenAI error:', {
-      status: e.status,
-      code: e.code,
-      type: e.type,
-    });
-  } else {
-    console.error('Unknown error:', e);
-  }
 }
 ```
 
@@ -479,7 +457,7 @@ catch (e) {
 original message and stack trace.
 
 ```typescript
-// ❌ BAD: Original error details lost
+// BAD: Original error details lost
 try {
   dataCtx = await loadDataContext(tbdRoot);
   issues = await listIssues(dataCtx.dataSyncDir);
@@ -499,12 +477,12 @@ But this makes debugging impossible—the user can’t report the real problem, 
 **The fix**: Let errors propagate naturally, or include the original message.
 
 ```typescript
-// ✅ GOOD: Let errors propagate (preferred for most cases)
+// GOOD: Let errors propagate (preferred for most cases)
 const dataCtx = await loadDataContext(tbdRoot);
 const issues = await listIssues(dataCtx.dataSyncDir);
 // Errors propagate to central handler which shows message + stack in debug mode
 
-// ✅ GOOD: If you must catch, preserve the original message
+// GOOD: If you must catch, preserve the original message
 try {
   dataCtx = await loadDataContext(tbdRoot);
 } catch (error) {
@@ -525,10 +503,10 @@ context.
 Error messages should tell users what happened AND what they can do about it.
 
 ```typescript
-// ❌ BAD: Unhelpful error
+// BAD: Unhelpful error
 console.error('Operation failed');
 
-// ✅ GOOD: Actionable error
+// GOOD: Actionable error
 console.error('Push failed: HTTP 403 - Permission denied');
 console.error('  Check your authentication or run: git push origin main');
 ```
@@ -538,10 +516,10 @@ console.error('  Check your authentication or run: git push origin main');
 If some operations succeeded and some failed, say so clearly.
 
 ```typescript
-// ❌ BAD: Hiding partial failure
+// BAD: Hiding partial failure
 console.log('Operation complete');  // But half of it failed
 
-// ✅ GOOD: Clear about what happened
+// GOOD: Clear about what happened
 console.log('Pulled 5 changes from remote.');
 console.error('Push failed: 2 commits not uploaded.');
 console.log('Run `sync` to retry.');
@@ -562,8 +540,8 @@ When implementing any operation that can fail:
 | Anti-Pattern | How to Find It |
 | --- | --- |
 | Debug-only handling | Grep for `debug.*error`, `debug.*fail` |
-| Empty catch blocks | Grep for `catch.*\{\s*\}` or catch blocks without throw/return |
-| Lost Result types | TypeScript: enable `@typescript-eslint/no-floating-promises` |
+| Empty catch blocks | Search with `rg 'catch[^{]*\{\s*\}'` (or `grep -rnE 'catch[^{]*\{[[:space:]]*\}' .`) and audit catch blocks without throw/return |
+| Lost Result types | TypeScript: `@typescript-eslint/no-floating-promises` catches unawaited Promises, not discarded awaited or synchronous `Result` objects; audit call sites (or rely on language checks such as Rust’s `#[must_use]`) |
 | Optimistic success | Search for success messages, trace back to verify guards |
 | Catch-and-continue | Audit catch blocks that log but don’t throw/return |
 | Lost exception context | Grep for `new Error.*\.message` (wrapping without cause) |
@@ -575,19 +553,24 @@ This command finds catch blocks that throw new errors without using the original
 
 ```bash
 # Find catch blocks that throw new errors without capturing the original
-grep -rn -A2 "} catch {" --include="*.ts" | grep -B1 "throw new"
+grep -rn -A2 "} catch {" --include="*.ts" . | grep -B1 "throw new"
 ```
 
 **What to look for**: Any `} catch {` (no error variable) followed by
 `throw new SomeError`. This means the original error is discarded.
 
 **Acceptable patterns**:
-- `throw new NotFoundError('Entity', id)` - Transforming “not found” to semantic error
-- `throw new NotInitializedError(...)` - Expected failure with clear guidance
+- Bare `} catch {` is rarely acceptable when throwing a new error.
+  Capture the error, verify it matches the expected condition (e.g., `isEnoent(error)`
+  or HTTP 404 before throwing `NotFoundError`, or a specific missing-config error before
+  throwing `NotInitializedError`), and re-throw any other error (`EACCES`, `EIO`, parse
+  failures, programmer errors) intact.
 
 **Problematic patterns**:
-- `throw new CLIError('Failed to do X')` - Loses WHY it failed
-- `throw new Error('Operation failed')` - Generic message hides root cause
+- `} catch { throw new NotFoundError('Entity', id); }` - Masks permission, I/O, or parse
+  errors as “not found”
+- `} catch { throw new CLIError('Failed to do X'); }` - Loses WHY it failed
+- `} catch { throw new Error('Operation failed'); }` - Generic message hides root cause
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

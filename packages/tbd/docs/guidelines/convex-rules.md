@@ -8,6 +8,14 @@ examples:
 ---
 # Convex Guidelines
 
+**Last Updated**: 2026-12-25
+
+For platform limits, scaling patterns, OCC mitigation, pagination loops, and
+`@convex-dev/aggregate`, see `convex-limits-best-practices`. For TypeScript
+lint/formatting conventions (including array type syntax), see
+`typescript-lint-format-rules`. Before installing or upgrading Convex or other npm
+dependencies, follow the 14-day cool-off and lockfile rules in `supply-chain-hardening`.
+
 ## Function Guidelines
 
 ### New function syntax
@@ -18,24 +26,28 @@ examples:
 ```typescript
 import { query } from './_generated/server';
 import { v } from 'convex/values';
+
 export const f = query({
   args: {},
   returns: v.null(),
   handler: async (ctx, args) => {
     // Function body
+    return null;
   },
 });
 ```
 
-### Http endpoint syntax
+### HTTP endpoint syntax
 
-- HTTP endpoints are defined in `convex/http.ts` and require an `httpAction` decorator.
-  For example:
+- HTTP endpoints are defined in `convex/http.ts` and require an `httpAction` wrapper,
+  and the router must be exported as default:
 
 ```typescript
 import { httpRouter } from 'convex/server';
 import { httpAction } from './_generated/server';
+
 const http = httpRouter();
+
 http.route({
   path: '/echo',
   method: 'POST',
@@ -44,6 +56,8 @@ http.route({
     return new Response(body, { status: 200 });
   }),
 });
+
+export default http;
 ```
 
 - HTTP endpoints are always registered at the exact path you specify in the `path`
@@ -58,12 +72,14 @@ http.route({
 import { mutation } from './_generated/server';
 import { v } from 'convex/values';
 
-export default mutation({
+export const updateArray = mutation({
   args: {
     simpleArray: v.array(v.union(v.string(), v.number())),
   },
+  returns: v.null(),
   handler: async (ctx, args) => {
-    //...
+    // ...
+    return null;
   },
 });
 ```
@@ -108,34 +124,21 @@ export const exampleQuery = query({
 });
 ```
 
-- Here are the valid Convex types along with their respective validators: Convex Type |
-  TS/JS type | Example Usage | Validator for argument validation and schemas | Notes | |
-  ----------- | ------------| -----------------------|
-  -----------------------------------------------|
-  ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-  | Id | string | `doc._id` | `v.id(tableName)` | | | Null | null | `null` | `v.null()`
-  | JavaScript’s `undefined` is not a valid Convex value.
-  Functions the return `undefined` or do not return will return `null` when called from
-  a client. Use `null` instead.
-  | | Int64 | bigint | `3n` | `v.int64()` | Int64s only support BigInts between -2^63
-  and 2^63-1. Convex supports `bigint`s in most modern browsers.
-  | | Float64 | number | `3.1` | `v.number()` | Convex supports all IEEE-754
-  double-precision floating point numbers (such as NaNs).
-  Inf and NaN are JSON serialized as strings.
-  | | Boolean | boolean | `true` | `v.boolean()` | | String | string | `"abc"` |
-  `v.string()` | Strings are stored as UTF-8 and must be valid Unicode sequences.
-  Strings must be smaller than the 1MB total size limit when encoded as UTF-8. | | Bytes
-  | ArrayBuffer | `new ArrayBuffer(8)` | `v.bytes()` | Convex supports first class
-  bytestrings, passed in as `ArrayBuffer`s. Bytestrings must be smaller than the 1MB
-  total size limit for Convex types.
-  | | Array | Array] | `[1, 3.2, "abc"]` | `v.array(values)` | Arrays can have at most
-  8192 values. | | Object | Object | `{a: "abc"}` | `v.object({property: value})` |
-  Convex only supports “plain old JavaScript objects” (objects that do not have a custom
-  prototype). Objects can have at most 1024 entries.
-  Field names must be nonempty and not start with “$” or “_”. | | Record | Record |
-  `{"a": "1", "b": "2"}` | `v.record(keys, values)` | Records are objects at runtime,
-  but can have dynamic keys.
-  Keys must be only ASCII characters, nonempty, and not start with “$” or “\_”. |
+- Here are the valid Convex types along with their respective validators:
+
+| Convex Type | TS/JS Type | Example Usage | Validator | Notes |
+| --- | --- | --- | --- | --- |
+| Id | `Id<TableName>` (string) | `doc._id` | `v.id(tableName)` | Opaque typed document identifier for a specific table. |
+| Null | `null` | `null` | `v.null()` | JavaScript’s `undefined` is not a valid Convex value. Functions that return `undefined` or do not return will return `null` when called from a client. Use `null` instead. |
+| Nullable | `T \| null` | `null` or value | `v.nullable(validator)` | Shorthand for `v.union(validator, v.null())`; field must be present (unlike `v.optional()`). |
+| Int64 | `bigint` | `3n` | `v.int64()` | Supports BigInts between `-2^63` and `2^63 - 1`. |
+| Float64 | `number` | `3.1` | `v.number()` or `v.float64()` | `v.number()` is an alias for `v.float64()`. Supports all IEEE-754 double-precision floats (`NaN` and `Infinity` are JSON-serialized as strings). |
+| Boolean | `boolean` | `true` | `v.boolean()` | Standard boolean value. |
+| String | `string` | `"abc"` | `v.string()` | Stored as UTF-8; must be valid Unicode and smaller than the 1 MiB document size limit when UTF-8 encoded. |
+| Bytes | `ArrayBuffer` | `new ArrayBuffer(8)` | `v.bytes()` | First-class byte strings passed as `ArrayBuffer`; must be smaller than the 1 MiB document size limit. |
+| Array | `T[]` | `[1, 3.2, "abc"]` | `v.array(values)` | Arrays can have at most 8,192 elements. |
+| Object | `Record` / interface | `{ a: "abc" }` | `v.object({ property: value })` | Plain old JavaScript objects only (no custom prototypes). At most 1,024 entries; field names must be nonempty and not start with `$` or `_`. |
+| Record | `Record<K, V>` | `{ a: "1", b: "2" }` | `v.record(keys, values)` | Dynamic-key objects at runtime. Keys must be ASCII, nonempty, and not start with `$` or `_`. |
 
 ### Function registration
 
@@ -154,49 +157,62 @@ export const exampleQuery = query({
 - ALWAYS include argument and return validators for all Convex functions.
   This includes all of `query`, `internalQuery`, `mutation`, `internalMutation`,
   `action`, and `internalAction`. If a function doesn’t return anything, include
-  `returns: v.null()` as its output validator.
+  `returns: v.null()` as its output validator and return `null`.
 
 - If the JavaScript implementation of a Convex function doesn’t have a return value, it
   implicitly returns `null`.
 
 ### Function calling
 
-- Use `ctx.runQuery` to call a query from a query, mutation, or action.
+- **Within the same app’s queries and mutations**, share read/write logic using plain
+  TypeScript helper functions that accept `QueryCtx` or `MutationCtx` as a parameter—do
+  NOT call your own app’s queries or mutations via `ctx.runQuery` / `ctx.runMutation`,
+  which adds validation and isolated-context overhead for no benefit.
 
-- Use `ctx.runMutation` to call a mutation from a mutation or action.
+- **Use `ctx.runQuery` and `ctx.runMutation`** in these specific cases:
+  - Calling queries or mutations from actions or HTTP actions.
+  - Calling across **Convex Component** boundaries (`components.<name>.*`) from queries,
+    mutations, or actions.
+  - Explicitly isolating a **sub-transaction** inside a mutation (when you want a thrown
+    error in the callee to roll back only the callee’s writes without aborting the outer
+    mutation).
 
-- Use `ctx.runAction` to call an action from an action.
-
-- ONLY call an action from another action if you need to cross runtimes (e.g. from V8 to
-  Node). Otherwise, pull out the shared code into a helper async function and call that
-  directly instead.
+- **Use `ctx.runAction`** from an action ONLY when you need to cross runtimes (e.g., V8
+  to Node.js) or cross a Convex Component boundary.
+  Otherwise, extract the shared code into a plain TypeScript helper function and call it
+  directly.
 
 - Try to use as few calls from actions to queries and mutations as possible.
-  Queries and mutations are transactions, so splitting logic up into multiple calls
-  introduces the risk of race conditions.
+  Queries and mutations are transactions, so splitting logic across multiple calls from
+  an action introduces the risk of race conditions.
 
-- All of these calls take in a `FunctionReference`. Do NOT try to pass the callee
-  function directly into one of these calls.
+- `ctx.runQuery`, `ctx.runMutation`, and `ctx.runAction` take a `FunctionReference`. Do
+  NOT pass the callee function object directly.
 
 - When using `ctx.runQuery`, `ctx.runMutation`, or `ctx.runAction` to call a function in
-  the same file, specify a type annotation on the return value to work around TypeScript
-  circularity limitations.
-  For example,
+  the same file, specify an explicit type annotation on the return value to work around
+  TypeScript circularity limitations.
+  For example:
 
-```
+```typescript
+import { v } from 'convex/values';
+import { api } from './_generated/api';
+import { action, query } from './_generated/server';
+
 export const f = query({
   args: { name: v.string() },
   returns: v.string(),
   handler: async (ctx, args) => {
-    return "Hello " + args.name;
+    return 'Hello ' + args.name;
   },
 });
 
-export const g = query({
+export const g = action({
   args: {},
   returns: v.null(),
   handler: async (ctx, args) => {
-    const result: string = await ctx.runQuery(api.example.f, { name: "Bob" });
+    const result: string = await ctx.runQuery(api.example.f, { name: 'Bob' });
+    console.log(result);
     return null;
   },
 });
@@ -219,11 +235,11 @@ export const g = query({
 - A private function defined in `convex/example.ts` named `g` has a function reference
   of `internal.example.g`.
 
-- Functions can also registered within directories nested within the `convex/` folder.
-  For example, a public function `h` defined in `convex/messages/access.ts` has a
+- Functions can also be registered within directories nested within the `convex/`
+  folder. For example, a public function `h` defined in `convex/messages/access.ts` has a
   function reference of `api.messages.access.h`.
 
-### Api design
+### API design
 
 - Convex uses file-based routing, so thoughtfully organize files with public query,
   mutation, or action functions within the `convex/` directory.
@@ -235,43 +251,58 @@ export const g = query({
 
 ### Pagination
 
-- Paginated queries are queries that return a list of results in incremental pages.
+- Paginated queries return a list of results in incremental pages.
 
-- You can define pagination using the following syntax:
+- Define a paginated query using `paginationOptsValidator` and
+  `paginationResultValidator` from `convex/server`, querying via an index (not
+  `.filter()`):
 
 ```ts
+import { paginationOptsValidator, paginationResultValidator } from 'convex/server';
 import { v } from 'convex/values';
-import { query, mutation } from './_generated/server';
-import { paginationOptsValidator } from 'convex/server';
+import { query } from './_generated/server';
+
+const messageValidator = v.object({
+  _id: v.id('messages'),
+  _creationTime: v.number(),
+  author: v.string(),
+  body: v.string(),
+});
+
 export const listWithExtraArg = query({
   args: { paginationOpts: paginationOptsValidator, author: v.string() },
+  returns: paginationResultValidator(messageValidator),
   handler: async (ctx, args) => {
     return await ctx.db
       .query('messages')
-      .filter((q) => q.eq(q.field('author'), args.author))
+      .withIndex('by_author', (q) => q.eq('author', args.author))
       .order('desc')
       .paginate(args.paginationOpts);
   },
 });
 ```
 
-Note: `paginationOpts` is an object with the following properties:
+Note: `paginationOpts` is an object with the following core properties:
 
-- `numItems`: the maximum number of documents to return (the validator is `v.number()`)
+- `numItems`: the maximum number of documents to return (`v.number()`).
+- `cursor`: the cursor to use to fetch the next page of documents
+  (`v.union(v.string(), v.null())`).
 
-- `cursor`: the cursor to use to fetch the next page of documents (the validator is
-  `v.union(v.string(), v.null())`)
+A query that ends in `.paginate()` returns an object with these properties:
 
-- A query that ends in `.paginate()` returns an object that has the following
-  properties: - page (contains an array of documents that you fetches) - isDone (a
-  boolean that represents whether or not this is the last page of documents) -
-  continueCursor (a string that represents the cursor to use to fetch the next page of
-  documents)
+- `page`: array of documents that you fetched.
+- `isDone`: boolean indicating whether this is the last page of documents.
+- `continueCursor`: string cursor to fetch the next page (always a non-null `string`,
+  even when `isDone` is `true`—always terminate pagination loops on `isDone`, never
+  `continueCursor !== null`; see `convex-limits-best-practices`).
 
 ## Validator Guidelines
 
 - `v.bigint()` is deprecated for representing signed 64-bit integers.
   Use `v.int64()` instead.
+
+- Use `v.float64()` or its alias `v.number()` for floating-point numbers, and
+  `v.nullable(validator)` as shorthand for `v.union(validator, v.null())`.
 
 - Use `v.record()` for defining a record type.
   `v.map()` and `v.set()` are not supported.
@@ -280,37 +311,36 @@ Note: `paginationOpts` is an object with the following properties:
 
 - Always define your schema in `convex/schema.ts`.
 
-- Always import the schema definition functions from `convex/server`:
+- Always import the schema definition functions (`defineSchema`, `defineTable`) from
+  `convex/server`.
 
 - System fields are automatically added to all documents and are prefixed with an
-  underscore. The two system fields that are automatically added to all documents are
-  `_creationTime` which has the validator `v.number()` and `_id` which has the validator
-  `v.id(tableName)`.
+  underscore. The two system fields added to all documents are `_creationTime`
+  (`v.number()`) and `_id` (`v.id(tableName)`).
 
 - Always include all index fields in the index name.
-  For example, if an index is defined as `["field1", "field2"]`, the index name should
-  be “by_field1_and_field2”.
+  For example, if an index is defined as `['field1', 'field2']`, the index name should
+  be `'by_field1_and_field2'`.
 
 - Index fields must be queried in the same order they are defined.
-  If you want to be able to query by “field1” then “field2” and by “field2” then
-  “field1”, you must create separate indexes.
+  If you want to be able to query by `field1` then `field2` and by `field2` then
+  `field1`, you must create separate indexes.
 
 ## TypeScript Guidelines
 
-- You can use the helper typescript type `Id` imported from ‘./\_generated/dataModel’ to
-  get the type of the id for a given table.
-  For example if there is a table called ‘users’ you can use `Id<'users'>` to get the
-  type of the id for that table.
+- Use the helper TypeScript type `Id` imported from `./_generated/dataModel` to get the
+  type of the ID for a given table.
+  For example, if there is a table called `users`, use `Id<'users'>`.
 
-- If you need to define a `Record` make sure that you correctly provide the type of the
-  key and value in the type.
-  For example a validator `v.record(v.id('users'), v.string())` would have the type
-  `Record<Id<'users'>, string>`. Below is an example of using `Record` with an `Id` type
-  in a query:
+- If you need to define a `Record`, provide both the key and value types.
+  For example, a validator `v.record(v.id('users'), v.string())` has the type
+  `Record<Id<'users'>, string>`. Below is an example using `Record` with an `Id` type in
+  a query:
 
 ```ts
+import { v } from 'convex/values';
+import { Id } from './_generated/dataModel';
 import { query } from './_generated/server';
-import { Doc, Id } from './_generated/dataModel';
 
 export const exampleQuery = query({
   args: { userIds: v.array(v.id('users')) },
@@ -318,7 +348,7 @@ export const exampleQuery = query({
   handler: async (ctx, args) => {
     const idToUsername: Record<Id<'users'>, string> = {};
     for (const userId of args.userIds) {
-      const user = await ctx.db.get(userId);
+      const user = await ctx.db.get('users', userId);
       if (user) {
         idToUsername[user._id] = user.username;
       }
@@ -329,73 +359,100 @@ export const exampleQuery = query({
 });
 ```
 
-- Be strict with types, particularly around id’s of documents.
-  For example, if a function takes in an id for a document in the ‘users’ table, take in
+- Be strict with types, particularly around IDs of documents.
+  For example, if a function takes an ID for a document in the `users` table, accept
   `Id<'users'>` rather than `string`.
 
 - Always use `as const` for string literals in discriminated union types.
 
-- When using the `Array` type, make sure to always define your arrays as
-  `const array: Array<T> = [...];`
+- Follow `typescript-lint-format-rules` for general TypeScript style (including array
+  syntax `T[]` vs. `Array<T>`).
 
-- When using the `Record` type, make sure to always define your records as
-  `const record: Record<KeyType, ValueType> = {...};`
+- When typing a `Record`, explicitly annotate the key and value types:
+  `const record: Record<KeyType, ValueType> = { ... };`
 
 - Always add `@types/node` to your `package.json` when using any Node.js built-in
   modules.
 
 ## Full Text Search Guidelines
 
-- A query for “10 messages in channel ‘#general’ that best match the query ‘hello hi’ in
-  their body” would look like:
+- A query for “10 messages in channel `#general` that best match the query `hello hi` in
+  their body” looks like:
 
-const messages = await ctx.db .query("messages") .withSearchIndex("search_body", (q) =>
-q.search("body", “hello hi”).eq("channel", “#general”), ) .take(10);
+```ts
+const messages = await ctx.db
+  .query('messages')
+  .withSearchIndex('search_body', (q) =>
+    q.search('body', 'hello hi').eq('channel', '#general'),
+  )
+  .take(10);
+```
 
-## Query Guidelines
+## Database Access and Query Guidelines
 
-- Do NOT use `filter` in queries.
-  Instead, define an index in the schema and use `withIndex` instead.
+### Explicit table-name `ctx.db.*` signatures (Convex 1.31.0+)
 
-- Convex queries do NOT support `.delete()`. Instead, `.collect()` the results, iterate
-  over them, and call `ctx.db.delete(row._id)` on each result.
+- ALWAYS pass the explicit table name as the first argument to single-document database
+  methods (introduced in Convex 1.31.0; the 1-argument form is legacy compatibility
+  only):
+  - `ctx.db.get('users', userId)`
+  - `ctx.db.patch('users', userId, { name: 'Alice' })`
+  - `ctx.db.replace('users', userId, { name: 'Alice', email: 'alice@example.com' })`
+  - `ctx.db.delete('users', userId)`
+  - `ctx.db.system.get('_storage', fileId)` (and `'_scheduled_functions'`)
+- Passing the table name catches table-ID mismatches at both compile time and runtime.
+
+### Query Guidelines
+
+- Do NOT use `.filter()` in queries.
+  Instead, define an index in the schema and use `.withIndex()`.
+
+- Convex queries do NOT support `.delete()`. For **small, bounded** result sets, you can
+  `.collect()` the rows, iterate over them, and call
+  `ctx.db.delete('tableName', row._id)` on each result.
+  For **large or unbounded** tables, never use `.collect()`—delete in bounded batches
+  with `.take(batchSize)` and reschedule remaining work with
+  `ctx.scheduler.runAfter(0, ...)` so each mutation stays well within transaction
+  read/write limits (see `convex-limits-best-practices`).
 
 - Use `.unique()` to get a single document from a query.
-  This method will throw an error if there are multiple documents that match the query.
+  This method throws an error if multiple documents match the query.
 
-- When using async iteration, don’t use `.collect()` or `.take(n)` on the result of a
-  query. Instead, use the `for await (const row of query)` syntax.
+- When using async iteration, do not call `.collect()` or `.take(n)` on the query; use
+  `for await (const row of query)` directly.
 
 ### Ordering
 
-- By default Convex always returns documents in ascending `_creationTime` order.
+- By default, Convex returns documents in ascending `_creationTime` order.
 
-- You can use `.order('asc')` or `.order('desc')` to pick whether a query is in
-  ascending or descending order.
-  If the order isn’t specified, it defaults to ascending.
+- Use `.order('asc')` or `.order('desc')` to pick ascending or descending order.
+  If unspecified, it defaults to ascending.
 
-- Document queries that use indexes will be ordered based on the columns in the index
-  and can avoid slow table scans.
+- Document queries that use indexes are ordered by the index columns and avoid full
+  table scans.
 
 ## Mutation Guidelines
 
-- Use `ctx.db.replace` to fully replace an existing document.
-  This method will throw an error if the document does not exist.
+- Use `ctx.db.replace('tableName', id, doc)` to fully replace an existing document.
+  This method throws an error if the document does not exist.
 
-- Use `ctx.db.patch` to shallow merge updates into an existing document.
-  This method will throw an error if the document does not exist.
+- Use `ctx.db.patch('tableName', id, partial)` to shallow-merge updates into an existing
+  document. This method throws an error if the document does not exist.
 
 ## Action Guidelines
 
 - Always add `"use node";` to the top of files containing actions that use Node.js
-  built-in modules.
+  built-in modules. Files with `"use node";` may only contain actions (not queries or
+  mutations).
 
-- Never use `ctx.db` inside of an action.
-  Actions don’t have access to the database.
+- Never use `ctx.db` inside an action.
+  Actions don’t have direct access to the database; use `ctx.runQuery` and
+  `ctx.runMutation` instead.
 
 - Below is an example of the syntax for an action:
 
 ```ts
+import { v } from 'convex/values';
 import { action } from './_generated/server';
 
 export const exampleAction = action({
@@ -412,26 +469,30 @@ export const exampleAction = action({
 
 ### Cron guidelines
 
-- Only use the `crons.interval` or `crons.cron` methods to schedule cron jobs.
-  Do NOT use the `crons.hourly`, `crons.daily`, or `crons.weekly` helpers.
+- `crons.interval`, `crons.cron`, `crons.hourly`, `crons.daily`, and `crons.weekly` are
+  all supported. When using wall-clock schedules (`cron`, `hourly`, `daily`, `weekly`),
+  avoid minute `:00` (top of the hour) to prevent thundering-herd spikes—pick an offset
+  minute (e.g., `{ minuteUTC: 17 }`), or omit the schedule object on `crons.hourly` so
+  Convex picks a spread minute automatically.
 
-- Both cron methods take in a FunctionReference.
-  Do NOT try to pass the function directly into one of these methods.
+- All cron methods take a `FunctionReference`. Do NOT pass the function object directly.
 
-- Define crons by declaring the top-level `crons` object, calling some methods on it,
-  and then exporting it as default.
-  For example,
+- Define crons by declaring the top-level `crons` object, registering schedules on it,
+  and exporting it as default.
+  Every function referenced via `internal.crons.*` must be exported:
 
 ```ts
 import { cronJobs } from 'convex/server';
+import { v } from 'convex/values';
 import { internal } from './_generated/api';
 import { internalAction } from './_generated/server';
 
-const empty = internalAction({
+export const empty = internalAction({
   args: {},
   returns: v.null(),
   handler: async (ctx, args) => {
     console.log('empty');
+    return null;
   },
 });
 
@@ -443,56 +504,58 @@ crons.interval('delete inactive users', { hours: 2 }, internal.crons.empty, {});
 export default crons;
 ```
 
-- You can register Convex functions within `crons.ts` just like any other file.
+- You can register Convex functions within `convex/crons.ts` just like any other file,
+  provided they are exported.
 
-- If a cron calls an internal function, always import the `internal` object from
-  ‘\_generated/api’, even if the internal function is registered in the same file.
+- If a cron calls an internal function, always import `internal` from
+  `'./_generated/api'`, even if the internal function is defined in the same file.
 
 ## File Storage Guidelines
 
 - Convex includes file storage for large files like images, videos, and PDFs.
 
-- The `ctx.storage.getUrl()` method returns a signed URL for a given file.
-  It returns `null` if the file doesn’t exist.
+- `ctx.storage.getUrl()` returns a signed URL for a given file, or `null` if the file
+  doesn’t exist.
 
 - Do NOT use the deprecated `ctx.storage.getMetadata` call for loading a file’s
-  metadata.
+  metadata. Instead, query the `_storage` system table using
+  `ctx.db.system.get('_storage', fileId)`:
 
-  ```
-                Instead, query the `_storage` system table. For example, you can use `ctx.db.system.get` to get an `Id<"_storage">`.
-  ```
-
-```
-import { query } from "./_generated/server";
-import { Id } from "./_generated/dataModel";
+```ts
+import { v } from 'convex/values';
+import { Id } from './_generated/dataModel';
+import { query } from './_generated/server';
 
 type FileMetadata = {
-    _id: Id<"_storage">;
-    _creationTime: number;
-    contentType?: string;
-    sha256: string;
-    size: number;
-}
+  _id: Id<'_storage'>;
+  _creationTime: number;
+  contentType?: string;
+  sha256: string;
+  size: number;
+};
 
 export const exampleQuery = query({
-    args: { fileId: v.id("_storage") },
-    returns: v.null(),
-    handler: async (ctx, args) => {
-        const metadata: FileMetadata | null = await ctx.db.system.get(args.fileId);
-        console.log(metadata);
-        return null;
-    },
+  args: { fileId: v.id('_storage') },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const metadata: FileMetadata | null = await ctx.db.system.get(
+      '_storage',
+      args.fileId,
+    );
+    console.log(metadata);
+    return null;
+  },
 });
 ```
 
 - Convex storage stores items as `Blob` objects.
-  You must convert all items to/from a `Blob` when using Convex storage.
+  Convert items to/from a `Blob` when reading or writing storage directly in actions.
 
-# Examples
+## Examples
 
-## Example: chat-app
+### Example: chat-app
 
-### Task
+#### Task
 
 ```
 Create a real-time chat application backend with AI responses. The app should:
@@ -506,170 +569,92 @@ The backend should provide APIs for:
 1. User management (creation)
 2. Channel management (creation)
 3. Message operations (sending, listing)
-4. AI response generation using OpenAI's GPT-4
+4. AI response generation using OpenAI's gpt-4o
 
-Messages should be stored with their channel, author, and content. The system should maintain message order
-and limit history display to the 10 most recent messages per channel.
+Messages should be stored with their channel, author, and content. The system should
+maintain message order and limit history display to the 10 most recent messages per
+channel.
 ```
 
-### Analysis
-
-1. Task Requirements Summary:
-
-- Build a real-time chat backend with AI integration
-
-- Support user creation
-
-- Enable channel-based conversations
-
-- Store and retrieve messages with proper ordering
-
-- Generate AI responses automatically
-
-2. Main Components Needed:
-
-- Database tables: users, channels, messages
-
-- Public APIs for user/channel management
-
-- Message handling functions
-
-- Internal AI response generation system
-
-- Context loading for AI responses
-
-3. Public API and Internal Functions Design: Public Mutations:
-
-- createUser:
-
-  - file path: convex/index.ts
-
-  - arguments: {name: v.string()}
-
-  - returns: v.object({userId: v.id("users")})
-
-  - purpose: Create a new user with a given name
-
-- createChannel:
-
-  - file path: convex/index.ts
-
-  - arguments: {name: v.string()}
-
-  - returns: v.object({channelId: v.id("channels")})
-
-  - purpose: Create a new channel with a given name
-
-- sendMessage:
-
-  - file path: convex/index.ts
-
-  - arguments: {channelId: v.id("channels"), authorId: v.id("users"), content:
-    v.string()}
-
-  - returns: v.null()
-
-  - purpose: Send a message to a channel and schedule a response from the AI
-
-Public Queries:
-
-- listMessages:
-
-  - file path: convex/index.ts
-
-  - arguments: {channelId: v.id("channels")}
-
-  - returns: v.array(v.object({ \_id: v.id("messages"), \_creationTime: v.number(),
-    channelId: v.id("channels"), authorId: v.optional(v.id("users")), content:
-    v.string(), }))
-
-  - purpose: List the 10 most recent messages from a channel in descending creation
-    order
-
-Internal Functions:
-
-- generateResponse:
-
-  - file path: convex/index.ts
-
-  - arguments: {channelId: v.id("channels")}
-
-  - returns: v.null()
-
-  - purpose: Generate a response from the AI for a given channel
-
-- loadContext:
-
-  - file path: convex/index.ts
-
-  - arguments: {channelId: v.id("channels")}
-
-  - returns: v.array(v.object({ \_id: v.id("messages"), \_creationTime: v.number(),
-    channelId: v.id("channels"), authorId: v.optional(v.id("users")), content:
-    v.string(), }))
-
-- writeAgentResponse:
-
-  - file path: convex/index.ts
-
-  - arguments: {channelId: v.id("channels"), content: v.string()}
-
-  - returns: v.null()
-
-  - purpose: Write an AI response to a given channel
-
-4. Schema Design:
-
-- users
-
-  - validator: { name: v.string() }
-
-  - indexes: <none>
-
-- channels
-
-  - validator: { name: v.string() }
-
-  - indexes: <none>
-
-- messages
-
-  - validator: { channelId: v.id("channels"), authorId: v.optional(v.id("users")),
-    content: v.string() }
-
-  - indexes
-    - by_channel: ["channelId"]
-
-5. Background Processing:
-
-- AI response generation runs asynchronously after each user message
-
-- Uses OpenAI’s GPT-4 to generate contextual responses
-
-- Maintains conversation context using recent message history
-
-### Implementation
-
-#### package.json
-
-```typescript
+#### Analysis
+
+1. **Task Requirements Summary**:
+   - Build a real-time chat backend with AI integration
+   - Support user creation and channel-based conversations
+   - Store and retrieve messages with proper ordering
+   - Generate AI responses automatically from chronological conversation context
+
+2. **Main Components Needed**:
+   - Database tables: `users`, `channels`, `messages`
+   - Public APIs for user/channel management and message handling (`convex/chat.ts`)
+   - Internal AI response generation and chronological context loading
+
+3. **Public API and Internal Functions Design** (`convex/chat.ts`):
+
+   Public Mutations:
+   - `createUser`: args `{ name: v.string() }`, returns `v.id('users')` — create a new
+     user with a given name.
+   - `createChannel`: args `{ name: v.string() }`, returns `v.id('channels')` — create a
+     new channel with a given name.
+   - `sendMessage`: args
+     `{ channelId: v.id('channels'), authorId: v.id('users'), content: v.string() }`,
+     returns `v.null()` — store a message and schedule `internal.chat.generateResponse`.
+
+   Public Queries:
+   - `listMessages`: args `{ channelId: v.id('channels') }`, returns
+     `v.array(v.object({ _id: v.id('messages'), _creationTime: v.number(), channelId: v.id('channels'), authorId: v.optional(v.id('users')), content: v.string() }))`
+     — list the 10 most recent messages in descending creation order.
+
+   Internal Functions:
+   - `generateResponse` (`internalAction`): args `{ channelId: v.id('channels') }`,
+     returns `v.null()` — load context, call OpenAI `gpt-4o`, and write the response.
+   - `loadContext` (`internalQuery`): args `{ channelId: v.id('channels') }`, returns
+     `v.array(v.object({ role: v.union(v.literal('user'), v.literal('assistant')), content: v.string() }))`
+     — load the 10 most recent messages reversed into chronological (oldest → newest)
+     order for the chat completion API.
+   - `writeAgentResponse` (`internalMutation`): args
+     `{ channelId: v.id('channels'), content: v.string() }`, returns `v.null()` — insert
+     the assistant reply into `messages`.
+
+4. **Schema Design** (`convex/schema.ts`):
+   - `users`: `{ name: v.string() }`, no custom indexes
+   - `channels`: `{ name: v.string() }`, no custom indexes
+   - `messages`:
+     `{ channelId: v.id('channels'), authorId: v.optional(v.id('users')), content: v.string() }`,
+     index `by_channel: ['channelId']`
+
+5. **Background Processing**:
+   - AI response generation runs asynchronously after each user message via
+     `ctx.scheduler.runAfter(0, internal.chat.generateResponse, ...)`.
+   - The `OpenAI` client is instantiated inside the action handler (never at module top
+     level) so `convex deploy` module analysis succeeds without runtime secrets.
+
+#### Implementation
+
+##### package.json
+
+> Resolve exact package versions with a 14-day release cool-off and `--ignore-scripts`
+> per `supply-chain-hardening`; `convex` `>= 1.31.0` is required for 2-argument
+> `ctx.db.*` calls.
+
+```json
 {
   "name": "chat-app",
   "description": "This example shows how to build a chat app without authentication.",
   "version": "1.0.0",
   "dependencies": {
-    "convex": "^1.17.4",
-    "openai": "^4.79.0"
+    "convex": "^1.31.0",
+    "openai": "^4.104.0"
   },
   "devDependencies": {
-    "typescript": "^5.7.3"
+    "typescript": "^5.8.0"
   }
 }
 ```
 
-#### tsconfig.json
+##### tsconfig.json
 
-```typescript
+```json
 {
   "compilerOptions": {
     "target": "ESNext",
@@ -691,19 +676,19 @@ Internal Functions:
 }
 ```
 
-#### convex/index.ts
+##### convex/chat.ts
 
 ```typescript
-import {
-  query,
-  mutation,
-  internalQuery,
-  internalMutation,
-  internalAction,
-} from './_generated/server';
 import { v } from 'convex/values';
 import OpenAI from 'openai';
 import { internal } from './_generated/api';
+import {
+  internalAction,
+  internalMutation,
+  internalQuery,
+  mutation,
+  query,
+} from './_generated/server';
 
 /**
  * Create a user with a given name.
@@ -748,12 +733,11 @@ export const listMessages = query({
     }),
   ),
   handler: async (ctx, args) => {
-    const messages = await ctx.db
+    return await ctx.db
       .query('messages')
       .withIndex('by_channel', (q) => q.eq('channelId', args.channelId))
       .order('desc')
       .take(10);
-    return messages;
   },
 });
 
@@ -768,11 +752,11 @@ export const sendMessage = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const channel = await ctx.db.get(args.channelId);
+    const channel = await ctx.db.get('channels', args.channelId);
     if (!channel) {
       throw new Error('Channel not found');
     }
-    const user = await ctx.db.get(args.authorId);
+    const user = await ctx.db.get('users', args.authorId);
     if (!user) {
       throw new Error('User not found');
     }
@@ -781,14 +765,12 @@ export const sendMessage = mutation({
       authorId: args.authorId,
       content: args.content,
     });
-    await ctx.scheduler.runAfter(0, internal.index.generateResponse, {
+    await ctx.scheduler.runAfter(0, internal.chat.generateResponse, {
       channelId: args.channelId,
     });
     return null;
   },
 });
-
-const openai = new OpenAI();
 
 export const generateResponse = internalAction({
   args: {
@@ -796,18 +778,22 @@ export const generateResponse = internalAction({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const context = await ctx.runQuery(internal.index.loadContext, {
+    // Instantiate SDK clients inside handlers so module analysis during
+    // `convex deploy` does not fail when environment variables are absent.
+    const openai = new OpenAI();
+
+    const context = await ctx.runQuery(internal.chat.loadContext, {
       channelId: args.channelId,
     });
     const response = await openai.chat.completions.create({
       model: 'gpt-4o',
       messages: context,
     });
-    const content = response.choices[0].message.content;
+    const content = response.choices[0]?.message.content;
     if (!content) {
       throw new Error('No content in response');
     }
-    await ctx.runMutation(internal.index.writeAgentResponse, {
+    await ctx.runMutation(internal.chat.writeAgentResponse, {
       channelId: args.channelId,
       content,
     });
@@ -826,20 +812,23 @@ export const loadContext = internalQuery({
     }),
   ),
   handler: async (ctx, args) => {
-    const channel = await ctx.db.get(args.channelId);
+    const channel = await ctx.db.get('channels', args.channelId);
     if (!channel) {
       throw new Error('Channel not found');
     }
-    const messages = await ctx.db
+    const recentMessages = await ctx.db
       .query('messages')
       .withIndex('by_channel', (q) => q.eq('channelId', args.channelId))
       .order('desc')
       .take(10);
 
-    const result = [];
-    for (const message of messages) {
+    // Reverse to chronological (oldest -> newest) order before sending to OpenAI.
+    recentMessages.reverse();
+
+    const result: { role: 'user' | 'assistant'; content: string }[] = [];
+    for (const message of recentMessages) {
       if (message.authorId) {
-        const user = await ctx.db.get(message.authorId);
+        const user = await ctx.db.get('users', message.authorId);
         if (!user) {
           throw new Error('User not found');
         }
@@ -871,7 +860,7 @@ export const writeAgentResponse = internalMutation({
 });
 ```
 
-#### convex/schema.ts
+##### convex/schema.ts
 
 ```typescript
 import { defineSchema, defineTable } from 'convex/server';
@@ -894,9 +883,9 @@ export default defineSchema({
 });
 ```
 
-#### src/App.tsx
+##### src/App.tsx
 
-```typescript
+```tsx
 export default function App() {
   return <div>Hello World</div>;
 }
@@ -904,46 +893,50 @@ export default function App() {
 
 ## Additional Guidelines
 
-(These are added to the original Convex rules above.)
-
 ### ID Type Safety Rules
 
-**NEVER cast strings to Convex ID types.** This bypasses type safety and causes runtime
-validation errors.
+**NEVER cast arbitrary strings to Convex ID types.** Casting bypasses type safety and
+causes runtime validation errors when passed to database operations or validators.
 
-#### FORBIDDEN Patterns:
+#### Forbidden patterns
 
 ```typescript
 // NEVER do this - dangerous string casting
-'some-string' as Id<'agents'>;
-'daily-run' as Id<'runs'>;
-'workflow-id' as Id<'workflows'>;
-
-// NEVER do this - bypassing validation
-const agentId = 'fake-id' as Id<'agents'>;
+const badAgentId = 'some-string' as Id<'agents'>;
+const badRunId = 'daily-run' as Id<'runs'>;
+const fakeId = '12345;agents' as Id<'agents'>; // Synthetic format is still invalid!
 ```
 
-#### CORRECT Patterns:
+#### Correct patterns
 
 ```typescript
-// Use proper database operations to get real IDs
-const agentId = await ctx.db.insert('agents', { ... });
-const logger = createEventLogger(ctx, 'agent', runId, agentId);
+// 1. Obtain real IDs from database inserts (including in tests via `t.run`)
+const agentId = await ctx.db.insert('agents', { name: 'planner' });
 
-// If unavoidable for testing, use mock IDs that follow Convex format.
-// (Only do this if unavoidable.)
-const mockAgentId = '12345;agents' as Id<'agents'>;  // OK - looks like real Convex ID
+// In `convex-test`:
+const testAgentId = await t.run(async (ctx) => {
+  return await ctx.db.insert('agents', { name: 'planner' });
+});
+
+// 2. Validate and narrow untrusted external strings with `ctx.db.normalizeId`
+const normalizedId = ctx.db.normalizeId('agents', rawIdFromUrl);
+if (!normalizedId) {
+  throw new Error('Invalid agent ID');
+}
+const agent = await ctx.db.get('agents', normalizedId);
 ```
 
-#### Key Principles:
+#### Key principles
 
-1. **Convex IDs are opaque database identifiers** - they must come from database
-   operations
-
-2. **Never create fake IDs for logging or testing** - use valid ids or avoid ids
-   entirely
-
-3. **Test IDs should follow Convex format** - if test ids `'12345;tableName'` pattern
+1. **Convex IDs are opaque database identifiers**—always obtain them from
+   `ctx.db.insert(...)` or existing documents, including in tests (`t.run(...)` in
+   `convex-test`).
+2. **Never fabricate mock IDs**—synthetic strings like `'12345;agents'` are an internal
+   test-harness artifact, not valid Convex IDs, and will fail validation outside a
+   matching mock.
+3. **Validate untrusted string IDs at boundaries**—use
+   `ctx.db.normalizeId('tableName', rawId)`, which returns `Id<'tableName'> | null`
+   without throwing.
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

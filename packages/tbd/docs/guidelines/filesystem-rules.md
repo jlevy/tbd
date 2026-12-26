@@ -63,7 +63,12 @@ append forced through replace-the-whole-file has to read and rewrite the file, w
 loses the concurrency property that made append correct, and turns an O(1) write into an
 O(size) one. For create-only output, atomicity and collision policy are independent:
 stage the complete file, then use a commit primitive that atomically refuses an existing
-target.
+target. Portable no-replace publication has platform caveats: Linux offers
+`renameat2(..., RENAME_NOREPLACE)` and macOS offers `renamex_np(..., RENAME_EXCL)`,
+whereas the portable fallback (`link(temp, dest)` followed by `unlink(temp)`) refuses an
+existing destination atomically but can leave the staging link behind if cleanup
+fails—and hard links are unavailable on some filesystems (such as FAT/exFAT). Document
+which primitive or recovery guarantee the contract provides.
 
 Enforce the rule in code that publishes files.
 Restrict raw truncating calls there and provide named alternatives for each contract, so
@@ -140,15 +145,32 @@ The full same-filesystem replacement sequence:
    be on another filesystem, which makes step 5 a cross-device move);
 2. write all bytes and flush the writer;
 3. copy required permissions to the temp file;
-4. sync the temp file when crash durability is required;
+4. sync the temp file when crash durability is required.
+   On macOS, use `fcntl(fd, F_FULLFSYNC)` when the contract requires a best-effort flush
+   through the drive cache on a supported device;
 5. atomically replace the destination;
-6. sync the parent directory where supported and required.
+6. sync the parent directory where supported and required (a POSIX directory-fd sync;
+   Windows has no equivalent user-mode directory-sync call).
 
 Overwrite semantics of the final replacement differ by platform and by API. Read the
-exact call rather than assuming every rename replaces atomically: POSIX `rename`
-atomically replaces the destination, but on Windows, C `rename` and `MoveFile` fail when
-the destination exists, `MoveFileEx` with `MOVEFILE_REPLACE_EXISTING` is not documented
-as atomic, and only `ReplaceFile` is designed for atomic replacement.
+exact call rather than assuming every rename replaces atomically:
+
+- **POSIX `rename(2)`** atomically replaces an existing regular file on the same
+  filesystem, even while other processes hold it open.
+- **Windows C `rename` and `MoveFileW`** fail when the destination already exists.
+- **Windows `MoveFileExW(..., MOVEFILE_REPLACE_EXISTING)`** (used by Rust’s
+  `std::fs::rename` and `tempfile::NamedTempFile::persist`) creates or replaces the
+  destination in one operation, but can fail with a sharing or permission error if
+  another handle holds the destination open without `FILE_SHARE_DELETE`.
+- **Windows 10+ `SetFileInformationByHandle` (`FileRenameInfoEx` with
+  `FILE_RENAME_FLAG_POSIX_SEMANTICS | FILE_RENAME_FLAG_REPLACE_IF_EXISTS`)** provides
+  POSIX-like atomic replacement over open files on supporting filesystems (such as
+  NTFS).
+- **Windows `ReplaceFileW`** is *not* a general atomic create-or-replace primitive: it
+  requires the destination to already exist (failing with `ERROR_FILE_NOT_FOUND` for new
+  files) and executes a multi-step metadata/backup sequence that can fail non-atomically
+  (error codes `1175`–`1177`). Use it only when preserving an existing destination’s
+  ACLs, creation metadata, or alternate data streams is specifically required.
 
 ## Make Metadata Policy Explicit
 
@@ -168,7 +190,11 @@ inherit.
 - Never derive backup names through lossy path conversion.
 - Make restore behavior explicit when both backup and destination exist.
 - For collisions, choose fail, deterministic suffix, or explicit overwrite—and say
-  which.
+  which. Do not rely solely on exact byte-string equality to predict collisions across
+  platforms: macOS (APFS/HFS+) and Windows (NTFS) are typically case-insensitive, and
+  some filesystems normalize Unicode (NFD versus NFC), so distinct strings can name the
+  same file on disk. Rely on the filesystem’s own atomic no-replace primitive or
+  platform-aware equivalence checks when collisions must be caught reliably.
 - Bound suffix searches or make them cancellable; an unbounded search hidden inside a
   critical operation is a hang.
 - Create destination parents only when the command contract says it may.
@@ -245,11 +271,16 @@ Before operating recursively, decide whether each operation acts on a link, on i
 target, or on neither.
 
 - Do not follow links outside an authorized root unless that is explicitly allowed.
+  On Windows, treat NTFS directory junctions and mount-point reparse points with the
+  same boundary checks as symlinks—reparse points can redirect traversal outside a root
+  just like POSIX symlinks.
 - Check the resolved target after link resolution, not only the lexical input path.
   A prefix check on the pre-resolution path is not a containment check.
-- Expect time-of-check/time-of-use races wherever untrusted users can mutate the tree,
-  and use directory-relative or capability-oriented APIs when the boundary must actually
-  hold against them.
+- Enforce containment during resolution when untrusted users can mutate the tree.
+  On Linux, use `openat2` with `RESOLVE_BENEATH` or `RESOLVE_IN_ROOT`, as appropriate.
+  With `openat`, walk validated relative components from a trusted directory descriptor,
+  rejecting `..` and opening each component with `O_NOFOLLOW`. The flag protects only
+  the final component of any one call.
 - Canonicalize only when resolving links *and* requiring existence is the intended
   behavior; canonicalization changes semantics and can itself expose paths outside a
   root.

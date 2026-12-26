@@ -499,6 +499,7 @@ const CROSS_CUTTING_NAMES = new Set([
   'agent-model-tiers',
   'agent-policy-grants',
   'agent-run-operations-rules',
+  'agent-session-bootstrap',
   'backward-compatibility-rules',
   'ci-and-gates-rules',
   'code-review-rules',

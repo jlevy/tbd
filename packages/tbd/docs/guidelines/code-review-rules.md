@@ -44,8 +44,8 @@ refactor is not.
 
 ## Load the Rules That Own the Changed Surface
 
-Load the general guidelines for every review, then add only the documents matching the
-diff and its runtime boundaries:
+Load `general-eng-agent-principles` for every review, then add only the cross-cutting
+and language documents matching the diff and its runtime boundaries:
 
 | Changed surface | Additional guideline |
 | --- | --- |
@@ -55,7 +55,7 @@ diff and its runtime boundaries:
 | Dependencies added, upgraded, or newly executed at build time | `supply-chain-hardening` |
 | Public API or persisted data shape | `backward-compatibility-rules` |
 | Test placement, fixtures, snapshots, or coverage | `general-testing-rules` |
-| Language-specific code | the language’s `*-rules` and `*-lint-format-rules` |
+| Language-specific code | the language’s `*-rules` and, where one exists, its `*-lint-format-rules` |
 
 Also load the project’s own contracts.
 Do not review from this process document alone: it says how to review, not what is

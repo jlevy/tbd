@@ -931,7 +931,7 @@ export function registerForkSubcommands(docs: Command): void {
   docs
     .command('list')
     .description('List all docs across kinds, with [forked]/[customized]/[local] markers')
-    .option('--kind <kind>', 'restrict to a kind (guideline|shortcut|template)')
+    .option('--kind <kind>', 'restrict to a kind (guideline|shortcut|template|reference)')
     .action(async (options: ListOptions, command: Command) => {
       await new DocsListHandler(command).run({
         kind: options.kind,

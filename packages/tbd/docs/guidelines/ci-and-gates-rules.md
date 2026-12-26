@@ -144,14 +144,23 @@ Capture first, then test the captured value:
 # Bad: a failing `cargo tree` makes this check pass.
 ! cargo tree -p core --prefix none | grep -qE '^(clap|anyhow) '
 
-# Good: the command's own failure is fatal, and grep reads real input.
+# Explicit `shell: bash` in GitHub Actions enables `set -o pipefail`. If the pipe fills,
+# `grep -q` can exit on a match, leaving `printf` with SIGPIPE (141), which `!` inverts to 0.
+# tree="$(cargo tree -p core --prefix none)" || exit 1
+# ! printf '%s\n' "$tree" | grep -qE '^(clap|anyhow) ' || exit 1
+
+# Good: the command's own failure is fatal, and grep reads from a here-string (no pipe,
+# no SIGPIPE). In POSIX sh without here-strings, omit `-q` and redirect stdout to
+# `/dev/null` so `grep` drains stdin instead of exiting early.
 tree="$(cargo tree -p core --prefix none)" || exit 1
-! printf '%s\n' "$tree" | grep -qE '^(clap|anyhow) ' \
-  || { echo 'core must not depend on clap or anyhow'; exit 1; }
+if grep -qE '^(clap|anyhow) ' <<< "$tree"; then
+  echo 'core must not depend on clap or anyhow' >&2
+  exit 1
+fi
 ```
 
-`set -o pipefail` addresses the same class where the shell supports it, but capturing is
-explicit and portable across runners.
+Capturing first and avoiding `grep -q` in a negated pipeline is explicit and safe under
+both default shells and `set -o pipefail`.
 
 **Evidence a machine records about itself proves nothing.** When a check compares output
 to a committed recording, and the same machine can regenerate the recording, it compares
@@ -174,23 +183,29 @@ checks, or equivalent conditionals is invisible to a linter and a type checker r
 on one platform.
 If CI lints only on Linux, platform-gated modules have never been linted
 anywhere. Lint-check the other targets explicitly—checking, not building, so no
-cross-linker is needed.
+cross-linker is needed for pure-Rust crates.
+(Crates whose `build.rs` compiles C/C++ via `cc`, probes target headers, or links native
+extension libraries such as `pyo3` still need target toolchains/sysroots or
+native-runner lint jobs for those targets.)
 
 This needs **two** targets, and collapsing them into one is how the check quietly stops
 checking. Locally, a missing target should be a skip: developers should not have to
 install every cross target to run `make lint`. In CI, a missing target must be a
 failure, because a runner with none of them installed skips every target, lints none of
-the platform-gated code, and reports the same green as a full pass:
+the platform-gated code, and reports the same green as a full pass.
+Copy tbd’s reference helper (`check-rust-gate.mjs`) into a committed project path such
+as `scripts/check-rust-gate.mjs`—do **not** invoke it from `.tbd/docs/`, which is
+gitignored and absent on clean CI checkouts:
 
 ```bash
 # Local discovery: lint installed targets and name every skip.
-node .tbd/docs/guidelines/scripts/check-rust-gate.mjs cross-targets \
+node scripts/check-rust-gate.mjs cross-targets \
   --mode local \
   --target x86_64-apple-darwin \
   --target x86_64-pc-windows-msvc
 
 # Required CI gate: fail before linting if any declared target is unavailable.
-node .tbd/docs/guidelines/scripts/check-rust-gate.mjs cross-targets \
+node scripts/check-rust-gate.mjs cross-targets \
   --mode strict \
   --target x86_64-apple-darwin \
   --target x86_64-pc-windows-msvc
@@ -301,18 +316,22 @@ Keep lockfile and dependency-integrity verification enabled on cache hits too.
   (`${{ true }}`). Fail on zero discovered jobs where validation expects them, following
   [Prevent Gates From Passing Without Running Their Checks](#prevent-gates-from-passing-without-running-their-checks).
 
-This dependency-cache excerpt assumes `main` is the default branch and `DEPS_DIR`
-contains only verified third-party build data:
+This dependency-cache excerpt assumes `main` is the default branch, `DEPS_DIR` contains
+only verified third-party build data, and a prior step verifies that `Cargo.lock` exists
+so `hashFiles('Cargo.lock')` cannot silently evaluate to an empty string and collapse
+the cache key:
 
 ```yaml
+- name: Verify lockfile present for cache key
+  run: test -s Cargo.lock
 - id: deps
-  uses: actions/cache/restore@<40-hex> # v4
+  uses: actions/cache/restore@<40-hex> # v5
   with:
     path: ${{ env.DEPS_DIR }}
     key: deps-${{ runner.os }}-${{ runner.arch }}-${{ matrix.toolchain }}-${{ matrix.features }}-${{ hashFiles('Cargo.lock') }}
 # ... verify dependencies, build, and test even on a cache hit ...
 - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.deps.outputs.cache-hit != 'true'
-  uses: actions/cache/save@<40-hex> # v4
+  uses: actions/cache/save@<40-hex> # v5
   with:
     path: ${{ env.DEPS_DIR }}
     key: ${{ steps.deps.outputs.cache-primary-key }}

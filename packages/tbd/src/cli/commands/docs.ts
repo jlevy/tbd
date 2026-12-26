@@ -649,7 +649,7 @@ docsCommand
   .argument('<names...>', 'doc name(s) (e.g. python-rules, tbd-docs)')
   .option('--section <name>', 'show one section of the doc')
   .option('--sections', 'list the doc’s sections')
-  .option('--kind <kind>', 'restrict to a kind (guideline|shortcut|template)')
+  .option('--kind <kind>', 'restrict to a kind (guideline|shortcut|template|reference)')
   .action(async (names: string[], options: ShowOptions, command: Command) => {
     await new DocsShowHandler(command).run(names, options);
   });

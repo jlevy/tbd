@@ -25,7 +25,7 @@ automatically handles recovery in most cases.
 ```bash
 # Run sync - auto-saves to outbox on permanent failure
 tbd sync
-# ⚠️  Push failed: HTTP 403
+# ✗ Push failed: HTTP 403
 # ✓ Saved 2 issue(s) to outbox (automatic backup)
 
 # Commit the outbox to your working branch
@@ -71,9 +71,12 @@ The discarded value is in the attic, not only in git history, and it reached eve
 along with the merge.
 
 ```bash
-# What was discarded, newest first
+# What was discarded, newest first (human-readable relative times)
 tbd attic list
 tbd attic list proj-a7k2            # just this issue
+
+# Get the exact ISO <timestamp> required by show and restore
+tbd attic list proj-a7k2 --json
 
 # What the entry holds
 tbd attic show proj-a7k2 2026-01-15T10:30:00Z

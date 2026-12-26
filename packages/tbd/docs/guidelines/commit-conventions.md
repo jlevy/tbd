@@ -21,9 +21,13 @@ software development.
 ```
 
 - First line short, ideally 72 characters or less
-- Use imperative mood ("Add feature" not “Added feature”)
+- Use imperative mood (“Add feature” not “Added feature”)
 - No scope by default; only use when disambiguation is needed (e.g., `fix(parser):`)
 - For breaking changes: add `!` before `:` AND include `BREAKING CHANGE:` in the footer
+  (Conventional Commits 1.0.0 requires either one; requiring both is our stricter
+  convention so breaking changes stand out in one-line logs and carry migration
+  details). In interactive shells such as zsh with history expansion enabled,
+  single-quote the message (`git commit -m 'feat!: ...'`) so `!` is not expanded.
 
 ## Types
 
@@ -51,8 +55,10 @@ The type indicates the *category of artifact* being changed.
 Corrections within a category use that category’s type (e.g., fixing a typo in docs is
 `docs:`, not `fix:`).
 
-Note: `plan`, `research`, `ops`, and `process` are extensions for agentic development,
-not part of the standard Conventional Commits spec.
+Note: Conventional Commits 1.0.0 formally standardizes `feat` and `fix` (other classic
+types such as `style`, `refactor`, `test`, `chore`, and `docs` come from the Angular
+convention). `plan`, `research`, `ops`, and `process` are extensions for agentic
+development.
 
 **Key distinctions:** `docs` is for users; `plan` is design/specs for building;
 `research` is internal learning/investigation; `ops` is operational work; `process` is
@@ -72,8 +78,8 @@ refactor: Extract validation logic to separate module
 test: Add golden tests for sync command
 chore: Update dependencies
 plan: Add design document for dependency resolution
-research: Comparison of TypeScript monorepo build tools
-research: A summary of SEO best practices in 2026
+research: Compare TypeScript monorepo build tools
+research: Summarize SEO best practices in 2026
 ops: Update issue status for auth feature
 ops: Sync beads with remote
 process: Add TDD guidelines for agent workflows

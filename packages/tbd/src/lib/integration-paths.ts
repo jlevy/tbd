@@ -225,9 +225,9 @@ export const TIER_AGENTS_DISPLAY: Record<TierAgentPlatform, string> = {
 // scripts under its own directory (Claude Code under `.claude/scripts/` and
 // Codex under `.codex/`) rather than sharing a single neutral `scripts/agent/`
 // copy. Per-agent copies keep each surface self-contained: Codex hooks never
-// reference `.claude/`, so Codex setup does not depend on Claude Code setup.
-// (See cli-agent-skill-patterns §6.6: per-agent copies are a valid alternative
-// to a shared neutral script.)
+// reference `.claude/`, so Codex setup does not depend on Claude Code setup
+// (an intentional surface-isolation tradeoff; see `agent-session-bootstrap`
+// and `cli-agent-skill-patterns` for when a shared neutral script is preferred).
 
 // =============================================================================
 // Path Resolution Utilities

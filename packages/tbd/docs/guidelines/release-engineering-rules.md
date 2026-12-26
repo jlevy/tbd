@@ -150,6 +150,13 @@ Each channel artifact has one build, one validation path, and one digest.
 Publish those exact bytes; rebuilding between validation and upload means the release
 shipped something it did not test.
 
+Never restore a build or dependency cache when producing a release artifact—including in
+upstream jobs or reusable workflows whose outputs are promoted to a release.
+A cached dependency or compiled build output can silently alter published bytes even
+when the build job has no publication credentials.
+On GitHub Actions, require effective `cache-mode: none` on release workflows and all
+artifact-producing release jobs (matching `ci-and-gates-rules`).
+
 Build-once is a per-artifact rule, not a claim that every channel shares a binary.
 A static Linux archive and a glibc-compatible wheel may be intentionally different
 products. Each gets its own manifest entry and must be built once, validated in packaged
@@ -242,9 +249,15 @@ absent, identical, conflicting, or unknown.
 
 Use a draft GitHub release when it helps stage validated assets and delay the public
 announcement until registries verify.
-Existing assets may be skipped only after exact filename and digest comparison.
-Do not print a global success message while a required channel or post-publication probe
-remains incomplete.
+When GitHub Immutable Releases are enabled on the repository, drafting first is
+**required**: assets and checksums can only be added or edited while the release is a
+draft. Publishing an immutable release permanently locks both its assets and its Git
+tag—even deleting the release does not allow reusing the tag name (only non-artifact
+fields such as the release title and notes remain editable)—so upload and verify every
+manifest-declared asset before publishing the release as the final step.
+Existing assets in a draft may be skipped only after exact filename and digest
+comparison. Do not print a global success message while a required channel or
+post-publication probe remains incomplete.
 
 ## Test Release Logic Outside the Workflow
 
@@ -295,14 +308,16 @@ A retry must not erase the only evidence of a failed or partially successful run
 - [ ] Rehearsal runs the real non-publishing path with explicit identity and no publish
   credentials.
 - [ ] The remote pre-release gate and known-failure probes pass.
-- [ ] Release tools, actions, build images, and dependency resolution are pinned.
+- [ ] Release tools, actions, build images, and dependency resolution are pinned, and
+  release artifact producers disable cache restoration (`cache-mode: none`).
 - [ ] Build and validation jobs are read-only; publish permissions are job-scoped and
   environment-protected.
 - [ ] Every required artifact has a frozen filename, digest, compatibility contract, and
   packaged-artifact smoke test.
 - [ ] The artifact manifest is immutable and channel progress is recorded separately.
 - [ ] Channel reruns compare filenames and hashes, skip only identical state, and fail
-  conflicts.
+  conflicts; immutable GitHub Releases stage and verify all assets in draft before
+  publishing.
 - [ ] Final evidence and announcement wait for every required channel and install probe.
 - [ ] Partial publication, defective artifacts, credential compromise, and target
   failure have documented recovery paths.

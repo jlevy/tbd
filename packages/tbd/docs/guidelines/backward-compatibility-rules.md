@@ -4,7 +4,7 @@ description: Guidelines for maintaining backward compatibility only for real con
 author: Joshua Levy (github.com/jlevy) with LLM assistance
 category: general
 ---
-## Backward Compatibility Guidelines
+# Backward Compatibility Rules
 
 Compatibility work preserves existing consumers and data across a contract change.
 It is justified only when a real consumer cannot update with the producer or data
@@ -20,7 +20,7 @@ Each later change must account for every retained path, so the cost compounds.
 Because the paths look like real constraints, agents also propagate them.
 Decide before implementation and carry only the cost tied to a verified boundary.
 
-### Identify the Compatibility Boundary
+## Identify the Compatibility Boundary
 
 Apply the decision independently to each contract area.
 A compatibility boundary may involve:
@@ -50,7 +50,7 @@ Verify the facts that define the boundary:
 If these facts are unknown, investigate or ask.
 Do not invent a boundary or break a confirmed public one on an assumption.
 
-### Choose the Smallest Valid Response
+## Choose the Smallest Valid Response
 
 - **DO NOT MAINTAIN:** Update all producers, consumers, tests, and docs together.
   Remove the old names, shapes, stubs, and branches.
@@ -71,7 +71,7 @@ are not backward compatibility.
 Use them when mismatches can occur but old behavior need not remain supported.
 Do not add a version identifier unless the system checks it.
 
-### State Requirements Once
+## State Requirements Once
 
 > Copy this template into a specification and choose the smallest valid response or
 > combination for each area.
@@ -94,7 +94,7 @@ Record stable answers in project guidance rather than re-deciding them for every
 Revisit them when the boundary changes, such as after a first public release, external
 adoption, independent deployment, or newly persisted data.
 
-### Remove Compatibility When the Boundary Ends
+## Remove Compatibility When the Boundary Ends
 
 Delete compatibility code when its named consumer disappears or its migration completes.
 Do not defer aliases, fallbacks, or shims as future cleanup.

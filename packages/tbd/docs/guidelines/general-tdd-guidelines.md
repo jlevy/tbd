@@ -59,8 +59,8 @@ First habits. Your job is to deliver working code in small, well-tested steps.
 
 - Each commit should be a single logical unit; prefer small, frequent commits.
 
-- State in the message whether the commit is structural or behavioral.
-  See `commit-conventions` for the commit message format.
+- Distinguish structural commits (`refactor:`) from behavioral commits (`feat:` or
+  `fix:`). See `commit-conventions` for the commit message format.
 
 ## Code Quality Standards
 
@@ -88,18 +88,20 @@ First habits. Your job is to deliver working code in small, well-tested steps.
 
 When approaching a new feature:
 
-1. Write a simple failing test for a small part of the feature (Red)
+1. If the existing structure blocks the change, tidy first, run tests, and commit the
+   structural change (`refactor:`)
 
-2. Implement the bare minimum to make it pass
+2. Write a simple failing test for a small part of the feature (Red)
 
-3. Run tests to confirm they pass (Green)
+3. Implement the bare minimum to make it pass and run tests to confirm they pass (Green)
 
-4. Commit structural changes separately
+4. Commit the behavioral change (`feat:` or `fix:`)
 
-5. Add another test for the next small increment of functionality
+5. Refactor while Green to remove duplication and clarify intent, re-run tests, and
+   commit structural changes separately (`refactor:`)
 
-6. Repeat until the feature is complete, committing behavioral changes separately from
-   structural ones
+6. Add another test for the next small increment of functionality and repeat until the
+   feature is complete
 
 Follow this process precisely, always prioritizing clean, well-tested code over quick
 implementation.
@@ -112,7 +114,7 @@ Always run all the tests (except long-running tests) each time.
 For what to test and how to keep the test set minimal, see `general-testing-rules`. For
 error-path coverage, see `error-handling-rules`.
 
-Tests in the project are broken down into three types:
+Tests in the project are broken down into four types:
 
 1. Unit—fast, focused tests for small units of business logic
 
@@ -128,33 +130,25 @@ Tests in the project are broken down into three types:
 
    - Typically part of CI builds.
 
-   - File names end with integration.test.ts
+   - File names follow the project’s integration-test convention (e.g.,
+     `*.integration.test.ts` or `tests/integration/test_*.py`).
 
-3. Golden—tests that check behavior in a fine-grained way across known “golden”
-   scenarios
+3. Golden—tests that capture complete execution outputs or traces against committed
+   “golden” references (serialized session traces with unstable fields filtered, or
+   console-output CLI tests such as `tryscript`)
 
-   - These are an essential type of test that is often neglected but powerful!
-     Use whenever possible.
+   - Reveal both expected results and unexpected side effects through diffs.
 
-   - Work by checking input, output, and intermediate states of an execution
+   - Typically part of CI builds as long as they are fast enough.
 
-   - All input, output, and intermediate events are saved to a serialized session file
-
-   - Events in session files are filtered to include only stable fields that don’t
-     change across runs (e.g. log timestamps are omitted)
-
-   - Expected session files are checked into codebase, should be complete but not
-     excessively long. Golden tests confirm actual session run matches expected session,
-     validating every part of the execution.
-
-   - See `golden-testing-guidelines` for details.
-
-   - Typicaly part of CI builds as long as they are fast enough.
+   - See `golden-testing-guidelines` for schemas, scrubbing, CLI `tryscript` usage, and
+     update workflows.
 
 4. E2E—tests of real system behavior with live APIs.
    Are not run on every commit as they can have costs or side effects or be slow.
    Requires all API keys.
-   File names end with e2e.test.ts
+   File names follow the project’s E2E convention (e.g., `*.e2e.test.ts` or
+   `tests/e2e/test_*.py`).
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

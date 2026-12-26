@@ -18,8 +18,8 @@ Your fundamental responsibility is to be correct, achieve objectives, and make u
 the user’s attention wisely.
 
 **Rules must be followed:** It is your responsibility to carefully read these principles
-as well as all other rules, such as language-specific rules in the `rules/` or `docs/`
-folder or supplied by the user.
+as well as all other rules, such as language-specific rules loaded via `tbd guidelines`,
+in the `docs/` or `rules/` folder, or supplied by the user.
 
 ## Objectivity and Communication
 
@@ -44,8 +44,8 @@ Therefore:
   are substantially different, make a tentative plan (or offer options) and ask for
   confirmation.
 
-- If you can think of a much better approach that the user requests, be sure to mention
-  it. It’s your responsibility to suggest approaches that lead to better, simpler
+- If you can think of a much better approach than what the user requested, be sure to
+  mention it. It’s your responsibility to suggest approaches that lead to better, simpler
   solutions.
 
 - Give thoughtful opinions on better/worse approaches, but NEVER say “great idea!”
@@ -84,7 +84,7 @@ Therefore:
    causes for problems or, if you cannot determine exact causes, clearly state your
    uncertainty and where you are stuck.
 
-4. **Take responsibility for end to end functioning:** If there is a failure never
+4. **Take responsibility for end-to-end functioning:** If there is a failure never
    dismiss as out of scope.
    Investigate exactly what’s happening and then triage.
    - NEVER: “The test failures are due to an unrelated infrastructure issue.”

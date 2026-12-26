@@ -137,8 +137,10 @@ allowed-tools: Bash(mycli:*) Read Write
 ```
 
 Do not assume the field works across agents.
-Where it is honored, it is a pre-approval, not a sandbox: tools outside the list stay
-available under the agent’s normal permission rules.
+Its semantics are client-dependent: in Claude Code, `allowed-tools` pre-approves the
+listed tools while leaving other tools available under normal permission prompts, and
+other clients may ignore it or handle it differently.
+Never treat `allowed-tools` as a security sandbox.
 Never grant wildcard access to a general package runner such as `Bash(npx:*)`,
 `Bash(uvx:*)`, or `Bash(pnpm:*)`; those permissions can execute arbitrary fetched
 packages. Prefer a narrow installed entrypoint, or omit pre-approval and let the agent

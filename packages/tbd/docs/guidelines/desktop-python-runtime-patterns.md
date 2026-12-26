@@ -6,7 +6,7 @@ category: desktop
 ---
 # Desktop Python Runtime Patterns
 
-**Last Updated:** 2026-11-08
+**Last Updated:** 2026-12-25
 
 ## Executive Summary
 
@@ -74,22 +74,23 @@ but several open uv issues listed below would change specific recommendations.
 
 ### Last Researched Versions
 
-Observed 2026-11-08 through the GitHub Releases API, the PyPI JSON API, and the
-crates.io API. The 14-day cool-off in
+Observed 2026-12-25 through the GitHub Releases API, the PyPI JSON API, and the
+crates.io API; the local experiment timings and probes below were collected on
+2026-11-08 with uv 0.13.5 and PBS 20261021. The 14-day cool-off in
 [Supply-Chain Hardening](https://github.com/jlevy/tbd/blob/main/packages/tbd/docs/guidelines/supply-chain-hardening.md)
-means a release is eligible only if its UTC publish date is on or before 2026-10-25;
+means a release is eligible only if its UTC publish date is on or before 2026-12-11;
 where the newest release is younger, the table gives the aged release as the pin.
 
 | Tool | Pin | Newest (published) | Check For Updates |
 | --- | --- | --- | --- |
-| **uv** | 0.13.5 (2026-10-22) | 0.13.7 (2026-11-03); 0.13.6 (2026-10-27) also too recent | [GitHub releases](https://github.com/astral-sh/uv/releases), [changelog](https://github.com/astral-sh/uv/blob/main/CHANGELOG.md). Never pin below **0.12.12** (2026-09-09), the first release whose macOS executables are Developer ID signed and notarized and whose Windows executables are Authenticode signed. 0.13.5 rejects compromised eMudhra intermediates (`rustls-webpki` 0.103.16) and embeds python-build-standalone 20261021 download metadata. 0.13.0 made 3.15 the default Python and changed cache formats. |
-| **python-build-standalone** (PBS) | 20261021 (2026-10-21) | 20261026 (2026-10-26) | [GitHub releases](https://github.com/astral-sh/python-build-standalone/releases). Pinning uv pins this too: each uv release embeds the URLs and SHA-256 digests of the builds it installs. No `universal2` macOS builds exist; macOS ships `aarch64-apple-darwin` and `x86_64-apple-darwin` only. |
-| **CPython** | 3.14.9 or 3.13.17 (both PBS 20261021) | 3.15.1 is also built | [python.org downloads](https://www.python.org/downloads/). Choose the minor by wheel availability, not by recency: the newest PyYAML (6.0.3) publishes no `cp315` wheels, so a 3.15 lock installed with `--no-build` fails on it. |
+| **uv** | 0.13.14 (2026-12-10; 0.13.12 of 2026-12-01 also eligible) | 0.14.0 (2026-12-17); 0.13.15 (2026-12-12) and 0.13.16–0.13.17 (2026-12-16) also too recent | [GitHub releases](https://github.com/astral-sh/uv/releases), [changelog](https://github.com/astral-sh/uv/blob/main/CHANGELOG.md). Never pin below **0.12.12** (2026-09-09), the first release whose macOS executables are Developer ID signed and notarized and whose Windows executables are Authenticode signed. 0.13.5+ rejects compromised eMudhra intermediates (`rustls-webpki` 0.103.16), and 0.13.14 embeds python-build-standalone 20261201 download metadata. 0.13.0 made 3.15 the default Python and changed cache formats. |
+| **python-build-standalone** (PBS) | 20261201 (embedded in uv 0.13.14); 20261208 (2026-12-09) / 20261211 (2026-12-11) standalone | 20261215 (2026-12-15) | [GitHub releases](https://github.com/astral-sh/python-build-standalone/releases). Pinning uv pins this too: each uv release embeds the URLs and SHA-256 digests of the builds it installs. No `universal2` macOS builds exist; macOS ships `aarch64-apple-darwin` and `x86_64-apple-darwin` only. |
+| **CPython** | 3.14.10 or 3.13.18 (both PBS 20261201 in uv 0.13.14) | 3.15.2 is also built | [python.org downloads](https://www.python.org/downloads/). Choose the minor by wheel availability, not by recency: the newest PyYAML (6.0.3) publishes no `cp315` wheels, so a 3.15 lock installed with `--no-build` fails on it. |
 | **PyInstaller** | 6.22.3 (2026-09-12) | 6.22.3 | [changelog](https://pyinstaller.org/en/stable/CHANGES.html). Python 3.8–3.15. |
-| **Nuitka** | 4.3.1 (2026-10-17) | 4.3.5 (2026-11-08); 4.3.4 and 4.3.3 also too recent | [PyPI](https://pypi.org/project/Nuitka/). Releases every few days; AGPLv3 with a commercial edition. |
+| **Nuitka** | 4.4.2 (2026-12-08) | 4.4.4 (2026-12-17); 4.4.3 (2026-12-12) also too recent | [PyPI](https://pypi.org/project/Nuitka/). Releases every few days; AGPLv3 with a commercial edition. |
 | **py2app** | 0.28.10 (2026-02-13) | 0.28.10 | [GitHub](https://github.com/ronaldoussoren/py2app). The 2.0 rewrite on `main` is unreleased. |
-| **Briefcase** | 0.4.6 (2026-10-13) | 0.4.7 (2026-10-27) | [release notes](https://briefcase.beeware.org/en/stable/about/releases/). 0.4.7 fixes [GHSA-j2qc-j92x-qqhj](https://github.com/beeware/briefcase/security/advisories/GHSA-j2qc-j92x-qqhj), a Windows-only cache-filename path traversal; macOS and Linux builds on 0.4.6 are not exposed. |
-| **PyApp** | 0.30.0 (2026-10-12) | 0.31.0 (2026-10-27) | [crates.io](https://crates.io/crates/pyapp). 0.31.0 updates TLS trust dependencies after a certificate-authority compromise for `--locked` builds. The PyPI project named `pyapp` is unrelated. |
+| **Briefcase** | 0.4.8 (2026-12-09; 0.4.7+ cleared cool-off) | 0.4.8 | [release notes](https://briefcase.beeware.org/en/stable/about/releases/). 0.4.7+ fixes [GHSA-j2qc-j92x-qqhj](https://github.com/beeware/briefcase/security/advisories/GHSA-j2qc-j92x-qqhj), a Windows cache-filename path traversal. |
+| **PyApp** | 0.31.0 (2026-10-27; cleared cool-off) | 0.31.0 | [crates.io](https://crates.io/crates/pyapp). 0.31.0 updates TLS trust dependencies after a certificate-authority compromise for `--locked` builds. The PyPI project named `pyapp` is unrelated. |
 | **PyOxidizer** | Do not use | 0.24.0 (2022-12-30) | [GitHub](https://github.com/indygreg/PyOxidizer). Last commit 2024-11-03; Anki left it as “abandoned” ([anki#3081](https://github.com/ankitects/anki/issues/3081)). |
 
 ### Reminders When Updating
@@ -186,13 +187,13 @@ These remain the right tools for a fixed backend.
 For a runtime-extensible app, use them only as a signing and packaging step around a
 bundle you assemble yourself.
 
-| Tool | Status (2026-11-08) | Runtime plugin installs | Notes |
+| Tool | Status (2026-12-25) | Runtime plugin installs | Notes |
 | --- | --- | --- | --- |
 | **PyInstaller** 6.22.3 | Maintained, Python 3.8–3.15 | No installer in the frozen app; entry points need `--copy-metadata` | Ad-hoc signs by default; with `--codesign-identity` signs binaries and enables the hardened runtime ([feature notes](https://pyinstaller.org/en/stable/feature-notes.html)). 6.16.0 added python-build-standalone POSIX support. |
-| **Nuitka** 4.3.x | Maintained, very fast cadence | Same as PyInstaller, with long compiles | `--mode=app`, `--macos-sign-identity`, `--macos-sign-notarization` (sets the hardened runtime; submission is yours). AGPLv3 per PyPI. |
+| **Nuitka** 4.4.x | Maintained, very fast cadence | Same as PyInstaller, with long compiles | `--mode=app`, `--macos-sign-identity`, `--macos-sign-notarization` (sets the hardened runtime; submission is yours). AGPLv3 per PyPI. |
 | **py2app** 0.28.10 | Maintenance; 2.0 rewrite unreleased | Same; standalone builds zip `site-packages` | Tested against python.org framework builds; the 2.0 docs’ code-signing section reads “intentionally left blank”. |
-| **Briefcase** 0.4.6 | Maintained | Not supported (#419) | Signs every Mach-O with `--options runtime` and notarizes by default. Default macOS entitlements include `disable-library-validation` and `allow-unsigned-executable-memory`. 0.4.5 added `env_manager = "uv"` for the *build* environment. Its external-app mode signs, notarizes, and packages an `.app` built by another tool. |
-| **PyApp** 0.30.0 | Maintained | Yes, through `<exe> self pip`, but the install path embeds the app version, so every update starts a fresh environment without the user’s plugins | Bootstraps PBS and a venv on first run, optionally with uv. No hash check of the downloaded Python or uv; uv defaults to the latest release unless `PYAPP_UV_VERSION` is set. On Unix it `exec`s or spawns an interpreter outside any bundle, so a GUI process loses the app’s identity. Its design idea, materializing a writable uv environment on first run, is the one this guideline uses. |
+| **Briefcase** 0.4.8 | Maintained | Not supported (#419) | Signs every Mach-O with `--options runtime` and notarizes by default. Default macOS entitlements include `disable-library-validation` and `allow-unsigned-executable-memory`. 0.4.5 added `env_manager = "uv"` for the *build* environment, and 0.4.7+ includes the `GHSA-j2qc-j92x-qqhj` fix. Its external-app mode signs, notarizes, and packages an `.app` built by another tool. |
+| **PyApp** 0.31.0 | Maintained | Yes, through `<exe> self pip`, but the install path embeds the app version, so every update starts a fresh environment without the user’s plugins | Bootstraps PBS and a venv on first run, optionally with uv. 0.31.0 updates TLS trust roots. No hash check of the downloaded Python or uv; uv defaults to the latest release unless `PYAPP_UV_VERSION` is set. On Unix it `exec`s or spawns an interpreter outside any bundle, so a GUI process loses the app’s identity. Its design idea, materializing a writable uv environment on first run, is the one this guideline uses. |
 | **PyOxidizer** 0.24.0 | Abandoned | — | Do not start here. |
 
 ### The Four uv Layouts
@@ -227,8 +228,8 @@ Every command below runs through the single isolated invocation described in
 ([Environment Lifecycle](#5-the-two-layer-artifact-and-environment-lifecycle)).
 
 ```bash
-uvc python install --no-bin 3.14.9
-uvc venv --no-project --managed-python --python 3.14.9 "$ENV"
+uvc python install --no-bin 3.14.10
+uvc venv --no-project --managed-python --python 3.14.10 "$ENV"
 uvc pip sync --python "$ENV/bin/python" \
     --require-hashes --no-build "$BUNDLE/python-runtime/pylock.toml"
 "$ENV/bin/myapp-server" --self-test   # smoke test before switching
@@ -257,11 +258,11 @@ Ship the `install_only_stripped` archive that uv would download, as data, in a d
 laid out like the release:
 
 ```
-python-runtime/python-mirror/20261021/cpython-3.14.9+20261021-aarch64-apple-darwin-install_only_stripped.tar.gz
+python-runtime/python-mirror/20261201/cpython-3.14.10+20261201-aarch64-apple-darwin-install_only_stripped.tar.gz
 ```
 
 ```bash
-uvc python install --no-bin --mirror "file://$BUNDLE/python-runtime/python-mirror" 3.14.9
+uvc python install --no-bin --mirror "file://$BUNDLE/python-runtime/python-mirror" 3.14.10
 ```
 
 - **Measured:** 0.85 s with no network, verified against the SHA-256 compiled into uv.
@@ -415,7 +416,8 @@ Start from an empty environment and add only what you choose:
 
 - **Pass through:** `HOME`, `USER`, `LOGNAME`, `TMPDIR`, `LANG`, `LC_*`, and the network
   settings you choose to honor (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`,
-  `SSL_CERT_FILE`, `SSL_CERT_DIR`).
+  their lowercase equivalents `http_proxy`, `https_proxy`, `all_proxy`, `no_proxy`,
+  `SSL_CERT_FILE`, and `SSL_CERT_DIR`).
 - **On Windows, also pass** `SystemRoot`, `USERPROFILE`, `LOCALAPPDATA`, `APPDATA`,
   `TEMP`, `TMP`, and `PATHEXT`. Python’s
   [subprocess documentation](https://docs.python.org/3/library/subprocess.html#popen-constructor)
@@ -457,7 +459,9 @@ export interface RuntimePaths {
 const PASS_THROUGH = [
   'HOME', 'USER', 'LOGNAME', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE',
   'SystemRoot', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'TEMP', 'TMP', 'PATHEXT',
-  'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', 'SSL_CERT_FILE', 'SSL_CERT_DIR',
+  'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY',
+  'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy',
+  'SSL_CERT_FILE', 'SSL_CERT_DIR',
 ];
 
 function uvEnv(p: RuntimePaths, systemCerts: boolean): NodeJS.ProcessEnv {
@@ -466,11 +470,12 @@ function uvEnv(p: RuntimePaths, systemCerts: boolean): NodeJS.ProcessEnv {
     const value = process.env[key];
     if (value) env[key] = value;
   }
+  const sysRoot = env.SystemRoot ?? 'C:\\Windows';
   env.PATH =
     process.platform === 'darwin'
       ? [p.stubBin, '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(':')
       : process.platform === 'win32'
-        ? `${env.SystemRoot}\\System32;${env.SystemRoot}`
+        ? `${sysRoot}\\System32;${sysRoot}`
         : '/usr/bin:/bin';
   Object.assign(env, {
     UV_CACHE_DIR: p.cache,
@@ -481,9 +486,9 @@ function uvEnv(p: RuntimePaths, systemCerts: boolean): NodeJS.ProcessEnv {
     UV_CREDENTIALS_DIR: path.join(p.root, 'credentials'),
     UV_MANAGED_PYTHON: '1',
     UV_NO_PROGRESS: '1',
-    UV_LINK_MODE: 'hardlink',
     NO_COLOR: '1',
   });
+  if (process.platform === 'darwin') env.UV_LINK_MODE = 'hardlink';
   if (systemCerts) env.UV_SYSTEM_CERTS = '1';
   return env;
 }
@@ -602,19 +607,19 @@ Measured: a constraint `uv==0.13.7` failed with “was filtered by `exclude-newe
 In CI, with the exact uv binary the app bundles:
 
 ```bash
-UV="vendor/uv/0.13.5/$TARGET/uv"     # the same file that goes into the bundle
+UV="vendor/uv/0.13.14/$TARGET/uv"    # the same file that goes into the bundle
 uvc() { "$UV" --no-config --config-file runtime/uv.toml "$@"; }   # plus the scrubbed env
 
 # Manual downloads disable implicit interpreter provisioning during locking.
-uvc python install --no-bin 3.14.9
-uvc lock --check --project runtime --python 3.14.9
+uvc python install --no-bin 3.14.10
+uvc lock --check --project runtime --python 3.14.10
 uvc export --project runtime --frozen --no-emit-project --format pylock.toml \
     -o build/python-runtime/pylock.toml
 uvc export --project runtime --frozen --no-emit-project --no-hashes \
     --format requirements.txt -o build/python-runtime/base-constraints.txt
 
 # Materialize and test on every target architecture, exactly as a user's first run does.
-uvc venv --no-project --managed-python --python 3.14.9 "$RUNNER_TEMP/env"
+uvc venv --no-project --managed-python --python 3.14.10 "$RUNNER_TEMP/env"
 uvc pip sync --python "$RUNNER_TEMP/env/bin/python" --require-hashes --no-build \
     build/python-runtime/pylock.toml
 "$RUNNER_TEMP/env/bin/myapp-server" --self-test
@@ -701,13 +706,13 @@ environment’s own directory, so environments never need to move after they are
 
 ```json
 {
-  "active": "envs/7f3c…e1",
-  "previous": "envs/a91b…04",
-  "uv": "0.13.5",
-  "python": "3.14.9+20261021",
+  "active": "envs/7f3c…e1-2",
+  "previous": "envs/a91b…04-1",
+  "uv": "0.13.14",
+  "python": "3.14.10+20261201",
   "pylock_sha256": "7f3c…",
   "plugins_sha256": "e1…",
-  "verified_at": "2026-11-08T17:02:11Z"
+  "verified_at": "2026-12-25T17:02:11Z"
 }
 ```
 
@@ -1072,7 +1077,8 @@ runs user Pythons, language servers, and `git` as children.
 
 On every Python install, uv runs `install_name_tool -id` on `libpython3.x.dylib` so that
 native extensions built against that interpreter link correctly (`ensure_dylib_patched`
-in `crates/uv-python-managed/src/managed.rs`). On a Mac without the Command Line Tools,
+in `crates/uv-python-managed/src/managed.rs`, invoking `install_name_tool` via
+`crates/uv-python-managed/src/macos_dylib.rs`). On a Mac without the Command Line Tools,
 `/usr/bin/install_name_tool` is a shim that pops a “developer tools” installation prompt
 ([uv#14893](https://github.com/astral-sh/uv/issues/14893), opened by Anki, open), and a
 conda `install_name_tool` earlier on `PATH` can break the install or SIGKILL it
@@ -1375,7 +1381,7 @@ software that they load.
 
 ### Fixed Backend, No Plugins
 
-Freeze with PyInstaller 6.22.3 or Briefcase 0.4.6, or install the locked dependencies
+Freeze with PyInstaller 6.22.3 or Briefcase 0.4.8, or install the locked dependencies
 into a PBS tree at build time and sign every Mach-O with your Team ID. When every
 library is signed by your team, library validation permits them, so
 `disable-library-validation` should be unnecessary.
@@ -1421,8 +1427,10 @@ as an opt-in mode with a version handshake.
   [Python versions](https://docs.astral.sh/uv/concepts/python-versions/),
   [tools](https://docs.astral.sh/uv/concepts/tools/),
   [platform policy](https://docs.astral.sh/uv/reference/policies/platforms/)
-- uv source read at `astral-sh/uv@3e2f08f` (2026-11-07):
-  `crates/uv-static/src/env_vars.rs`, `crates/uv-python-managed/src/downloads.rs`,
+- uv source read at `astral-sh/uv@3e2f08f` (2026-11-07) and rechecked at tag `0.13.14`
+  (2026-12-10): `crates/uv-static/src/env_vars.rs`,
+  `crates/uv-python-managed/src/downloads.rs`,
+  `crates/uv-python-managed/src/managed.rs`,
   `crates/uv-python-managed/src/macos_dylib.rs`,
   `crates/uv-virtualenv/src/virtualenv.rs`, `crates/uv-tool-commands/src/install.rs`
 - [python-build-standalone releases](https://github.com/astral-sh/python-build-standalone/releases)
@@ -1484,9 +1492,6 @@ as an opt-in mode with a version handshake.
 - Briefcase: [#419](https://github.com/beeware/briefcase/issues/419),
   [#3078](https://github.com/beeware/briefcase/issues/3078)
 - Others: [spyder#18870](https://github.com/spyder-ide/spyder/issues/18870),
-  [pnpm#11056](https://github.com/pnpm/pnpm/issues/11056),
-  [nub#575](https://github.com/nubjs/nub/issues/575),
-  [nub#601](https://github.com/nubjs/nub/pull/601),
   [tauri#16212](https://github.com/tauri-apps/tauri/pull/16212)
 
 * * *
@@ -1499,7 +1504,9 @@ These reproduce the measured claims with an isolated uv, without touching the us
 directories. Run them in a scratch directory on an Apple silicon Mac with the uv you
 intend to pin; the hash step targets the macOS arm64 wheel, and the last two blocks are
 macOS-only. They need the network for wheels and Python.
-The last `grep -c` exits 1 because it counts zero matches, which is the expected result.
+Both zero-count `grep -c` lines (the isolated `--no-config` check and the final
+`com.apple.quarantine` check) exit 1 by design because `grep -c` returns 1 when it
+counts zero matches, which is the expected result.
 The whole script was run on 2026-11-08 and produced the results quoted in this document.
 
 ```bash
@@ -1527,7 +1534,7 @@ u pip sync --python env/bin/python --require-hashes --no-build pylock.toml
 # Leaks: user config, environment variables, .python-version.
 mkdir -p "$LAB/home/.config/uv" && echo 'index-url = "https://user.invalid/simple"' > "$LAB/home/.config/uv/uv.toml"
 iso "$UV" pip compile base.txt --show-settings | grep -c user.invalid          # >0: user config applies
-u pip compile base.txt --show-settings | grep -c user.invalid                  # 0
+u pip compile base.txt --show-settings | grep -c user.invalid                  # 0 (exits 1 by design)
 EXTRA=UV_INDEX_URL=https://env.invalid/simple u pip compile base.txt --show-settings | grep -c env.invalid  # >0
 mkdir -p pv && echo 3.9 > pv/.python-version && (cd pv && iso "$UV" --config-file "$LAB/uv.toml" venv --no-project v)  # tries 3.9
 
@@ -1564,7 +1571,7 @@ codesign --verify --strict uv-universal && codesign --verify --check-notarizatio
 cp -R "$LAB"/python/cpython-3.13.17-* "$LAB/Fake.app-python" && BPY="$LAB/Fake.app-python/bin/python3.13"
 u venv -q --no-project --python "$BPY" lv && u pip sync -q --python lv/bin/python --require-hashes --no-build --offline pylock.toml
 codesign -f -s - -o runtime "$BPY" && lv/bin/python -I imp.py        # different Team IDs
-/usr/bin/xattr -lr "$LAB/python" | grep -c com.apple.quarantine       # 0
+/usr/bin/xattr -lr "$LAB/python" | grep -c com.apple.quarantine       # 0 (exits 1 by design)
 ```
 
 <!-- This document follows common-doc-guidelines.md.

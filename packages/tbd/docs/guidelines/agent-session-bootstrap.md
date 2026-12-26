@@ -71,9 +71,10 @@ Reach for a session bootstrap only when all three hold:
    and let each agent’s configuration only point at it.
    Per-agent copies drift, and the drift stays silent until one agent’s sessions break.
 
-7. **Order the hook before anything that needs the toolchain.** Other session hooks
-   commonly need a package runner.
-   The bootstrap has to run first.
+7. **Sequence dependent startup work in one hook.** If startup work needs the toolchain,
+   run the bootstrap and the dependent commands in one wrapper.
+   Harnesses can run separate hooks concurrently regardless of their configuration
+   order.
 
 8. **Guard the pins in CI.** Assert that the bootstrap’s versions match their canonical
    files and that every supported agent still runs it.
@@ -105,16 +106,20 @@ not universal, so the script has to check rather than assume.
 
 ## Reference Implementation
 
-tbd’s generated `ensure-gh-cli.sh` is this pattern applied to a single tool: a pinned
-release at least as old as the cool-off, per-platform checksums recorded in the script,
-verification before extraction, a user-local install, and an idempotent no-op when the
-tool is already present.
-It is a useful shape to copy for a repository’s own toolchain.
+tbd’s generated `ensure-gh-cli.sh` applies most of this pattern to a single tool: a
+pinned release at least as old as the cool-off, per-platform checksums recorded in the
+script, verification before extraction, and a user-local install.
+Two details differ from a generic presence-only bootstrap: it enforces a minimum version
+floor (`GH_MIN_VERSION`) and checks `gh` authentication status (rather than treating
+mere binary presence as a no-op), and it currently runs under `set -euo pipefail` with
+an unguarded download fallback that exits nonzero offline.
+When copying `ensure-gh-cli.sh` for a repository’s own toolchain, keep its checksum
+verification and staging sequence, and catch download failures separately from checksum
+mismatches so an unreachable network warns and exits `0` per Rule 3.
 
-A repository’s own bootstrap can be registered alongside it.
-`tbd setup --auto` merges session hooks rather than replacing them, and appends its own
-entries after those already configured, so a repository’s bootstrap keeps both its place
-and its position ahead of tbd’s launcher across regeneration.
+`tbd setup --auto` preserves independently configured hooks and manages its own entries,
+including the `"tbd"` group in Antigravity.
+For dependent startup work, use the wrapper in Rule 7.
 
 ## Related Guidelines
 

@@ -30,7 +30,10 @@ test placement, feature, platform, fixture, and toolchain concerns.
   or filesystem behavior is part of the contract.
 
 In a workspace, integration tests belong inside the member package they test.
-A workspace-root `tests/` directory is not automatically a test target.
+In a virtual workspace (whose root `Cargo.toml` has `[workspace]` with no `[package]`),
+a workspace-root `tests/` directory is not automatically a test target; when the root
+manifest also declares a `[package]`, its `tests/` directory belongs to that root
+package.
 
 ## Assert Public Outcomes and Each Externally Distinct Failure
 
@@ -99,8 +102,16 @@ deterministic failure cannot be produced portably.
 ## Test CLI Contracts Through the Built Binary
 
 Use an integration-test harness to run the actual packaged or Cargo-built executable.
-Pass arguments as a vector, construct the environment explicitly, capture stdout and
-stderr separately, and assert the exit status before interpreting output.
+Pass arguments as a vector, construct the environment explicitly (`.env_clear()` /
+`.env(...)` on `std::process::Command`), capture stdout and stderr separately, and
+assert the exit status before interpreting output.
+
+Do **not** mutate process-wide environment variables with `std::env::set_var` or
+`std::env::remove_var` inside tests: in Edition 2024 both are `unsafe` (and rejected
+under workspace `unsafe_code = "deny"`), and mutating the shared environment across
+parallel `cargo test` threads is undefined behavior on POSIX platforms where another
+thread may call `getenv`. Pass explicit configuration or env-lookup abstractions into
+unit tests, and pass child-process environments to `Command` in integration tests.
 
 `rust-cli-rules` owns the command, stream, terminal, configuration, interruption, and
 destructive-operation behaviors the harness must exercise.
@@ -112,7 +123,8 @@ destructive-operation behaviors the harness must exercise.
 - Verify bounded queues apply backpressure.
 - Exercise shutdown with queued and in-flight work.
 - Use deterministic coordination primitives rather than timing assumptions.
-- Run concurrency-specific tools, such as a model checker, when lock-free or unsafe
+- Run **Miri** (`cargo +nightly miri test`) on crates that contain `unsafe` code, and
+  run concurrency model checkers (such as `loom`) when lock-free or custom
   synchronization warrants them.
 
 A passing happy-path async test does not establish cancellation safety.

@@ -295,7 +295,8 @@ export class DocSync {
   }
 
   /**
-   * Recursively scan a directory and add all .md file paths to the set.
+   * Recursively scan a directory and add all synced cache file paths to the set
+   * (`.md` docs and bundled `guidelines/scripts/*.mjs` helpers).
    */
   private async scanDirectory(baseDir: string, prefix: string, paths: Set<string>): Promise<void> {
     try {
@@ -306,7 +307,7 @@ export class DocSync {
 
         if (entry.isDirectory()) {
           await this.scanDirectory(join(baseDir, entry.name), relativePath, paths);
-        } else if (entry.isFile() && entry.name.endsWith('.md')) {
+        } else if (entry.isFile() && isSyncedCacheFile(relativePath)) {
           paths.add(relativePath);
         }
       }
@@ -542,6 +543,16 @@ export class DocSync {
   }
 }
 
+/** Return true for cache paths managed by DocSync (`.md` docs and guideline helper scripts). */
+function isSyncedCacheFile(relativePath: string): boolean {
+  return relativePath.endsWith('.md') || isGuidelineHelperPath(relativePath);
+}
+
+/** Reserve helper names independently of the cache volume's case sensitivity. */
+function isGuidelineHelperPath(relativePath: string): boolean {
+  return /^guidelines\/scripts\/[^/]+\.mjs$/iu.test(relativePath);
+}
+
 function groupCachePathSpellings(paths: Set<string>): Map<string, string[]> {
   const variants = new Map<string, string[]>();
   for (const path of paths) {
@@ -601,12 +612,13 @@ export async function generateDefaultDocCacheConfig(): Promise<Record<string, st
   }
 
   // Directories to scan
-  const scanDirs = [
-    { subdir: 'shortcuts/system', prefix: 'shortcuts/system' },
-    { subdir: 'shortcuts/standard', prefix: 'shortcuts/standard' },
-    { subdir: 'guidelines', prefix: 'guidelines' },
-    { subdir: 'templates', prefix: 'templates' },
-    { subdir: 'references', prefix: 'references' },
+  const scanDirs: { subdir: string; prefix: string; extension: string }[] = [
+    { subdir: 'shortcuts/system', prefix: 'shortcuts/system', extension: '.md' },
+    { subdir: 'shortcuts/standard', prefix: 'shortcuts/standard', extension: '.md' },
+    { subdir: 'guidelines', prefix: 'guidelines', extension: '.md' },
+    { subdir: 'guidelines/scripts', prefix: 'guidelines/scripts', extension: '.mjs' },
+    { subdir: 'templates', prefix: 'templates', extension: '.md' },
+    { subdir: 'references', prefix: 'references', extension: '.md' },
   ];
 
   // Self-docs: bundled at the docs root, served as `reference` kind under
@@ -614,12 +626,12 @@ export async function generateDefaultDocCacheConfig(): Promise<Record<string, st
   config[`references/tbd-docs.md`] = `${INTERNAL_SOURCE_PREFIX}tbd-docs.md`;
   config[`references/tbd-design.md`] = `${INTERNAL_SOURCE_PREFIX}tbd-design.md`;
 
-  for (const { subdir, prefix } of scanDirs) {
+  for (const { subdir, prefix, extension } of scanDirs) {
     const fullDir = join(docsDir, subdir);
     try {
       const entries = await readdir(fullDir, { withFileTypes: true });
       for (const entry of entries) {
-        if (entry.isFile() && entry.name.endsWith('.md')) {
+        if (entry.isFile() && entry.name.endsWith(extension)) {
           const relativePath = `${prefix}/${entry.name}`;
           config[relativePath] = `${INTERNAL_SOURCE_PREFIX}${relativePath}`;
         }
@@ -638,7 +650,7 @@ export async function generateDefaultDocCacheConfig(): Promise<Record<string, st
  * This ensures:
  * - New bundled docs from tbd updates are added to existing configs
  * - User's custom sources (URLs, etc.) are preserved
- * - User's overrides of bundled docs are respected
+ * - User overrides of bundled docs are respected, except for executable helpers
  *
  * @param userConfig - The user's existing doc_cache config (may be undefined/empty)
  * @param defaults - The default config from generateDefaultDocCacheConfig()
@@ -656,6 +668,9 @@ export function mergeDocCacheConfig(
       destination = normalizeDocCachePath(path);
     } catch {
       // Keep invalid entries so sync can report their rejection to the caller.
+    }
+    if (/\.mjs$/iu.test(destination)) {
+      continue; // Executable cache files come from the bundle, including under path aliases.
     }
     merged.set(destination, source);
   }

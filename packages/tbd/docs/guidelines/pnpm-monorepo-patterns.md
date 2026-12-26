@@ -8,7 +8,7 @@ examples:
 ---
 # pnpm Monorepo Patterns
 
-**Last Updated**: 2026-05-21
+**Last Updated**: 2026-12-25
 
 **Related**:
 
@@ -17,6 +17,9 @@ examples:
 - [tsdown Documentation](https://tsdown.dev/)
 - [publint Documentation](https://publint.dev/docs/)
 - [Companion: Bun Monorepo Patterns](./bun-monorepo-patterns.md)
+- [TypeScript and JavaScript Lint and Format Rules](./typescript-lint-format-rules.md)
+- [CI and Quality Gate Rules](./ci-and-gates-rules.md)
+- [Release Engineering Rules](./release-engineering-rules.md)
 - [Supply-Chain Mitigation](#supply-chain-mitigation) (in this document)
 
 * * *
@@ -25,33 +28,37 @@ examples:
 
 ### Last Researched Versions
 
+All pinned package versions below are ≥14 days old as of **2026-12-25** (published on or
+before `2026-12-11`), per [Supply-Chain Mitigation](#supply-chain-mitigation).
+
 | Tool / Package | Version | Check For Updates |
 | --- | --- | --- |
-| **Node.js** | 24 (LTS “Krypton”) | [nodejs.org/releases](https://nodejs.org/en/about/previous-releases)—Node 24 Active LTS until Oct 2026. **Node 26 Current** shipped 2026-05-05 (Temporal API enabled by default, V8 14.6, Undici 8.0). **Node 20 went EOL 2026-03-24.** Node 26 is the last release on the old two-major-per-year cadence; starting v27, all majors become LTS (one per year). |
-| **pnpm** | ^11.0.0 (11.2.x too recent) | [github.com/pnpm/pnpm/releases](https://github.com/pnpm/pnpm/releases)—**Pinned to 11.0.0 (2026-04-28) per the 14-day rule**; 11.2.0/11.2.2 shipped 2026-05-20/21 (1–2 days old today). Breaking changes: pure ESM (requires **Node 22+**); SQLite-based store (`$STORE/index.db`); **`minimumReleaseAge` defaults to 1440 minutes (1 day)** for supply-chain hygiene; **`blockExoticSubdeps` defaults to `true`**; `onlyBuiltDependencies`/`neverBuiltDependencies` removed and replaced by **`allowBuilds`**; `patchedDependencies` format simplified; experimental Rust-based `@pnpm/pacquet` engine arrives in 11.2+. v11.1 added `pnpm audit signatures`, `pnpm bugs`, `pnpm owner`. |
-| **TypeScript** | ^6.0.3 | [github.com/microsoft/TypeScript/releases](https://github.com/microsoft/TypeScript/releases)—**6.0.3 stable** (shipped 2026-03-23). 6.0 is the last JavaScript-based release; `strict: true` is now the default, ESM is the default module system, ~9 compiler settings flipped defaults. **TS 7.0 Beta** (Project Corsa, Go rewrite) shipped 2026-04-21 as `@typescript/native-preview` (binary: `tsgo`); claims ~10× type-check speed and ~3× less memory. Stable expected mid-to-late 2026. Do not adopt `tsgo` for production builds yet. |
-| **tsdown** | ^0.22.0 | [github.com/rolldown/tsdown/releases](https://github.com/rolldown/tsdown/releases)—0.22.0 (2026-05-07). Has not reached 1.0; incremental 0.20→0.22 releases since Feb 2026; no deprecations. Requires Node.js 20.19+. |
-| **publint** | ^0.3.20 (0.3.21 too recent) | [npmjs.com/package/publint](https://www.npmjs.com/package/publint)—**Pinned to 0.3.20 (2026-05-08) per the 14-day rule**; 0.3.21 (2026-05-13) is 9 days old today. Re-enabled TS/TSX file existence checks; `exports["default"]` support; bug fixes. |
-| **@changesets/cli** | ^2.31.0 | [github.com/changesets/changesets/releases](https://github.com/changesets/changesets/releases)—2.31.0 latest. No native Bun support added. |
-| **@types/node** | ^24.0.0 | [@types/node npm](https://www.npmjs.com/package/@types/node)—Track Node.js major version. @types/node@25.x available; @types/node@26.x will follow Node 26. |
-| **actions/checkout** | v6 | [github.com/actions/checkout/releases](https://github.com/actions/checkout/releases)—v6.0.2 (2026-01-09). Credentials now stored in `$RUNNER_TEMP` rather than `.git/config`; Node 24 runtime; requires runner ≥ 2.327.1. |
-| **actions/setup-node** | v6 | [github.com/actions/setup-node/releases](https://github.com/actions/setup-node/releases)—Supports Node 24 by default. **Note GitHub’s 2026-06-02 deadline forcing Node.js 20 actions to Node.js 24.** |
-| **pnpm/action-setup** | v6 | [github.com/pnpm/action-setup/releases](https://github.com/pnpm/action-setup/releases)—**v6 required for pnpm 11+ support.** v4 does not handle pnpm 11’s ESM-only distribution correctly. |
-| **changesets/action** | v1 | [github.com/changesets/action](https://github.com/changesets/action)—Still v1. No v2. |
-| **lefthook** | ^2.1.5 (2.1.7/2.1.8 too recent) | [github.com/evilmartians/lefthook/releases](https://github.com/evilmartians/lefthook/releases)—**Pinned to 2.1.5 (2026-04-06) per the 14-day rule**; 2.1.7/2.1.8 both shipped 2026-05-19. Patch-level since 2.1.1. v2 still excludes regexp `exclude` and `skip_output` from v1. |
-| **npm-check-updates** | ^22.0.0 (22.2.0 too recent) | [npmjs.com/package/npm-check-updates](https://www.npmjs.com/package/npm-check-updates)—**Major version jump from 19 to 22.** **Pinned to 22.0.0 (2026-04-25) per the 14-day rule**; 22.2.0 (2026-05-12) is 10 days old today. Now pure ESM; named imports only (`import { run } from 'npm-check-updates'`); `.ncurc.js` with `module.exports` no longer works in `"type": "module"` projects (use `.ncurc.cjs`). **Ships `--cooldown <days>` to refuse versions younger than the specified age**—primary enforcement for the 14-day package-age rule. See [Supply-Chain Mitigation](#supply-chain-mitigation). |
-| **tsx** | ^4.21.0 (4.22.x too recent) | [github.com/privatenumber/tsx/releases](https://github.com/privatenumber/tsx/releases)—**Pinned to 4.21.0 (2025-11-30) per the 14-day rule**; 4.22.0 shipped 2026-05-14 (8 days old) and 4.22.3 shipped 2026-05-19 (3 days old). Bump on next refresh once 4.22.x has aged. |
-| **prettier** | ^3.8.3 | [github.com/prettier/prettier/releases](https://github.com/prettier/prettier/releases)—3.8.3 stable. Prettier 4.0 is in alpha (4.0.0-alpha.13, CLI performance rewrite)—**not stable yet**; do not adopt. |
-| **eslint-config-prettier** | ^10.0.0 | [github.com/prettier/eslint-config-prettier/releases](https://github.com/prettier/eslint-config-prettier/releases) |
-| **ESLint** | ^10.0.0 | [github.com/eslint/eslint/releases](https://github.com/eslint/eslint/releases)—**ESLint 10.0.0 shipped 2026-02-06.** **Breaking**: `.eslintrc.*` configuration is completely removed—flat config (`eslint.config.js`) is the only supported format. Download size reduced (11 MB → 9.4 MB). Improved JSX reference tracking. **Minimum Node.js v20.19.0.** ESLint 9.x EOL is 2026-08-06. |
-| **Vitest** | ^4.1.5 (4.1.6/4.1.7 too recent) | [github.com/vitest-dev/vitest/releases](https://github.com/vitest-dev/vitest/releases)—**Pinned to 4.1.5 (2026-04-21) per the 14-day rule**; 4.1.7 (2026-05-20) is 2 days old today. v4.1 (Mar 2026) added Vite 8 support, test tags, extended chai-style assertions for mocking. Vitest now reuses installed Vite instead of bundling. Browser Mode stable, visual regression added. `coverage.all` was removed in v4. Vitest 5.0.0-beta.3 in pre-release (requires Node 22+, Vite 6.4+)—**do not adopt yet**. |
-| **Zod** | ^4.4.3 | [github.com/colinhacks/zod/releases](https://github.com/colinhacks/zod/releases)—**Zod 4 fully stable.** 14× faster string parsing, 7× faster array parsing, 6.5× faster object parsing vs Zod 3; core bundle 2.3× smaller. New `@zod/mini` package (~1.9 KB gzipped) for tree-shakable frontend validation. Migration from Zod 3 required—see [zod.dev/v4/changelog](https://zod.dev/v4/changelog). |
-| **commander** | ^15.0.0 | [github.com/tj/commander.js/releases](https://github.com/tj/commander.js/releases)—Commander 15 shipping May 2026, **ESM-only, requires Node v22.12.0+**. Commander 14 moves to maintenance (security only) until May 2027. |
-| **picocolors** | ^1.1.1 | [npmjs.com/package/picocolors](https://www.npmjs.com/package/picocolors)—Last release October 2024. Stable; no changes expected. |
-| **dotenv** | ^17.4.2 | [npmjs.com/package/dotenv](https://www.npmjs.com/package/dotenv)—Stable. **Prefer Node.js native `--env-file` for Node ≥20.6** (production-ready since Node 24 LTS); use dotenv only when you need variable expansion, multiline values, or custom precedence logic. |
-| **atomically** | ^2.1.1 | [npmjs.com/package/atomically](https://www.npmjs.com/package/atomically)—2.1.1 (2026-02-08). Still maintained. |
-| **yaml** | ^2.8.4 | [npmjs.com/package/yaml](https://www.npmjs.com/package/yaml)—2.8.4 (2026-05-02). v3.0.0-1 is tagged “next” (pre-release)—do not adopt yet. |
-| **@vitest/coverage-v8** | ^4.1.7 | [npmjs.com/package/@vitest/coverage-v8](https://www.npmjs.com/package/@vitest/coverage-v8)—Track Vitest version. |
+| **Node.js** | 24 (Maintenance LTS) / 26 (Active LTS) | [nodejs.org/releases](https://nodejs.org/en/about/previous-releases)—**Node 26 Active LTS** entered LTS in Oct 2026 (supported until `2029-04-30`; Temporal enabled by default, V8 14.6, Undici 8.0). **Node 24 (“Krypton”)** moved to Maintenance LTS in Oct 2026 (EOL `2028-04-30`). **Node 20 went EOL `2026-04-30`.** **Node 25+ removed Corepack** from the default Node distribution—use `pnpm/action-setup` in CI or install `corepack` explicitly if you rely on `corepack enable`. Target `engines.node: ">=24"` to support both active LTS lines. |
+| **pnpm** | `11.29.1` (`latest-11`; `12.x` also available) | [github.com/pnpm/pnpm/releases](https://github.com/pnpm/pnpm/releases)—**Pinned to `11.29.1` (`2026-12-10`, ≥14d old).** Requires **Node ≥22.13** (pure ESM); SQLite-based store (`$STORE/index.db`); `minimumReleaseAge` defaults to `1440` min (1 day); `blockExoticSubdeps` defaults to `true`; `strictDepBuilds` defaults to `true` with **`allowBuilds`** as a **boolean map** (`esbuild: true`), replacing `onlyBuiltDependencies`/`neverBuiltDependencies`; `.npmrc` is auth/registry-only; `overrides:` lives at top level of `pnpm-workspace.yaml`; `pnpm audit signatures` requires ≥11.1.0. (`pnpm 12.x` shipped with `12.29.0` on `2026-12-10` and `12.30.1` on `2026-12-17` [<14d].) |
+| **TypeScript** | `^6.0.3` / `^7.0.2` (`7.1.2` too recent) | [github.com/microsoft/TypeScript/releases](https://github.com/microsoft/TypeScript/releases)—**TS 7.0 GA** (Project Corsa, native Go compiler `tsgo`) shipped `2026-07-08` (`7.0.2` ≥14d; `7.1.2` shipped `2026-12-17`, <14d) with ~8–12× faster type-checking. **Compatibility note**: `typescript-eslint@8.x` still declares `peerDependencies.typescript: ">=4.8.4 <6.1.0"` for its JS compiler API (`projectService: true`); projects using type-aware ESLint should keep `typescript: ^6.0.3` until `typescript-eslint` supports TS 7’s compiler API (or run `tsgo` alongside TS 6 for fast type-checking). |
+| **tsdown** | `^0.23.10` (`0.23.12` too recent) | [github.com/rolldown/tsdown/releases](https://github.com/rolldown/tsdown/releases)—`0.23.10` (`2026-12-10`, ≥14d; `0.23.12` shipped `2026-12-23`, <14d). Requires Node `^22.18.0 \|\| ^24.11.0 \|\| >=26.0.0`. `fixedExtension` defaults to `true` when `platform: 'node'` (emitting `.mjs`/`.d.mts`); `noExternal`/`inlineOnly` are deprecated in favor of `deps: { alwaysBundle, onlyBundle }`. |
+| **publint** | `^0.3.25` | [npmjs.com/package/publint](https://www.npmjs.com/package/publint)—`0.3.25` (`2026-10-01`, ≥14d). Validates `exports`, file existence, ESM/CJS alignment, and declarations. |
+| **@arethetypeswrong/cli** | `^0.18.5` (`0.18.6` too recent) | [npmjs.com/package/@arethetypeswrong/cli](https://www.npmjs.com/package/@arethetypeswrong/cli)—`0.18.5` (`2026-07-09`, ≥14d; `0.18.6` shipped `2026-12-12`, <14d). Complements `publint` by verifying TypeScript module resolution across `node10`, `node16` (CJS/ESM), and `bundler` consumers (`attw --pack .`). |
+| **@changesets/cli** | `3.1.0` (`3.2.0` borderline) | [github.com/changesets/changesets/releases](https://github.com/changesets/changesets/releases)—`3.1.0` (`2026-11-27`, ≥14d; `3.2.0` shipped `2026-12-11`; `2.31.1` on `maintenance-v2`). Requires Node `^22.11 \|\| ^24 \|\| >=26`, pnpm `>=10.0.0`. Pair with `@changesets/changelog-github` `^2.0.1` (`2026-12-03`). |
+| **@types/node** | `^24.19.5` / `^26.6.12` | [@types/node npm](https://www.npmjs.com/package/@types/node)—Track your minimum supported `engines.node` major (`^24.19.5` for `engines.node: ">=24"`, or `^26.6.12` when targeting Node 26 exclusively; both `2026-12-10`, ≥14d). |
+| **actions/checkout** | v6 (SHA-pinned) | [github.com/actions/checkout/releases](https://github.com/actions/checkout/releases)—Node 24 runtime; credentials stored in `$RUNNER_TEMP`. Always pin to a 40-hex commit SHA (`@<40-hex-sha> # v6`) and set `persist-credentials: false`. |
+| **actions/setup-node** | v6 (SHA-pinned) | [github.com/actions/setup-node/releases](https://github.com/actions/setup-node/releases)—Node 24 runtime. Always pin to a 40-hex commit SHA and set `package-manager-cache: false` when caching is disabled. |
+| **pnpm/action-setup** | v6 (SHA-pinned) | [github.com/pnpm/action-setup/releases](https://github.com/pnpm/action-setup/releases)—Required for pnpm 11+ ESM distribution. Omit `version:` so it reads `packageManager` from root `package.json`. Pin to a 40-hex commit SHA. |
+| **changesets/action** | v2.1.2 (SHA-pinned) | [v2.1.2 inputs](https://github.com/changesets/action/blob/v2.1.2/action.yml) for Changesets CLI v3. |
+| **lefthook** | `^2.3.2` (`2.3.3` too recent) | [github.com/evilmartians/lefthook/releases](https://github.com/evilmartians/lefthook/releases)—`2.3.2` (`2026-12-07`, ≥14d; `2.3.3` shipped `2026-12-14`, <14d). In v2, `exclude` takes glob patterns (not regexes), and `priority` is honored only when `parallel: false` or `piped: true`. |
+| **npm-check-updates** | `^23.1.1` | [npmjs.com/package/npm-check-updates](https://www.npmjs.com/package/npm-check-updates)—`23.1.1` (`2026-10-10`, ≥14d). Pure ESM (since v22; named imports only, `.ncurc.cjs` for CJS configs); requires Node `^22.22.2 \|\| ^24.15.0 \|\| >=26.0.0`. Always pass `--cooldown 14` for the 14-day package-age rule. |
+| **tsx** | `^4.23.15` (`4.23.16` too recent) | [github.com/privatenumber/tsx/releases](https://github.com/privatenumber/tsx/releases)—`4.23.15` (`2026-09-20`, ≥14d; `4.23.16` shipped `2026-12-12`, <14d). |
+| **prettier** | `^3.10.2` (`3.10.3` too recent) | [github.com/prettier/prettier/releases](https://github.com/prettier/prettier/releases)—`3.10.2` (`2026-12-03`, ≥14d; `3.10.3` shipped `2026-12-14`, <14d). |
+| **eslint-config-prettier** | `^10.2.0` | [github.com/prettier/eslint-config-prettier/releases](https://github.com/prettier/eslint-config-prettier/releases)—`10.2.0` (`2026-12-08`, ≥14d). Place before explicit project rules so `curly: ['error', 'all']` survives it. |
+| **ESLint** | `^10.16.0` (`@eslint/js` `^10.0.1`) | [github.com/eslint/eslint/releases](https://github.com/eslint/eslint/releases)—`10.16.0` (`2026-11-27`, ≥14d; `10.17.0` shipped `2026-12-11`). Flat config (`eslint.config.js`) only (`.eslintrc.*` removed); ESLint 9 reached EOL `2026-08-06`. |
+| **typescript-eslint** | `^8.75.0` (floor `>=8.56.0` for ESLint 10) | [github.com/typescript-eslint/typescript-eslint/releases](https://github.com/typescript-eslint/typescript-eslint/releases)—`8.75.0` (`2026-12-07`, ≥14d; `8.77.0` shipped `2026-12-21`, <14d). ESLint 10 requires `typescript-eslint >=8.56.0`; `8.x` currently targets `typescript >=4.8.4 <6.1.0`. |
+| **Vitest** & **@vitest/coverage-v8** | `^5.1.2` | [github.com/vitest-dev/vitest/releases](https://github.com/vitest-dev/vitest/releases)—**Vitest 5.0 GA** shipped `2026-09-03`; `5.1.2` (`2026-11-25`, ≥14d) requires Node `>=22.12.0` and Vite `>=6.4.0`. `clearMocks` is on by default, unawaited async assertions fail, reporter files default under `.vitest/`, and `test.projects` replaces `vitest.workspace.ts`. (`4.1.12` remains on V4 maintenance.) |
+| **Zod** | `^4.6.7` | [github.com/colinhacks/zod/releases](https://github.com/colinhacks/zod/releases)—`4.6.7` (`2026-10-12`, ≥14d). Core + `@zod/mini` (~1.9 KB gzipped); see [zod.dev/v4/changelog](https://zod.dev/v4/changelog). |
+| **commander** | `^15.1.0` | [github.com/tj/commander.js/releases](https://github.com/tj/commander.js/releases)—`15.1.0` (`2026-11-07`, ≥14d). ESM-only; requires Node `>=22.12.0`. Commander 14 is maintenance-only until May 2027. |
+| **picocolors** | `^1.1.1` | [npmjs.com/package/picocolors](https://www.npmjs.com/package/picocolors)—`1.1.1` (`2024-10-16`). Stable; no changes expected. |
+| **dotenv** | `^18.0.10` | [npmjs.com/package/dotenv](https://www.npmjs.com/package/dotenv)—`18.0.10` (`2026-11-09`, ≥14d). Prefer Node.js native `--env-file-if-exists` on Node 24+; use `dotenv` only when you need variable expansion or custom loading logic. |
+| **atomically** | `^2.1.1` | [npmjs.com/package/atomically](https://www.npmjs.com/package/atomically)—`2.1.1` (`2026-02-08`, ≥14d). |
+| **yaml** | `^2.9.1` | [npmjs.com/package/yaml](https://www.npmjs.com/package/yaml)—`2.9.1` (`2026-09-11`, ≥14d). |
 
 ### Reminders When Updating
 
@@ -69,10 +76,10 @@ examples:
 
    - `package.json` examples (`engines`, `packageManager`, `devDependencies`)
 
-   - Appendices A, B, and D (complete examples)
+   - Appendices A, B, and C (complete starter examples)
 
-4. **Verify compatibility**—check that tools still work together (e.g., new
-   pnpm/action-setup versions may change caching behavior)
+4. **Verify compatibility**—check that tools still work together (e.g.,
+   `typescript-eslint` peer ranges against `eslint` and `typescript`)
 
 5. **Update the “Last Updated” date** at the top of the document
 
@@ -120,9 +127,10 @@ installs, with a seamless transition to public npm publishing when ready.
 
 ### Approach
 
-Research was conducted through documentation review, web searches for current best
-practices (2025), analysis of popular open-source monorepos, and evaluation of tooling
-recommendations from the TypeScript and JavaScript ecosystem maintainers.
+Research was conducted through documentation review, upstream source inspection, web
+searches for current best practices (2025–2026), analysis of popular open-source
+monorepos, and evaluation of tooling recommendations from the TypeScript and JavaScript
+ecosystem maintainers.
 
 ### Sources
 
@@ -163,9 +171,18 @@ recommendations from the TypeScript and JavaScript ecosystem maintainers.
   overriding `minimumReleaseAge` to 14 days—see
   [Supply-Chain Mitigation](#supply-chain-mitigation).
 
-- **pnpm 11 is pure ESM and requires Node.js 22+.** Lifecycle script gating has moved
-  from `onlyBuiltDependencies`/`neverBuiltDependencies` to **`allowBuilds`** (an
-  explicit allowlist).
+- **pnpm 11 is pure ESM and requires Node.js ≥22.13.** Lifecycle script gating moved
+  from `onlyBuiltDependencies`/`neverBuiltDependencies` to **`allowBuilds`**—a **boolean
+  map** (`esbuild: true`, `sharp: true`, or `false` to explicitly block).
+  Because `strictDepBuilds` defaults to `true` in pnpm 11, unlisted packages cannot run
+  lifecycle scripts; do not combine `ignoreScripts: true` with `allowBuilds` because
+  `ignoreScripts` overrides `allowBuilds`.
+
+- **All workspace and resolution settings live in `pnpm-workspace.yaml`.** In pnpm 11,
+  `.npmrc` is restricted to **registry and authentication/TLS settings only**—non-auth
+  keys (`save-workspace-protocol`, `prefer-workspace-packages`, `minimum-release-age`)
+  are ignored there, and `pnpm.overrides` in `package.json` is ignored in favor of
+  top-level `overrides:` in `pnpm-workspace.yaml`.
 
 - The store is now a single SQLite database (`$STORE/index.db`) for faster cache reads;
   this is invisible to users but matters for CI cache configs.
@@ -180,22 +197,48 @@ packages:
   - 'packages/*'
   - 'apps/*'
 
+# Workspace resolution (moved from .npmrc in pnpm 11)
+saveWorkspaceProtocol: true
+preferWorkspacePackages: true
+
+# Centralized shared dependency versions (referenced as "catalog:" in package.json)
+catalog:
+  typescript: ^6.0.3
+  vitest: ^5.1.2
+  zod: ^4.6.7
+
 # Supply-chain hardening (see Supply-Chain Mitigation section)
-minimumReleaseAge: 20160       # 14 days in minutes
-blockExoticSubdeps: true       # Default in pnpm 11; explicit is good
-allowBuilds:                   # Replaces onlyBuiltDependencies in pnpm 11
-  - esbuild
-  - sharp
+minimumReleaseAge: 20160 # 14 days in minutes (pnpm 11 defaults to 1440 = 1 day)
+blockExoticSubdeps: true # Default in pnpm 11; explicit is good
+allowBuilds: # Boolean map in pnpm 11 (replaces onlyBuiltDependencies)
+  esbuild: true
+  sharp: true
+
+# Dependency overrides live at top level here in pnpm 11 (not package.json pnpm.overrides)
+# overrides:
+#   some-transitive-dep: ^2.0.0
 ```
 
-**Root `.npmrc`**:
+**Root `.npmrc` (auth/registry only in pnpm 11)**:
 
-```ini
-save-workspace-protocol=true
-prefer-workspace-packages=true
-# Belt-and-suspenders with pnpm-workspace.yaml above:
-minimum-release-age=20160
-```
+In pnpm 11, `.npmrc` only configures registry URLs, auth tokens, and TLS settings (for
+example, `@your-org:registry=https://npm.pkg.github.com` and
+`//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}`—see Section 14). Public-registry
+monorepos usually do not need a committed `.npmrc` at all.
+
+**Workspace Protocol (`workspace:*` vs `workspace:^`) and Catalogs (`catalog:`)**:
+
+- **Internal dependencies**: Reference sibling workspace packages with `"workspace:*"`
+  (rewritten on `pnpm publish` to the exact sibling version, e.g. `"1.2.3"`) or
+  `"workspace:^"` (rewritten on `pnpm publish` to a caret range, e.g. `"^1.2.3"`). Use
+  `workspace:^` for independently versioned public libraries that allow minor upgrades,
+  and `workspace:*` for tightly coupled lockstep packages.
+  Pack with pnpm to rewrite workspace specifiers before uploading the tarball.
+- **Dependency catalogs (`catalog:` / `catalogs:`)**: Declare shared third-party
+  versions once under `catalog:` (or named `catalogs:`) in `pnpm-workspace.yaml` and
+  reference them as `"zod": "catalog:"` in each package’s `package.json`. pnpm rewrites
+  `catalog:` to the resolved range on `pnpm publish`, eliminating version skew across
+  packages.
 
 **References**:
 
@@ -266,6 +309,9 @@ Internal code organization (`core/`, `cli/`, `adapters/`) creates natural split 
 **Details**:
 
 Modern TypeScript monorepos use a shared base configuration extended by each package.
+Include the complete compiler floor defined in
+[`typescript-lint-format-rules.md`](./typescript-lint-format-rules.md#the-tsconfig-floor)
+(strict mode alone is not sufficient).
 
 **`tsconfig.base.json`**:
 
@@ -280,6 +326,10 @@ Modern TypeScript monorepos use a shared base configuration extended by each pac
     "strict": true,
     "skipLibCheck": true,
     "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noImplicitOverride": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
     "forceConsistentCasingInFileNames": true,
     "verbatimModuleSyntax": true
   }
@@ -299,10 +349,9 @@ Modern TypeScript monorepos use a shared base configuration extended by each pac
 }
 ```
 
-**Note on target/lib version**: Use `ES2024` when targeting Node.js 22+ (which supports
-all ES2024 features).
-Use `ES2023` if your minimum is Node.js 20. The target should match what your
-`engines.node` field supports.
+**Note on target/lib version**: Use `ES2024` when targeting Node.js 24+ (both Node 24
+Maintenance LTS and Node 26 Active LTS support all ES2024 features).
+The target should match what your `engines.node` field supports.
 
 **Assessment**: Using `moduleResolution: "Bundler"` is appropriate when a bundler
 (tsdown) handles the final output.
@@ -379,26 +428,50 @@ Key advantages:
 **Migration from tsup**: tsdown provides a `migrate` command and is compatible with most
 tsup configurations.
 
+**Extension alignment (`fixedExtension`)**: Under `platform: 'node'` (the default),
+tsdown sets `fixedExtension: true`, emitting `.mjs`/`.d.mts` for ESM and `.cjs`/`.d.cts`
+for CJS. Set `fixedExtension: false` in a `"type": "module"` package if you want `.js`/
+`.d.ts` for ESM (matching Section 4 and Appendix A), or keep the default
+`fixedExtension: true` and point `package.json` `exports`/`bin` to `.mjs`/`.d.mts` (as
+in the ESM-only and CLI/library hybrid examples).
+Always separate the `bin` entry with `dts: false` and a scoped
+`banner: { js: '#!/usr/bin/env node' }` so tsdown does not emit a `.d.ts` file with a
+shebang at the top.
+
 **Configuration (`tsdown.config.ts`)**:
 
 ```typescript
 import { defineConfig } from 'tsdown';
 
-export default defineConfig({
-  entry: {
-    index: 'src/index.ts',
-    cli: 'src/cli/index.ts',
-    adapter: 'src/adapters/index.ts',
-    bin: 'src/bin.ts',
+export default defineConfig([
+  // Library entry points (dual ESM .js/.d.ts + CJS .cjs/.d.cts)
+  {
+    entry: {
+      index: 'src/index.ts',
+      cli: 'src/cli/index.ts',
+      adapter: 'src/adapters/index.ts',
+    },
+    format: ['esm', 'cjs'],
+    platform: 'node',
+    target: 'node24',
+    fixedExtension: false,
+    sourcemap: true,
+    dts: true,
+    clean: true,
   },
-  format: ['esm', 'cjs'],
-  platform: 'node',
-  target: 'node24',
-  sourcemap: true,
-  dts: true,
-  clean: true,
-  banner: ({ fileName }) => (fileName.startsWith('bin.') ? '#!/usr/bin/env node\n' : ''),
-});
+  // CLI executable (ESM only, no .d.ts, JS-only shebang banner)
+  {
+    entry: { bin: 'src/bin.ts' },
+    format: ['esm'],
+    platform: 'node',
+    target: 'node24',
+    fixedExtension: false,
+    sourcemap: true,
+    dts: false,
+    clean: false,
+    banner: { js: '#!/usr/bin/env node' },
+  },
+]);
 ```
 
 **Assessment**: tsdown is the recommended choice for new TypeScript library projects.
@@ -623,14 +696,14 @@ providing rich integrations for users who need them.
 
 ### 6. Package Validation
 
-#### publint
+#### publint and Are the Types Wrong (`attw`)
 
 **Status**: Essential
 
 **Details**:
 
-publint validates that packages will work correctly across different environments (Vite,
-Webpack, Rollup, Node.js).
+`publint` validates that packages will work correctly across different environments
+(Vite, Webpack, Rollup, Node.js).
 It checks:
 
 - Export field validity
@@ -643,31 +716,40 @@ It checks:
 
 - Common configuration mistakes
 
+Pair `publint` with **`@arethetypeswrong/cli` (`attw`)**, which simulates TypeScript’s
+module resolver across `node10`, `node16` (CJS and ESM), and `bundler` consumers.
+`attw --pack .` catches dual-package declaration hazards (such as “masquerading as CJS”
+`.d.ts` files or broken subpath type resolution) that file-existence checks miss.
+
 **Integration**:
 
 ```json
 {
   "scripts": {
     "publint": "publint",
-    "prepack": "pnpm build"
+    "attw": "attw --pack ."
   },
   "devDependencies": {
-    "publint": "^0.3.21"
+    "@arethetypeswrong/cli": "^0.18.5",
+    "publint": "^0.3.25"
   }
 }
 ```
 
-**CI Integration**: Run `pnpm publint` after build in CI to catch publishing issues
-before release.
+**CI Integration**: Run `pnpm publint` and `pnpm attw` after build in CI to catch
+publishing and type-resolution issues before release.
 
-**Assessment**: publint catches issues that would only surface after users install the
-package. Essential for any published package.
+**Assessment**: Running both `publint` and `attw` catches packaging bugs that would
+otherwise surface only after users install the published tarball.
+Essential for any published TypeScript package.
 
 **References**:
 
 - [publint documentation](https://publint.dev/docs/)
 
 - [publint rules](https://publint.dev/rules)
+
+- [Are the Types Wrong (`attw`)](https://arethetypeswrong.github.io/)
 
 * * *
 
@@ -693,14 +775,15 @@ Changesets provides:
 
 **Setup**:
 
-1. Initialize: `pnpm add -Dw @changesets/cli && pnpm changeset init`
+1. Install `@changesets/cli@3.1.0` and `@changesets/changelog-github@2.0.1` with
+   `pnpm add -Dw --save-exact`, then run `pnpm exec changeset init`.
 
 2. Configure `.changeset/config.json`:
 
 ```json
 {
   "$schema": "https://unpkg.com/@changesets/config/schema.json",
-  "changelog": "@changesets/changelog-github",  // or "@changesets/cli/changelog" for simpler output
+  "changelog": "@changesets/changelog-github",
   "commit": false,
   "fixed": [],
   "linked": [],
@@ -710,6 +793,9 @@ Changesets provides:
 }
 ```
 
+Use `"@changesets/cli/changelog"` instead of `"@changesets/changelog-github"` if you
+want simpler output without GitHub PR links.
+
 3. Root scripts:
 
 ```json
@@ -717,7 +803,7 @@ Changesets provides:
   "scripts": {
     "changeset": "changeset",
     "version-packages": "changeset version",
-    "release": "pnpm build && pnpm publint && changeset publish"
+    "release": "changeset publish --from-pack-dir release-artifacts"
   }
 }
 ```
@@ -774,10 +860,10 @@ No NPM_TOKEN needed, no “Version Packages” PR workflow.
 > conventional commits at release time (see a release-notes template), tag-triggered
 > publishing is simpler and has fewer moving parts: clean commits → bump + `## X.Y.Z`
 > CHANGELOG section → tag → auto-publish.
-> `tbd` itself uses this approach (project-local `docs/publishing.md` for the per-repo
-> playbook; the workflow itself is the GitHub Action triggered by the `v*` tag).
-> Keep Changesets when you publish several interdependent packages or want contributors
-> to declare intent in each PR.
+> Single-package CLI repositories often keep a project-local `docs/publishing.md`
+> playbook while the GitHub Action triggered by `v*` tags handles building, validation,
+> and publication. Keep Changesets when you publish several interdependent packages or
+> want contributors to declare intent in each PR.
 
 **One-time setup for a public npm package**
 
@@ -802,9 +888,11 @@ No NPM_TOKEN needed, no “Version Packages” PR workflow.
 
 **Release workflow** (`.github/workflows/release.yml`):
 
-Keep caching disabled for every release job.
-Follow [`release-engineering-rules`](release-engineering-rules.md) to separate normal
-validation and artifact production from publication authority in a production pipeline.
+Keep caching disabled (`cache-mode: none`) for every release job, pin every action by
+commit SHA (`<40-hex-sha> # vN`), and separate read-only build/validation from
+environment-protected publication authority (see
+[`release-engineering-rules.md`](./release-engineering-rules.md) and
+[`ci-and-gates-rules.md`](./ci-and-gates-rules.md)).
 
 ```yaml
 name: Release
@@ -813,42 +901,106 @@ on:
   push:
     tags: ['v*']
 
+permissions:
+  contents: read
+
+concurrency:
+  group: release-yml-${{ github.ref }}
+  cancel-in-progress: false
+  queue: max
+
 cache-mode: none
 
-permissions:
-  contents: write
-  id-token: write  # Required for OIDC
-
 jobs:
-  release:
+  build-and-validate:
     runs-on: ubuntu-latest
+    # Provisional bound: cold-path install, quality gate, build, pack, and tests.
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@<40-hex-sha> # v6
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@<40-hex-sha> # v6
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@<40-hex-sha> # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run ci:quality
+      - run: pnpm run audit
+      - run: pnpm build
+      - run: pnpm test
+
+      - name: Pack and validate the release tarball
+        shell: bash
+        run: |
+          mkdir artifacts
+          pnpm --filter @scope/package-name pack --pack-destination "$PWD/artifacts"
+          files=(artifacts/*.tgz)
+          [[ ${#files[@]} -eq 1 && -f "${files[0]}" ]]
+          pnpm exec publint "${files[0]}" --strict
+          pnpm exec attw "${files[0]}"
+
+      - uses: actions/upload-artifact@<40-hex-sha> # v4
+        with:
+          name: npm-tarball
+          path: artifacts/*.tgz
+          if-no-files-found: error
+
+  publish-npm:
+    needs: build-and-validate
+    runs-on: ubuntu-latest
+    environment: npm-release
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # Scoped strictly to OIDC trusted publishing
+    steps:
+      - uses: actions/download-artifact@<40-hex-sha> # v4
+        with:
+          name: npm-tarball
+          path: artifacts
+
+      - uses: actions/setup-node@<40-hex-sha> # v6
         with:
           node-version: 24
           package-manager-cache: false
           registry-url: 'https://registry.npmjs.org'
 
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm build
-      - run: pnpm publint
+      - name: Publish verified tarball to npm via OIDC
+        run: npm publish ./artifacts/*.tgz --provenance --access public --ignore-scripts
 
-      - name: Publish to npm
-        run: pnpm -r publish --access public --no-git-checks
-        env:
-          NPM_CONFIG_PROVENANCE: true  # Automatic provenance attestation
+  github-release:
+    needs: [build-and-validate, publish-npm]
+    runs-on: ubuntu-latest
+    environment: github-release
+    timeout-minutes: 10
+    permissions:
+      contents: write # Scoped strictly to GitHub Release creation
+    steps:
+      - uses: actions/checkout@<40-hex-sha> # v6
+        with:
+          persist-credentials: false
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@<40-hex-sha> # v2
         with:
           body_path: release-notes.md
 ```
+
+*Replace `<40-hex-sha>` placeholders with the reviewed full commit SHA of each action
+release; see
+[`ci-and-gates-rules.md`](./ci-and-gates-rules.md#minimize-workflow-permissions-and-pin-actions-by-commit-sha).*
+
+For a root-only package, omit `--filter @scope/package-name` in the pack step.
+Install `publint@0.3.25` and `@arethetypeswrong/cli@0.18.5` as exact root
+devDependencies so `pnpm exec` resolves the validators from the lockfile.
+Run a consumer smoke test against the same tarball if the package ships a CLI or
+platform-specific entry point.
 
 **Advantages**:
 
@@ -934,8 +1086,8 @@ The versioning system works in three contexts:
 
 | Context | Version Source | Example |
 | --- | --- | --- |
-| Production build | Build-time injection via `__TBD_VERSION__` | `1.2.4-dev.12.a1b2c3d` |
-| Dev mode (tsx) | Environment variable `TBD_DEV_VERSION` | `1.2.4-dev.12.a1b2c3d` |
+| Production build | Build-time injection via `__APP_VERSION__` | `1.2.4-dev.12.a1b2c3d` |
+| Dev mode (tsx) | Environment variable `APP_DEV_VERSION` | `1.2.4-dev.12.a1b2c3d` |
 | Fallback | package.json version | `0.1.0` |
 
 **File Structure**:
@@ -953,59 +1105,84 @@ packages/my-cli/
 └── tsdown.config.ts         # Imports from scripts/git-version.mjs
 ```
 
-**Step 1: Shared Git Version Script** (`scripts/git-version.mjs`):
+**Step 1: Shared Git Version Script** (`scripts/git-version.mjs`). Set `tagPrefix` to
+the repository’s tag convention.
+Independently versioned packages use their own name, including any scope.
+A root package or lockstep workspace using `v1.2.3` tags sets `tagPrefix = 'v'`.
 
 ```js
 /* global process, console */
 /**
  * Git-based version detection for build and dev scripts.
- * Format: X.Y.Z-dev.N.hash
+ * Format: X.Y.Z-dev.N.hash, based on this package's release tags.
  */
-import { execSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { readFileSync, realpathSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const pkgPath = join(__dirname, '../package.json');
 const pkg = JSON.parse(readFileSync(pkgPath, 'utf-8'));
+// Changesets tags each workspace as <name>@<version>. Use 'v' for shared vX.Y.Z tags.
+const tagPrefix = `${pkg.name}@`;
 
 function git(args) {
-  return execSync(`git ${args}`, { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  return execFileSync('git', args, {
+    encoding: 'utf-8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+    cwd: dirname(pkgPath),
+  }).trim();
 }
 
 function isDirty() {
   try {
-    git('diff --quiet');
-    git('diff --cached --quiet');
+    git(['diff', '--quiet']);
+    git(['diff', '--cached', '--quiet']);
     return false;
   } catch {
     return true;
   }
 }
 
+function parseSemverTag(tag) {
+  const version = tag.slice(tagPrefix.length);
+  const match = /^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.exec(version);
+  if (!match) {
+    return null;
+  }
+  return {
+    major: Number(match[1]),
+    minor: Number(match[2]),
+    patch: Number(match[3]),
+    full: `${match[1]}.${match[2]}.${match[3]}${match[4] ?? ''}`,
+  };
+}
+
 export function getGitVersion() {
   // Try tag-based version first
   try {
-    const tag = git('describe --tags --abbrev=0');
-    const tagVersion = tag.replace(/^v/, '');
-    const [major, minor, patch] = tagVersion.split('.').map(Number);
-    const commitsSinceTag = parseInt(git(`rev-list ${tag}..HEAD --count`), 10);
-    const hash = git('rev-parse --short=7 HEAD');
+    const tag = git(['describe', '--tags', '--abbrev=0', '--match', `${tagPrefix}[0-9]*`]);
+    const parsed = parseSemverTag(tag);
+    if (!parsed) {
+      throw new Error(`Unrecognized tag format: ${tag}`);
+    }
+    const commitsSinceTag = parseInt(git(['rev-list', `${tag}..HEAD`, '--count']), 10);
+    const hash = git(['rev-parse', '--short=7', 'HEAD']);
     const dirty = isDirty();
 
     if (commitsSinceTag === 0 && !dirty) {
-      return tagVersion;
+      return parsed.full;
     }
 
-    const bumpedPatch = (patch ?? 0) + 1;
+    const bumpedPatch = parsed.patch + 1;
     const suffix = dirty ? `${hash}-dirty` : hash;
-    return `${major}.${minor}.${bumpedPatch}-dev.${commitsSinceTag}.${suffix}`;
+    return `${parsed.major}.${parsed.minor}.${bumpedPatch}-dev.${commitsSinceTag}.${suffix}`;
   } catch {
-    // No tags - use package.json version with total commit count
+    // No matching tags - use package.json version with total commit count
     try {
-      const totalCommits = parseInt(git('rev-list --count HEAD'), 10);
-      const hash = git('rev-parse --short=7 HEAD');
+      const totalCommits = parseInt(git(['rev-list', '--count', 'HEAD']), 10);
+      const hash = git(['rev-parse', '--short=7', 'HEAD']);
       const dirty = isDirty();
       const suffix = dirty ? `${hash}-dirty` : hash;
       return `${pkg.version}-dev.${totalCommits}.${suffix}`;
@@ -1016,8 +1193,19 @@ export function getGitVersion() {
   }
 }
 
+function isDirectEntry() {
+  if (!process.argv[1]) {
+    return false;
+  }
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
+  }
+}
+
 // When run directly, print version to stdout
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isDirectEntry()) {
   console.log(getGitVersion());
 }
 ```
@@ -1043,7 +1231,7 @@ const version = getGitVersion();
 export default defineConfig({
   // ...
   define: {
-    __TBD_VERSION__: JSON.stringify(version),
+    __APP_VERSION__: JSON.stringify(version),
   },
 });
 ```
@@ -1051,10 +1239,10 @@ export default defineConfig({
 **Step 4: Library Entry** (`src/index.ts`):
 
 ```ts
-declare const __TBD_VERSION__: string;
+declare const __APP_VERSION__: string;
 
 export const VERSION: string =
-  typeof __TBD_VERSION__ !== 'undefined' ? __TBD_VERSION__ : 'development';
+  typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'development';
 ```
 
 **Step 5: CLI Version Module** (`src/cli/lib/version.ts`):
@@ -1064,8 +1252,8 @@ export const VERSION: string =
  * CLI version detection - no git dependency at runtime
  *
  * Priority:
- * 1. Build-time injected __TBD_VERSION__ (production builds)
- * 2. TBD_DEV_VERSION env var (dev mode, set by pnpm tbd script)
+ * 1. Build-time injected __APP_VERSION__ (production builds)
+ * 2. APP_DEV_VERSION env var (dev mode, set by pnpm dev script)
  * 3. package.json version (fallback)
  */
 import { createRequire } from 'node:module';
@@ -1077,9 +1265,9 @@ function getVersion(): string {
     return BUILD_VERSION;
   }
 
-  // 2. Dev mode env var (set by pnpm tbd script)
-  if (process.env.TBD_DEV_VERSION) {
-    return process.env.TBD_DEV_VERSION;
+  // 2. Dev mode env var (set by pnpm dev script)
+  if (process.env.APP_DEV_VERSION) {
+    return process.env.APP_DEV_VERSION;
   }
 
   // 3. Fallback to package.json version
@@ -1096,7 +1284,7 @@ export const VERSION = getVersion();
 ```json
 {
   "scripts": {
-    "dev": "TBD_DEV_VERSION=$(node scripts/git-version.mjs) tsx src/cli/bin.ts"
+    "dev": "APP_DEV_VERSION=$(node scripts/git-version.mjs) tsx src/cli/bin.ts"
   }
 }
 ```
@@ -1158,15 +1346,14 @@ Vite’s transformation pipeline.
 
 - Visual regression testing (added in Vitest 4.0)
 
-- **Vitest 4.1 (Mar 2026)** added Vite 8 support, test tags for organizing tests, and
-  extended chai-style assertions for mocking.
-  Vitest now reuses the installed Vite instead of bundling a separate dependency.
+- **Vitest 5.0 GA (Sep 2026; `5.1.2` stable)** requires Node `>=22.12.0` and Vite
+  `>=6.4.0`. `clearMocks` is enabled by default before each test, unawaited async
+  assertions fail automatically, reporter output defaults under `.vitest/`, and
+  `coverage.all` was removed in v4 (use `coverage.include` and `coverage.exclude`).
 
-- **`coverage.all` was removed in v4**—use `coverage.include` and `coverage.exclude` to
-  control which files are reported.
-
-- **Vitest 5.0.0-beta** is in pre-release (requires Node 22+ and Vite 6.4+). Stay on
-  4.1.x for production until stable.
+- **Monorepo projects (`test.projects`)**: Use `test.projects` in the root
+  `vitest.config.ts` (replacing deprecated `vitest.workspace.ts`) to run all workspace
+  packages from one root invocation with per-package config inheritance.
 
 **Installation**:
 
@@ -1202,6 +1389,18 @@ export default defineConfig({
 });
 ```
 
+**Monorepo root `vitest.config.ts` (`test.projects`)**:
+
+```typescript
+import { defineConfig } from 'vitest/config';
+
+export default defineConfig({
+  test: {
+    projects: ['packages/*'],
+  },
+});
+```
+
 **Example test**:
 
 ```typescript
@@ -1225,16 +1424,16 @@ describe('processData', () => {
 | --- | --- | --- | --- | --- |
 | Speed | Fast | Moderate | Fast | Fastest |
 | Setup | Minimal config | Moderate config | Zero-config | Zero-config |
-| TypeScript | Native | Via ts-jest | Via flag/tsx | Native |
+| TypeScript | Native | Via ts-jest | Native / tsx | Native |
 | API | Jest-compatible | Jest | Node-native | Jest-compatible |
-| Isolation | Isolated by default | Isolated | Isolated | No isolation |
-| Browser Mode | Stable (v4.0) | Limited | None | None |
+| Isolation | Isolated by default | Isolated | Isolated | Optional (`--isolate`) |
+| Browser Mode | Stable | Limited | None | None |
 | Coverage | v8 built-in | Via jest-coverage | Built-in | Built-in |
 | IDE support | Excellent | Excellent | Moderate | Basic |
 
-**Assessment**: Vitest 4.0 is the mature choice for pnpm/Node.js monorepos, offering
-test isolation, excellent IDE integration, browser mode for component testing, and full
-Jest API compatibility.
+**Assessment**: Vitest 5 is the mature choice for pnpm/Node.js monorepos, offering test
+isolation, `test.projects` workspace orchestration, excellent IDE integration, browser
+mode for component testing, and full Jest API compatibility.
 Use it for all TypeScript monorepo projects.
 
 **References**:
@@ -1253,6 +1452,12 @@ Use it for all TypeScript monorepo projects.
 
 **Status**: Recommended
 
+Every CI workflow below enforces the baseline from
+[`ci-and-gates-rules.md`](./ci-and-gates-rules.md): workflow-level
+`permissions: { contents: read }`, SHA-pinned actions (`<40-hex-sha> # vN`),
+`persist-credentials: false`, explicit `timeout-minutes`, PR supersession via
+`concurrency` (never cancelling `main` runs), `cache-mode: none`, and `pnpm run audit`.
+
 **`.github/workflows/ci.yml`** (minimal single-job):
 
 ```yaml
@@ -1263,94 +1468,138 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-yml-validation-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 cache-mode: none
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    # Provisional bound: cold-path install, quality gate, audit, build, and tests.
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@<40-hex-sha> # v6
+        with:
+          persist-credentials: false
 
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@<40-hex-sha> # v6
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@<40-hex-sha> # v6
         with:
           node-version: 24
           package-manager-cache: false
 
       - run: pnpm install --frozen-lockfile
-      - run: pnpm format:check
-      - run: pnpm lint:check
+      - run: pnpm run ci:quality
+      - run: pnpm run audit
       - run: pnpm build
       - run: pnpm publint
+      - run: pnpm attw
       - run: pnpm test
 ```
 
 **Multi-job CI with cross-platform testing** (recommended for CLI tools):
 
 ```yaml
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-yml-validation-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 cache-mode: none
 
 jobs:
+  quality:
+    name: Quality, Audit & Coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@<40-hex-sha> # v6
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@<40-hex-sha> # v6
+
+      - uses: actions/setup-node@<40-hex-sha> # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run ci:quality
+      - run: pnpm run audit
+      - run: pnpm build
+      - run: pnpm publint
+      - run: pnpm attw
+      - run: pnpm test:coverage
+
   test:
-    name: Test (${{ matrix.os }})
+    name: Test (${{ matrix.os }}, Node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        node: [24, 26]
     steps:
-      - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@<40-hex-sha> # v6
         with:
-          node-version: 24
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@<40-hex-sha> # v6
+
+      - uses: actions/setup-node@<40-hex-sha> # v6
+        with:
+          node-version: ${{ matrix.node }}
           package-manager-cache: false
+
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm test
-
-  lint:
-    name: Lint & Coverage
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 24
-          package-manager-cache: false
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm format:check
-      - run: pnpm lint:check
-      - run: pnpm build
-      - run: pnpm publint
-      - run: pnpm test:coverage
 ```
 
 **Key points**:
 
-- Node.js 24 is the current LTS ("Krypton", active until Oct 2026, maintained until Apr
-  2028\)
+- **Node.js 26** is Active LTS (since Oct 2026, EOL `2029-04-30`), and **Node.js 24**
+  (“Krypton”) is Maintenance LTS (EOL `2028-04-30`). Test on both LTS lines when
+  `engines.node` is `>=24`. Because Node 25+ removed Corepack from the default Node
+  distribution, rely on `pnpm/action-setup` rather than `corepack enable`.
 
-- `actions/checkout@v6` requires Actions Runner v2.329.0+ (stores credentials under
-  $RUNNER_TEMP)
+- Pin every GitHub Action to its full 40-character commit SHA (`<40-hex-sha> # vN`),
+  never a mutable `@vN` tag, and set `persist-credentials: false` on every
+  `actions/checkout` step.
 
-- `pnpm/action-setup@v6` reads the version from `packageManager` in `package.json` when
-  `version:` is omitted.
+- `pnpm/action-setup` v6 reads the version from `packageManager` in root `package.json`
+  when `version:` is omitted.
   Its pnpm-store cache is opt-in.
 
-- These examples disable GitHub Actions caching.
-  For validation-only dependency caches with trusted default-branch saves, follow the
+- These examples disable GitHub Actions caching (`cache-mode: none`). For
+  validation-only dependency caches with trusted default-branch saves, follow the
   [cache pattern in `ci-and-gates-rules`](ci-and-gates-rules.md#make-caches-performance-only).
 
-- `--frozen-lockfile` ensures CI uses exact versions from lockfile
+- `--frozen-lockfile` ensures CI uses exact versions from lockfile, and `pnpm run audit`
+  verifies advisories and package signatures (`pnpm audit signatures`).
 
 - For CLI tools, cross-platform testing catches platform-specific issues (path
   separators, file permissions, line endings)
 
-- Separating lint/coverage from tests enables parallel execution and clearer failure
-  diagnosis
+- Separating quality/audit/coverage from tests enables parallel execution and clearer
+  failure diagnosis
 
 **References**:
 
@@ -1360,15 +1609,22 @@ jobs:
 
 * * *
 
-#### GitHub Actions: Release Workflow
+#### GitHub Actions: Release Workflow (Changesets)
 
-**Status**: Recommended
+**Status**: Recommended for multi-package monorepos
 
 **`.github/workflows/release.yml`**:
 
-Keep caching disabled for every release job.
-Follow [`release-engineering-rules`](release-engineering-rules.md) to separate normal
-validation and artifact production from publication authority in a production pipeline.
+Keep caching disabled (`cache-mode: none`) for every release job, separate read-only
+validation from the environment-protected publish job, omit `version:` on
+`pnpm/action-setup` so it honors pnpm 11 from `packageManager`, and prefer OIDC trusted
+publishing for public npm releases.
+Install `publint@0.3.25` and `@arethetypeswrong/cli@0.18.5` as exact root
+devDependencies. This example pairs `@changesets/cli@3.1.0` with
+[changesets/action v2.1.2](https://github.com/changesets/action/blob/v2.1.2/action.yml).
+The same two-job workflow applies to
+[Bun with its pack and publish commands](bun-monorepo-patterns.md#github-actions-release-workflow-changesets).
+See [release engineering rules](release-engineering-rules.md).
 
 ```yaml
 name: Release
@@ -1377,46 +1633,115 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: release-changesets-main
+  cancel-in-progress: false
+  queue: max
+
 cache-mode: none
 
-permissions:
-  contents: write
-  pull-requests: write
-
 jobs:
-  release:
+  validate:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@<40-hex-sha> # v6
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@<40-hex-sha> # v6
+
+      - uses: actions/setup-node@<40-hex-sha> # v6
         with:
-          version: 10
+          node-version: 24
+          package-manager-cache: false
 
-      - uses: actions/setup-node@v6
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run ci:quality
+      - run: pnpm run audit
+      - run: pnpm build
+      - run: pnpm test
+
+      - name: Pack and validate release candidates
+        shell: bash
+        run: |
+          pnpm exec changeset pack --out-dir release-artifacts
+          shopt -s nullglob
+          for tarball in release-artifacts/packages/*.tgz; do
+            pnpm exec publint "$tarball" --strict
+            pnpm exec attw "$tarball"
+          done
+
+      - uses: actions/upload-artifact@<40-hex-sha> # v4
+        with:
+          name: release-artifacts
+          path: release-artifacts/
+          if-no-files-found: error
+
+  release:
+    needs: validate
+    runs-on: ubuntu-latest
+    environment: npm-release
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write # OIDC trusted publishing (preferred over stored NPM_TOKEN)
+    steps:
+      - uses: actions/checkout@<40-hex-sha> # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@<40-hex-sha> # v6
+
+      - uses: actions/setup-node@<40-hex-sha> # v6
         with:
           node-version: 24
           package-manager-cache: false
           registry-url: 'https://registry.npmjs.org'
 
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - uses: actions/download-artifact@<40-hex-sha> # v4
+        with:
+          name: release-artifacts
+          path: release-artifacts
 
       - name: Create Release PR or Publish
-        uses: changesets/action@v1
+        uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
         with:
-          publish: pnpm release
+          version-script: pnpm run version-packages
+          publish-script: pnpm run release
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          PNPM_CONFIG_PROVENANCE: 'true'
 ```
+
+Add `/release-artifacts/` to the root `.gitignore` so the action commits only version
+changes to its PR. `changeset pack` writes `publish-plan.json` even when there are no
+packages to publish.
+The protected job runs `changeset publish --from-pack-dir release-artifacts`, which
+reads that plan and its tarballs.
+The CLI reports tag events to the action through `CHANGESETS_OUTPUT`. On a failed
+publish, retain the original artifact for the retry.
 
 **Repository settings required**:
 
-- Settings → Actions → General → Workflow permissions → **Read and write**
-
-- Add `NPM_TOKEN` secret when ready to publish to npm
+- Enable **Allow GitHub Actions to create and approve pull requests** so the action can
+  open the version PR.
+- Create a protected `npm-release` environment in Settings → Environments (restricted to
+  `main`, with required reviewers if desired) and register GitHub Actions as the trusted
+  publisher on npmjs.com for each published package.
+- Prefer OIDC trusted publishing over stored `NPM_TOKEN` secrets.
+  If publishing to a private registry that does not yet support OIDC, scope the token to
+  the `npm-release` environment only and rotate it regularly.
+- Keep Settings → Actions → General → Workflow permissions at **Read repository contents
+  and packages permissions** (the job-scoped `permissions:` block grants write authority
+  only to the `release` job).
 
 **References**:
 
@@ -1507,7 +1832,11 @@ formatters.
 - flowmark breaks lines at semantic boundaries (after sentences, list items)
 - Result: Git diffs show actual content changes, not just rewrapping
 
-**Installation**: None required if using `uvx` (uv’s tool runner)
+**Installation**: Install a pinned local `flowmark` / `flowmark-rs` binary (or invoke a
+pinned version via
+`uvx --isolated --exclude-newer "14 days" flowmark-rs@<pinned-version>`). Never use
+unpinned `uvx flowmark@latest` in hooks or CI (see
+[`supply-chain-hardening.md`](./supply-chain-hardening.md)).
 
 **Configuration**:
 
@@ -1517,22 +1846,23 @@ Add to `.prettierignore` to prevent Prettier from touching markdown:
 *.md
 ```
 
-Add a `.flowmarkignore` file at the repo root to skip tool-managed files:
+**Exclusions vs.
+`{staged_files}` (important)**: `flowmark-rs` resolves `.flowmarkignore`
+relative to its target argument.
+Passing `{staged_files}` bypasses `.flowmarkignore` and can corrupt generated docs or
+fixtures. Pick **one** exclusion mechanism and match the run target to it (see
+[`typescript-lint-format-rules.md`](./typescript-lint-format-rules.md#hooks-and-gates-reference)):
 
-```
-.tbd/
-node_modules/
-dist/
-attic/
-template/
-coverage/
-.changeset/
-```
-
-**Lefthook integration**:
+- **Option A (`.flowmarkignore` + whole-tree run)**: Keep `.flowmarkignore` at the repo
+  root (listing `node_modules/`, `dist/`, `coverage/`, `.changeset/`, `template/`, and
+  any generated directories) and run `flowmark --auto .` with `glob: '*.md'` as the
+  trigger.
+- **Option B (Lefthook v2 `exclude:` glob list + `{staged_files}`)**: List excluded
+  globs directly in `lefthook.yml` and pass `{staged_files}`:
 
 ```yaml
 pre-commit:
+  parallel: false
   commands:
     format-md:
       glob: '*.md'
@@ -1540,17 +1870,18 @@ pre-commit:
         - CLAUDE.md
         - AGENTS.md
         - template/**
-      run: uvx flowmark@latest --auto {staged_files}
+      run: flowmark --auto {staged_files}
       stage_fixed: true
+      priority: 2
 ```
 
-**CI consideration**: flowmark is typically NOT enforced in CI (unlike Prettier for
-code). Markdown formatting rarely causes functional issues, and flowmark can be brittle
-on edge cases (tables, complex nesting).
+**CI enforcement**: Always include a verify-only Markdown check
+(`flowmark --auto --check`) in `format:check` / `ci:quality` so `--no-verify` commits
+cannot introduce Markdown drift (see
+[`typescript-lint-format-rules.md`](./typescript-lint-format-rules.md#the-floor)).
 
 **Assessment**: Useful for projects with extensive markdown documentation.
 The cleaner diffs make reviews easier.
-Optional tool; requires `uv` installed locally.
 
 **References**:
 
@@ -1565,19 +1896,25 @@ Optional tool; requires `uv` installed locally.
 
 **Details**:
 
-Structure format and lint scripts to support both auto-fix and CI verification modes.
+Structure format and lint scripts to support separate local auto-fix and CI verify-only
+modes, wired into one shared `ci:quality` handoff gate (see
+[`typescript-lint-format-rules.md`](./typescript-lint-format-rules.md) and
+[`ci-and-gates-rules.md`](./ci-and-gates-rules.md)).
 
 **Root `package.json` scripts**:
 
 ```json
 {
   "scripts": {
-    "format": "prettier --write --log-level warn .",
-    "format:check": "prettier --check --log-level warn .",
+    "format": "prettier --write --log-level warn . && pnpm format:md",
+    "format:check": "prettier --check --log-level warn . && pnpm format:md:check",
+    "format:md": "flowmark --auto .",
+    "format:md:check": "flowmark --auto --check .",
     "lint": "eslint . --fix && pnpm typecheck && eslint . --max-warnings 0",
     "lint:check": "pnpm typecheck && eslint . --max-warnings 0",
-    "typecheck": "tsc -b",
-    "build": "pnpm format && pnpm lint:check && <build-command>"
+    "typecheck": "pnpm -r typecheck",
+    "ci:quality": "pnpm format:check && pnpm lint:check",
+    "build": "pnpm -r build"
   }
 }
 ```
@@ -1586,11 +1923,17 @@ Structure format and lint scripts to support both auto-fix and CI verification m
 
 | Script | Purpose | When to use |
 | --- | --- | --- |
-| `format` | Auto-format changed files (quiet for unchanged) | Local development |
-| `format:check` | Verify formatting (quiet for valid files) | CI |
+| `format` | Auto-format code and Markdown (quiet for unchanged) | Local development |
+| `format:check` | Verify code and Markdown formatting (read-only) | Pre-push, CI |
 | `lint` | Lint with auto-fix, then verify zero warnings | Local development |
-| `lint:check` | Lint without fix, zero warnings | CI, pre-build |
-| `build` | Format, lint, then build | Production builds |
+| `lint:check` | Typecheck and lint without fix, zero warnings | Pre-push, CI |
+| `ci:quality` | Full verify-only quality gate (`format:check` + `lint:check`) | Pre-push, CI |
+| `build` | Pure workspace compilation (`pnpm -r build`, never mutates files) | Local builds, CI, releases |
+
+**Key insight**: Keep `"build": "pnpm -r build"` pure—never invoke `pnpm format` inside
+`build`. A mutating build script silently dirties working trees during CI, release, or
+test runs and hides formatting drift behind auto-fixes.
+Run `pnpm run ci:quality` separately to verify formatting, lint, and types.
 
 **Key insight**: The `lint` script runs ESLint twice: first with `--fix` to auto-fix
 issues, then again with `--max-warnings 0` to catch any unfixable warnings.
@@ -1601,12 +1944,9 @@ that lists every unchanged file.
 This keeps output clean—only files that were actually changed (or have issues in check
 mode) are shown.
 
-**Key insight**: The `build` script runs `format` before `lint:check`. This ensures
-formatting is applied before linting, catching any formatting issues that would fail the
-lint check.
-
-**Assessment**: Separating `--fix` variants (for local use) from `--check` variants (for
-CI) provides the best developer experience while ensuring CI catches issues.
+**Assessment**: Separating `--fix` variants (for local use) from verify-only `--check`
+variants and keeping `build` pure provides the best developer experience while ensuring
+CI catches every form of drift.
 
 * * *
 
@@ -1619,8 +1959,10 @@ CI) provides the best developer experience while ensuring CI catches issues.
 **Details**:
 
 Lefthook is a fast, cross-platform Git hooks manager written in Go.
-It provides a better developer experience than Husky + lint-staged while being faster
-and having no Node.js runtime dependency for the hook runner itself.
+For the full cross-project hook and gate contract, see
+[`typescript-lint-format-rules.md`](./typescript-lint-format-rules.md#hooks-and-gates-reference)
+and
+[`ci-and-gates-rules.md`](./ci-and-gates-rules.md#use-hooks-for-local-feedback-not-as-ci-authority).
 
 **Why Lefthook over Husky + lint-staged**:
 
@@ -1628,7 +1970,7 @@ and having no Node.js runtime dependency for the hook runner itself.
 | --- | --- | --- |
 | Runtime | Go binary (fast) | Node.js (slower startup) |
 | Configuration | Single YAML file | Multiple config files |
-| Parallel execution | Built-in | Requires configuration |
+| Ordering | Deterministic (`parallel: false` + `priority`) | Requires configuration |
 | Staged files | Native support | Via lint-staged |
 | Monorepo support | Excellent (`root:` option) | Requires workarounds |
 
@@ -1636,7 +1978,7 @@ and having no Node.js runtime dependency for the hook runner itself.
 
 ```bash
 pnpm add -Dw lefthook
-npx lefthook install
+pnpm exec lefthook install
 ```
 
 **References**:
@@ -1653,66 +1995,68 @@ npx lefthook install
 
 **Details**:
 
-Pre-commit hooks should be **fast** (target: 2-5 seconds) to avoid disrupting developer
-flow.
-Run checks in parallel, operate only on staged files, and use caching aggressively.
+Pre-commit hooks should be **fast** (target: 2–5 seconds), operate on staged files,
+invoke **only pinned local binaries** (`pnpm exec`, never `npx` or `pnpm dlx`), and run
+**sequentially** (`parallel: false`) whenever `stage_fixed: true` is used.
 
-**Key principles**:
-
-1. **Parallel execution**: Run independent checks simultaneously
-
-2. **Staged files only**: Don’t waste time checking unchanged code
-
-3. **Auto-fix and re-stage**: Fix formatting/linting issues automatically
-
-4. **Incremental type checking**: Use TypeScript’s `--incremental` flag
-
-5. **Cache everything**: ESLint cache, TypeScript build info, etc.
+**Why `parallel: false` is required**: Concurrent `stage_fixed: true` jobs each invoke
+`git add` and race on `.git/index.lock`. Moreover, Lefthook honors `priority` only when
+`parallel: false` (or `piped: true`)—a `parallel: true` block silently ignores
+`priority`.
 
 **Example `lefthook.yml` (pre-commit)**:
 
 ```yaml
 pre-commit:
-  parallel: true
+  parallel: false # Required: stage_fixed jobs race on .git/index.lock if parallel, and priority requires parallel: false
 
   commands:
-    # Auto-format with prettier (~500ms)
+    # Auto-format staged code/config files (~500ms)
     format:
-      glob: '*.{js,ts,tsx,json,yaml,yml}'
-      run: npx prettier --write --log-level warn {staged_files}
+      glob: '*.{js,jsx,mjs,cjs,ts,tsx,mts,cts,json,yaml,yml,css}'
+      run: pnpm exec prettier --write --log-level warn {staged_files}
       stage_fixed: true
       priority: 1
 
-    # Lint with auto-fix and caching (~1s first, ~200ms cached)
+    # Auto-format Markdown (using .flowmarkignore + whole-tree run, or exclude: + {staged_files})
+    format-md:
+      glob: '*.md'
+      run: flowmark --auto .
+      stage_fixed: true
+      priority: 2
+
+    # Lint staged JS/TS files with auto-fix and caching (~1s first, ~200ms cached)
     lint:
-      glob: '*.{js,ts,tsx}'
+      glob: '*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}'
       run: >
-        npx eslint
+        pnpm exec eslint
         --cache
         --cache-location node_modules/.cache/eslint
         --fix {staged_files}
       stage_fixed: true
-      priority: 2
-
-    # Type check with incremental mode (~2s)
-    typecheck:
-      glob: '*.{ts,tsx}'
-      run: npx tsc --noEmit --incremental
       priority: 3
+
+    # Typecheck workspace packages
+    typecheck:
+      glob: '*.{ts,tsx,mts,cts}'
+      run: pnpm -r typecheck
+      priority: 4
 ```
 
-**Monorepo considerations**: Use `root:` to scope commands to specific packages:
+**Monorepo considerations**: Use `root:` to scope commands to specific packages when
+desired:
 
 ```yaml
 commands:
   lint:
     root: 'packages/core/'
-    glob: '*.{ts,tsx}'
-    run: npx eslint --fix {staged_files}
+    glob: '*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}'
+    run: pnpm exec eslint --fix {staged_files}
+    stage_fixed: true
 ```
 
-**Assessment**: Fast pre-commit hooks catch issues early without slowing down commits.
-The auto-fix pattern reduces friction—developers don’t need to manually format code.
+**Assessment**: Sequential, pinned pre-commit hooks catch issues early without
+`.git/index.lock` races or unpinned network downloads.
 
 * * *
 
@@ -1722,67 +2066,34 @@ The auto-fix pattern reduces friction—developers don’t need to manually form
 
 **Details**:
 
-Pre-push hooks can be **slower** (target: 3-5s with cache, <30s without) since pushes
-are less frequent. Use these for comprehensive validation that would be too slow for
-pre-commit.
+Pre-push hooks run the **full verify-only quality gate** (`ci:quality`) and the test
+suite, matching CI. Keep `lefthook.yml` thin—never embed large bash scripts in YAML (see
+[`ci-and-gates-rules.md`](./ci-and-gates-rules.md#keep-shell-at-the-invocation-boundary)).
 
-**Key principles**:
-
-1. **Run full test suite**: Not just changed files
-
-2. **Use commit-hash caching**: Skip tests if already passed for this commit
-
-3. **Detect uncommitted changes**: Re-run tests if working tree is dirty
-
-4. **Provide clear escape hatch**: Document `--no-verify` for emergencies
+**Scrubbing `GIT_DIR` in hooks**: Git exports `GIT_DIR` and related variables into hook
+environments (always when pushing from a linked worktree).
+Any test or script that spawns `git` will target the real repository unless those
+variables are scrubbed first (see
+[`ci-and-gates-rules.md`](./ci-and-gates-rules.md#scrub-ambient-state-before-gates-spawn-subprocesses)).
 
 **Example `lefthook.yml` (pre-push)**:
 
 ```yaml
 pre-push:
+  parallel: false
   commands:
-    verify-tests:
-      run: |
-        echo "🔍 Checking test status for push..."
-
-        COMMIT_HASH=$(git rev-parse HEAD)
-        CACHE_DIR="node_modules/.test-cache"
-        CACHE_FILE="$CACHE_DIR/$COMMIT_HASH"
-
-        # Check for uncommitted changes
-        if ! git diff --quiet || ! git diff --cached --quiet; then
-          echo "⚠️  Uncommitted changes detected"
-          echo "📊 Running test suite..."
-          pnpm test
-          exit $?
-        fi
-
-        # Check cache
-        if [ -f "$CACHE_FILE" ]; then
-          SHORT_HASH=$(echo "$COMMIT_HASH" | cut -c1-8)
-          echo "✓ Tests already passed for commit $SHORT_HASH"
-          exit 0
-        fi
-
-        # No cache, run tests
-        echo "📊 Running test suite..."
-        pnpm test
-
-        # Cache on success
-        if [ $? -eq 0 ]; then
-          mkdir -p "$CACHE_DIR"
-          touch "$CACHE_FILE"
-          echo "✅ Tests cached for commit $(echo $COMMIT_HASH | cut -c1-8)"
-        else
-          echo "❌ Tests failed - push blocked"
-          echo "Bypass with: git push --no-verify"
-          exit 1
-        fi
+    quality:
+      run: node scripts/scrub-git-env.mjs pnpm run ci:quality
+      priority: 1
+    test:
+      run: node scripts/scrub-git-env.mjs pnpm test
+      priority: 2
 ```
 
-**Assessment**: Commit-hash caching ensures tests only run once per commit, making
-repeated push attempts instant.
-This is especially valuable when rebasing or when a push fails for non-test reasons.
+If you want commit-hash test caching or conditional builds (`build-if-needed.mjs`), put
+that logic in a checked-in, unit-tested Node script invoked from the hook rather than in
+inline shell inside `lefthook.yml`. Document `git push --no-verify` only as an emergency
+escape hatch—CI repeats every check unconditionally.
 
 * * *
 
@@ -1792,19 +2103,20 @@ This is especially valuable when rebasing or when a push fails for non-test reas
 
 **Details**:
 
-Local hooks and CI should complement each other:
+Local hooks and CI complement each other, with pre-push and CI running the identical
+verify-only quality gate:
 
 | Check | Pre-commit | Pre-push | CI |
 | --- | --- | --- | --- |
-| Format | ✅ Auto-fix | — | ✅ Verify |
-| Lint | ✅ Auto-fix | — | ✅ Verify |
-| Typecheck | ✅ Incremental | — | ✅ Full |
-| Unit tests | ⚠️ Changed only | ✅ Full | ✅ Full |
-| Integration tests | — | ⚠️ Optional | ✅ Full |
-| Build | — | — | ✅ Full |
-| publint | — | — | ✅ Full |
+| Format (Prettier + flowmark) | ✅ Auto-fix | ✅ Verify (`ci:quality`) | ✅ Verify (`ci:quality`) |
+| Lint | ✅ Auto-fix | ✅ Verify (`ci:quality`) | ✅ Verify (`ci:quality`) |
+| Typecheck | ✅ Workspace check | ✅ Full (`ci:quality`) | ✅ Full (`ci:quality`) |
+| Unit & integration tests | — | ✅ Full (`pnpm test`) | ✅ Full (`pnpm test`) |
+| Dependency audit | — | — | ✅ `pnpm run audit` |
+| Build + `publint` + `attw` | — | — | ✅ Full |
 
-**Key insight**: Pre-commit hooks fix issues, CI verifies correctness.
+**Key insight**: Pre-commit hooks auto-fix staged files; pre-push and CI run the
+identical verify-only gate.
 Never skip CI because hooks passed—hooks can be bypassed with `--no-verify`.
 
 **Root `package.json` integration**:
@@ -1815,7 +2127,7 @@ Never skip CI because hooks passed—hooks can be bypassed with `--no-verify`.
     "prepare": "lefthook install"
   },
   "devDependencies": {
-    "lefthook": "^2.0.0"
+    "lefthook": "^2.3.2"
   }
 }
 ```
@@ -1824,7 +2136,9 @@ Never skip CI because hooks passed—hooks can be bypassed with `--no-verify`.
 
 - [Lefthook Configuration](https://github.com/evilmartians/lefthook/blob/master/docs/configuration.md)
 
-- [Git Hooks Best Practices](https://pre-commit.com/#introduction)
+- [`typescript-lint-format-rules.md`](./typescript-lint-format-rules.md)
+
+- [`ci-and-gates-rules.md`](./ci-and-gates-rules.md)
 
 * * *
 
@@ -1858,15 +2172,15 @@ pnpm add -Dw npm-check-updates
 | `--format group` | Group output by update type (major/minor/patch) |
 | `--interactive` | Select which packages to upgrade |
 | `-u` | Update package.json (otherwise just reports) |
-| `--errorLevel 2` | Exit non-zero when upgrades are available (useful in CI gates) |
+| `--errorLevel 2` | Exit non-zero when eligible updates are available (do **not** use to gate fresh packages in CI—`--cooldown 14` excludes fresh versions; inspect `pnpm-lock.yaml` instead) |
 
-**v22 breaking changes** (versus v19):
+**v22+ / v23 breaking changes** (versus v19):
 
 - Pure ESM. Named imports only: `import { run } from 'npm-check-updates'`. Default
   exports no longer work.
 - Config files: `.ncurc.js` with `module.exports` no longer works in `"type": "module"`
   projects. Use `.ncurc.cjs`.
-- Node.js requirement: `^20.19.0 || ^22.12.0 || >=24.0.0`.
+- Node.js requirement (v23.1.1): `^22.22.2 || ^24.15.0 || >=26.0.0`.
 
 **Upgrade Targets Explained**:
 
@@ -1948,47 +2262,49 @@ maintaining control over potentially breaking changes.
 
 **Details**:
 
-In a pnpm monorepo, run ncu from the workspace root to update all packages consistently:
+In a pnpm monorepo, run `ncu` from the workspace root with `--cooldown 14` to update all
+packages consistently while honoring the 14-day package-age rule:
 
 ```bash
 # Check all workspace packages
-pnpm ncu --format group -ws
+pnpm exec ncu --cooldown 14 --format group -ws
 
 # Upgrade minor versions in all packages
-pnpm ncu --target minor -u -ws && pnpm install && pnpm test
+pnpm exec ncu --cooldown 14 --target minor -u -ws && pnpm install && pnpm test
 ```
 
 For selective package updates:
 
 ```bash
 # Upgrade specific packages only
-pnpm ncu --filter "@scope/*" --target minor -u
+pnpm exec ncu --cooldown 14 --filter "@scope/*" --target minor -u
+
+# Upgrade everything except a held package
+pnpm exec ncu --cooldown 14 --reject "react,react-dom" --target minor -u
 ```
 
 **Handling peer dependency conflicts**:
 
 Some packages may have strict peer dependency requirements that conflict during
-upgrades. Options:
+upgrades. Resolve them cleanly (never bypass checks with `npm --legacy-peer-deps` or
+`pnpm install --force`):
 
-1. **Use `--legacy-peer-deps`** (npm): `npm install --legacy-peer-deps`
+1. **Pin conflicting transitive versions in `pnpm-workspace.yaml`**: In pnpm 11,
+   dependency overrides live at the top level of `pnpm-workspace.yaml` (not
+   `pnpm.overrides` in `package.json`, which pnpm 11 ignores):
 
-2. **Pin conflicting versions**: Lock specific versions in `pnpm.overrides`:
-
-   ```json
-   {
-     "pnpm": {
-       "overrides": {
-         "react": "^18.3.0"
-       }
-     }
-   }
+   ```yaml
+   # pnpm-workspace.yaml
+   overrides:
+     some-transitive-dep: ^2.0.0
    ```
 
-3. **Staged upgrades**: Upgrade conflicting packages together in one commit
+2. **Staged upgrades**: Upgrade coupled packages (for example `eslint`, `@eslint/js`,
+   and `typescript-eslint`) together in one commit.
 
 **References**:
 
-- [pnpm overrides documentation](https://pnpm.io/package_json#pnpmoverrides)
+- [pnpm overrides documentation](https://pnpm.io/settings#overrides)
 
 * * *
 
@@ -2064,11 +2380,11 @@ For running TypeScript CLI commands directly, **tsx** is the recommended choice:
 ```json
 {
   "scripts": {
-    "markform": "tsx packages/markform/src/cli/bin.ts",
-    "markform:bin": "node packages/markform/dist/bin.mjs"
+    "my-cli": "tsx packages/my-cli/src/cli/bin.ts",
+    "my-cli:bin": "node packages/my-cli/dist/bin.mjs"
   },
   "devDependencies": {
-    "tsx": "^4.22.3"
+    "tsx": "^4.23.15"
   }
 }
 ```
@@ -2121,9 +2437,12 @@ try {
   // Silently ignore - caching is an optimization, not required.
 }
 
-// Load the bundled CLI binary (ESM).
+// Load the bundled CLI binary (ESM) and surface startup failures cleanly.
 const binPath = path.join(__dirname, 'bin.mjs');
-import(pathToFileURL(binPath).href);
+import(pathToFileURL(binPath).href).catch((err) => {
+  console.error(err);
+  process.exitCode = 1;
+});
 ```
 
 **`package.json` bin field**:
@@ -2154,7 +2473,8 @@ improvement.
 
 CLI tools benefit from bundling their runtime dependencies directly into the binary
 instead of resolving them from `node_modules` at runtime.
-tsdown’s `noExternal` option enables this.
+tsdown’s `deps.alwaysBundle` option enables this (replacing the deprecated `noExternal`
+and `inlineOnly` options).
 
 **tsdown config for bundled CLI**:
 
@@ -2164,15 +2484,19 @@ tsdown’s `noExternal` option enables this.
   format: ['esm'],
   platform: 'node',
   target: 'node24',
-  noExternal: [
-    'yaml',
-    'commander',
-    'picocolors',
-    'zod',
-    // ... all runtime deps
-  ],
-  // Acknowledge intentional bundling (suppresses tsdown 0.20+ warning)
-  inlineOnly: false,
+  dts: false,
+  banner: { js: '#!/usr/bin/env node' },
+  deps: {
+    alwaysBundle: [
+      'yaml',
+      'commander',
+      'picocolors',
+      'zod',
+      // ... all runtime deps
+    ],
+    // Acknowledge intentional bundling (suppresses tsdown's bundled-dep hint)
+    onlyBundle: false,
+  },
 }
 ```
 
@@ -2197,7 +2521,9 @@ Libraries should NOT bundle dependencies (consumers may need to deduplicate).
 **Details**:
 
 When a package serves as both a library and a CLI tool, use `defineConfig([...])` with
-separate configurations for each output type:
+separate configurations for each output type.
+With `platform: 'node'`, `fixedExtension` defaults to `true`, emitting `.mjs`/`.d.mts`
+for ESM and `.cjs` for CJS (matching `bin-bootstrap.cjs` loading `./bin.mjs`):
 
 ```typescript
 import { defineConfig } from 'tsdown';
@@ -2207,30 +2533,33 @@ const commonOptions = {
   platform: 'node' as const,
   target: 'node24' as const,
   sourcemap: true,
-  dts: true,
   define: {
-    __VERSION__: JSON.stringify(version),
+    __APP_VERSION__: JSON.stringify(version),
   },
 };
 
 export default defineConfig([
-  // Library entry points (ESM + DTS, no bundled deps)
+  // Library entry points (ESM .mjs + .d.mts, unbundled deps)
   {
     ...commonOptions,
     entry: {
       index: 'src/index.ts',
       cli: 'src/cli/cli.ts',
     },
+    dts: true,
     clean: true,
   },
-  // CLI binary (ESM, bundled deps for fast startup)
+  // CLI binary (ESM .mjs, no .d.mts, bundled deps for fast startup)
   {
     ...commonOptions,
     entry: { bin: 'src/cli/bin.ts' },
-    banner: '#!/usr/bin/env node',
+    dts: false,
+    banner: { js: '#!/usr/bin/env node' },
     clean: false,
-    noExternal: ['yaml', 'commander', 'picocolors', 'zod'],
-    inlineOnly: false,
+    deps: {
+      alwaysBundle: ['yaml', 'commander', 'picocolors', 'zod'],
+      onlyBundle: false,
+    },
   },
   // CJS bootstrap (enables compile cache before ESM loads)
   {
@@ -2240,7 +2569,7 @@ export default defineConfig([
     sourcemap: true,
     dts: false,
     entry: { 'bin-bootstrap': 'src/cli/bin-bootstrap.cjs' },
-    banner: '#!/usr/bin/env node',
+    banner: { js: '#!/usr/bin/env node' },
     clean: false,
   },
 ]);
@@ -2251,9 +2580,11 @@ export default defineConfig([
 1. **`commonOptions` object**: Avoids duplication across configs
 2. **`clean: true` only on first config**: Prevents later configs from deleting earlier
    output
-3. **Separate DTS generation**: Only library entry points need `.d.mts` files
-4. **Different `noExternal` per config**: Bundle deps for CLI, leave unbundled for
-   library
+3. **Separate DTS generation (`dts: false` on CLI entries)**: Only library entry points
+   emit `.d.mts` files, and `banner: { js: '#!/usr/bin/env node' }` scopes the shebang
+   to JS chunks
+4. **Different `deps.alwaysBundle` per config**: Bundle deps for CLI, leave unbundled
+   for library
 
 **Assessment**: This pattern provides optimal output for each use case without
 compromise.
@@ -2524,24 +2855,46 @@ Add automated tests to prevent Node.js dependency leaks:
 
 ```ts
 // tests/node-free-core.test.ts
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
+import { builtinModules } from 'node:module';
 import { join, relative } from 'node:path';
+import { describe, expect, it } from 'vitest';
 
 const SRC_DIR = 'src';
-const NODE_ALLOWED_DIRS = ['cli']; // Only CLI can use node:
-const NODE_IMPORT_PATTERN = /from\s+['"]node:/g;
+const NODE_ALLOWED_DIRS = ['cli']; // Only CLI can use Node built-ins
+
+// Escape built-in names once; intentionally omit /g so .test() stays stateless across files.
+const bareBuiltins = builtinModules
+  .filter((name) => !name.startsWith('node:'))
+  .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  .join('|');
+const NODE_SPECIFIER = `(?:node:[a-z0-9_/-]+|(?:${bareBuiltins})(?:/[a-z0-9_/-]+)?)`;
+const NODE_IMPORT_PATTERN = new RegExp(
+  `(?:\\bfrom\\s+|\\bimport\\s+|\\bimport\\s*\\(\\s*|\\brequire\\s*\\(\\s*)['"]${NODE_SPECIFIER}['"]`,
+);
 
 function getAllTsFiles(dir: string): string[] {
-  /* recursive scan */
+  const results: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const fullPath = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...getAllTsFiles(fullPath));
+    } else if (/\.(?:ts|tsx|mts|cts)$/.test(entry.name)) {
+      results.push(fullPath);
+    }
+  }
+  return results;
 }
 
 describe('Node-free core library', () => {
-  it('source files outside cli/ should not import from node:', () => {
+  it('source files outside cli/ should not import Node built-ins', () => {
     const violations: string[] = [];
 
     for (const file of getAllTsFiles(SRC_DIR)) {
-      const rel = relative(SRC_DIR, file);
-      if (NODE_ALLOWED_DIRS.some((d) => rel.startsWith(d + '/'))) continue;
+      const rel = relative(SRC_DIR, file).replaceAll('\\', '/');
+      if (NODE_ALLOWED_DIRS.some((d) => rel.startsWith(`${d}/`))) {
+        continue;
+      }
 
       const content = readFileSync(file, 'utf-8');
       if (NODE_IMPORT_PATTERN.test(content)) {
@@ -2552,7 +2905,7 @@ describe('Node-free core library', () => {
     expect(violations).toHaveLength(0);
   });
 
-  it('dist/index.mjs should not reference node: modules', () => {
+  it('built library entry should not reference Node built-ins', () => {
     const content = readFileSync('dist/index.mjs', 'utf-8');
     expect(content).not.toMatch(NODE_IMPORT_PATTERN);
   });
@@ -2607,9 +2960,10 @@ Deeper background and the named-incident watch list:
 <https://github.com/jlevy/supply-chain-hardening>.
 
 **pnpm specifics**: set `minimumReleaseAge: 20160` (14 days) in `pnpm-workspace.yaml`
-(pnpm 11 defaults to 1 day), declare lifecycle-eligible packages via `allowBuilds`, keep
-`blockExoticSubdeps` on, and run `pnpm audit` + `pnpm audit signatures` in CI with
-`pnpm install --frozen-lockfile`.
+(pnpm 11 defaults to 1 day), declare lifecycle-eligible packages via the boolean-map
+`allowBuilds` (`esbuild: true`), keep `blockExoticSubdeps` on, keep `.npmrc` strictly
+for registry/auth settings, and run `pnpm audit` + `pnpm audit signatures` (requires
+pnpm ≥11.1.0) in CI with `pnpm install --frozen-lockfile`.
 
 * * *
 
@@ -2691,25 +3045,27 @@ Deeper background and the named-incident watch list:
     braceless control statements.
     Brace layout belongs to Prettier; do not add the deprecated `brace-style` rule.
 
-14. **Use fast pre-commit hooks**: Run formatting and linting with auto-fix on staged
-    files only. Target 2-5 seconds total.
-    Use lefthook for better monorepo support.
+14. **Use fast, sequential pre-commit hooks**: Run formatting and linting with auto-fix
+    on staged files only (`parallel: false` so `stage_fixed: true` does not race on
+    `.git/index.lock` and `priority` is honored), using pinned `pnpm exec` binaries.
 
-15. **Cache test results by commit hash**: In pre-push hooks, skip test runs if the
-    current commit has already passed tests.
-    This makes repeated pushes instant.
+15. **Run the full verify gate in pre-push with `GIT_DIR` scrubbed**: Pre-push runs
+    `ci:quality` and `pnpm test` via a thin `lefthook.yml` invoking checked-in scripts
+    (never inline multi-line bash in YAML).
 
 16. **Use structured upgrade scripts**: Add `upgrade:check`, `upgrade`, and
-    `upgrade:major` scripts to make dependency updates consistent and safe.
+    `upgrade:major` scripts with `--cooldown 14` baked in to make dependency updates
+    consistent and safe.
     Separate minor/patch from major upgrades.
 
 17. **Separate format and lint script variants**: Provide `format`/`format:check` and
-    `lint`/`lint:check` scripts.
-    Use `--fix` variants for local development and `--check`/zero-warnings variants for
-    CI.
+    `lint`/`lint:check` scripts wired into one `ci:quality` entry point.
+    Use `--fix` variants for local development and verify-only `--check`/zero-warnings
+    variants for pre-push and CI.
 
-18. **Run format before lint in builds**: The `build` script should run `format` then
-    `lint:check` to ensure formatting is applied before linting.
+18. **Keep `build` pure**: `"build": "pnpm -r build"` compiles outputs without mutating
+    source files (never run `pnpm format` inside `build`). Run `pnpm run ci:quality`
+    separately to verify formatting, lint, and types.
 
 19. **Use dynamic git-based versioning**: Inject version at build time using
     `X.Y.Z-dev.N.hash` format.
@@ -2726,12 +3082,13 @@ Deeper background and the named-incident watch list:
     bootstrap file that runs before ESM module loading.
     This significantly improves repeated CLI invocation times on Node.js 22.8+.
 
-22. **Bundle CLI dependencies**: Use tsdown’s `noExternal` to bundle runtime deps into
-    the CLI binary for faster startup (no `node_modules` resolution at runtime).
+22. **Bundle CLI dependencies**: Use tsdown’s
+    `deps: { alwaysBundle: [...], onlyBundle: false }` to bundle runtime deps into the
+    CLI binary for faster startup (no `node_modules` resolution at runtime).
 
 23. **Add guard tests for node-free core**: If your library entry point should be
-    node-free, add automated tests that verify no `node:` imports leak into the public
-    API surface.
+    node-free, add automated tests that verify no `node:` or bare Node built-in imports
+    leak into the public API surface.
 
 * * *
 
@@ -2741,53 +3098,21 @@ Deeper background and the named-incident watch list:
    Rolldown Vite’s Library Mode.
    Monitor for announcements that may affect best practices.
 
-2. ~~**TypeScript 6.0**~~: **SHIPPED** 2026-03-23 (currently 6.0.3). The last
-   JavaScript-based release.
-   `strict: true` is now the default, ESM is the default module system, and ~9 compiler
-   settings flipped defaults.
-   Adopt for the codebase; review `tsconfig.base.json` for now-redundant flag
-   declarations.
+2. **TypeScript 7.x Compiler API and `typescript-eslint` Integration**: TypeScript 7.0
+   (Go-native `tsgo`) reached GA in Jul 2026 (`7.0.2`), delivering ~8–12× faster
+   type-checking, while `typescript-eslint` v8 still declares `typescript <6.1.0` for
+   its JS compiler API (`projectService: true`). Track `typescript-eslint` support for
+   TS 7’s compiler API so type-aware linting and `tsgo` can converge on a single
+   TypeScript major.
 
-3. **TypeScript 7.0 (Project Corsa, Go rewrite)**: Beta shipped 2026-04-21 as
-   `@typescript/native-preview` (binary `tsgo`). Claims ~10× type-check speed and ~3×
-   less memory; passes 95%+ of the test suite.
-   Available in Visual Studio 2026 18.6 Insiders by default.
-   **Do not adopt for production builds yet**—wait for stable (expected mid-to-late
-   2026). Monitor for tsdown/Vitest compatibility announcements.
+3. **Native TypeScript Execution**: TypeScript’s `--erasableSyntaxOnly` and Node.js
+   24/26 type stripping make direct execution of simple scripts viable without `tsx`.
+   Monitor for broader ecosystem adoption across coverage, debuggers, and workspace
+   resolution.
 
-4. **Native TypeScript Execution**: TypeScript 5.8+ supports `--erasableSyntaxOnly`,
-   enabling direct execution in Node.js 23.6+ without transpilation.
-   With TypeScript 6.0 stable and Node 24 LTS, this is increasingly viable for scripts.
-   Monitor for broader tooling adoption (linters, coverage tools).
-
-5. ~~**ESLint v10**~~: **SHIPPED** 2026-02-06. `.eslintrc.*` configuration is completely
-   removed—flat config (`eslint.config.js`) is the only supported format.
-   Download size reduced 11 MB → 9.4 MB. Minimum Node.js v20.19.0. ESLint 9.x EOL is
-   2026-08-06—migrate now.
-
-6. ~~**pnpm 11**~~: **SHIPPED** 2026-04-28 (currently 11.2.2). Breaking changes: pure
-   ESM (requires Node 22+), SQLite-based store, `minimumReleaseAge` default (1 day),
-   `blockExoticSubdeps` default `true`, `allowBuilds` replacing `onlyBuiltDependencies`.
-   Experimental Rust-based `@pnpm/pacquet` engine in 11.2+. Migrate via the pnpm 11
-   migration guide; bump `pnpm/action-setup` to v6 in CI.
-
-7. ~~**Zod 4**~~: **SHIPPED** (currently 4.4.3). 14× faster string parsing, 7× faster
-   array parsing, 6.5× faster object parsing vs Zod 3; core bundle 2.3× smaller; new
-   `@zod/mini` (~1.9 KB gzipped) for tree-shakable frontend validation.
-   Migration from Zod 3 required—see
-   [zod.dev/v4/changelog](https://zod.dev/v4/changelog).
-
-8. **Commander 15 (ESM-only)**: Commander 15 ships May 2026, requires Node v22.12.0+,
-   drops CJS. Commander 14 moves to maintenance (security only) until May 2027. Upgrade
-   path for CLI tools using Commander.
-
-9. **`dotenv` vs Node `--env-file`**: Node 20.6+ has built-in `--env-file` support, and
-   with Node 24 LTS it is production-ready.
-   Most new projects should default to `--env-file` and reserve `dotenv` for advanced
-   needs (variable expansion, multiline values, custom precedence logic).
-
-10. **Vitest 5**: 5.0.0-beta.3 in pre-release; requires Node 22+ and Vite 6.4+. Stable
-    not yet shipped. Stay on 4.1.x for now.
+4. **pnpm 12 and `@pnpm/pacquet`**: pnpm 12.x (`12.29.0`+) and the Rust-based
+   `@pnpm/pacquet` engine are maturing alongside pnpm 11.x. Evaluate migration once
+   workspace tooling and `pnpm/action-setup` defaults stabilize on pnpm 12.
 
 * * *
 
@@ -2906,6 +3231,10 @@ ready for public release.
 
 ### Appendix A: Complete package.json Example
 
+*Exports below match the `fixedExtension: false` dual-format `tsdown.config.ts` in
+Section 3. If you use tsdown’s default `fixedExtension: true`, change `.js`/`.d.ts`
+references to `.mjs`/`.d.mts`.*
+
 ```json
 {
   "name": "@scope/package-name",
@@ -2951,9 +3280,10 @@ ready for public release.
     "build": "tsdown",
     "dev": "tsdown --watch",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --test",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
     "publint": "publint",
-    "prepack": "pnpm build"
+    "attw": "attw --pack ."
   },
   "dependencies": {},
   "peerDependencies": {
@@ -2963,10 +3293,13 @@ ready for public release.
     "optional-sdk": { "optional": true }
   },
   "devDependencies": {
-    "@types/node": "^24.0.0",
-    "publint": "^0.3.20",
-    "tsdown": "^0.22.0",
-    "typescript": "^6.0.3"
+    "@arethetypeswrong/cli": "^0.18.5",
+    "@types/node": "^24.19.5",
+    "@vitest/coverage-v8": "^5.1.2",
+    "publint": "^0.3.25",
+    "tsdown": "^0.23.10",
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.2"
   }
 }
 ```
@@ -2977,54 +3310,64 @@ ready for public release.
 {
   "name": "project-workspace",
   "private": true,
-  "packageManager": "pnpm@11.0.0",
+  "packageManager": "pnpm@11.29.1",
   "engines": {
-    "node": ">=22"
+    "node": ">=24"
   },
   "scripts": {
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
+    "test:coverage": "pnpm -r test:coverage",
     "publint": "pnpm -r publint",
-    "format": "prettier --write --log-level warn .",
-    "format:check": "prettier --check --log-level warn .",
+    "attw": "pnpm -r attw",
+    "format": "prettier --write --log-level warn . && pnpm format:md",
+    "format:check": "prettier --check --log-level warn . && pnpm format:md:check",
+    "format:md": "flowmark --auto .",
+    "format:md:check": "flowmark --auto --check .",
     "lint": "eslint . --fix && pnpm typecheck && eslint . --max-warnings 0",
     "lint:check": "pnpm typecheck && eslint . --max-warnings 0",
+    "ci:quality": "pnpm format:check && pnpm lint:check",
     "prepare": "lefthook install",
     "changeset": "changeset",
     "version-packages": "changeset version",
-    "release": "pnpm build && pnpm publint && changeset publish",
+    "release": "changeset publish --from-pack-dir release-artifacts",
     "upgrade:check": "ncu --cooldown 14 --format group",
     "upgrade": "ncu --cooldown 14 --target minor -u && pnpm install && pnpm test",
     "upgrade:major": "ncu --cooldown 14 --target latest --interactive --format group",
     "audit": "pnpm audit --audit-level=moderate && pnpm audit signatures"
   },
   "devDependencies": {
-    "@changesets/cli": "^2.31.0",
-    "@changesets/changelog-github": "^0.5.0",
-    "@eslint/js": "^10.0.0",
-    "eslint": "^10.0.0",
-    "eslint-config-prettier": "^10.0.0",
-    "lefthook": "^2.1.5",
-    "npm-check-updates": "^22.0.0",
-    "prettier": "^3.8.3",
+    "@arethetypeswrong/cli": "0.18.5",
+    "@changesets/changelog-github": "2.0.1",
+    "@changesets/cli": "3.1.0",
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.16.0",
+    "eslint-config-prettier": "^10.2.0",
+    "lefthook": "^2.3.2",
+    "npm-check-updates": "^23.1.1",
+    "publint": "0.3.25",
+    "prettier": "^3.10.2",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.0.0"
+    "typescript-eslint": "^8.75.0"
   }
 }
 ```
 
-All pinned versions above are ≥14 days old as of 2026-05-21 per the
+All pinned versions above are ≥14 days old as of **2026-12-25** per the
 [Supply-Chain Mitigation](#supply-chain-mitigation) policy.
-Newer releases exist (`pnpm` 11.2.2, `lefthook` 2.1.8, `npm-check-updates` 22.2.0,
-`publint` 0.3.21, `vitest` 4.1.7) but were too fresh at this document update.
+Newer releases exist (`pnpm` 12.30.1, `typescript` 7.1.2, `tsdown` 0.23.12, `lefthook`
+2.3.3, `prettier` 3.10.3, `typescript-eslint` 8.77.0, `tsx` 4.23.16,
+`@arethetypeswrong/cli` 0.18.6) but were <14 days old at this document update.
 Bump on the next refresh once the 14-day window has elapsed.
 
 ### Appendix C: ESLint Flat Config Example
 
 #### Minimal Configuration
 
-For projects just getting started, a minimal configuration:
+For projects just getting started, a minimal configuration (note
+`curly: ['error', 'all']` placed **after** `prettier` so the braces floor stays live—see
+[`typescript-lint-format-rules.md`](./typescript-lint-format-rules.md)):
 
 ```javascript
 // eslint.config.js
@@ -3033,11 +3376,17 @@ import tseslint from 'typescript-eslint';
 import prettier from 'eslint-config-prettier';
 
 export default [
+  {
+    ignores: ['**/dist/**', '**/node_modules/**', '**/.pnpm-store/**', 'eslint.config.*'],
+  },
   js.configs.recommended,
   ...tseslint.configs.recommended,
-  prettier, // After the presets; any explicit project rules go after this line
+  prettier, // After the presets; explicit project rules go after this line
   {
-    ignores: ['**/dist/**', '**/node_modules/**', '**/.pnpm-store/**'],
+    files: ['**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}'],
+    rules: {
+      curly: ['error', 'all'],
+    },
   },
 ];
 ```
@@ -3045,7 +3394,10 @@ export default [
 #### Strict Type-Aware Configuration (Recommended)
 
 For production projects, use type-aware linting with strict rules.
-This catches more bugs but requires tsconfig integration:
+This catches more bugs but requires tsconfig integration.
+For checked-JavaScript projects (`allowJs: true`, `checkJs: true`), add `js,jsx,mjs,cjs`
+to `sourceFiles` below so JavaScript files receive the same promise and type-safety
+floor:
 
 ```javascript
 // eslint.config.js
@@ -3055,11 +3407,13 @@ import prettier from 'eslint-config-prettier';
 
 // Type-aware ESLint configuration using flat config.
 // Uses TypeScript's project service for precise, cross-project type information.
+// Add js,jsx,mjs,cjs for checked-JS projects (see typescript-lint-format-rules.md).
+const sourceFiles = ['**/*.{ts,tsx,mts,cts}'];
 
-// Apply type-checked configs only to TypeScript files
+// Apply type-checked configs only to sourceFiles
 const typedStrict = tseslint.configs.strictTypeChecked.map((cfg) => ({
   ...cfg,
-  files: ['**/*.{ts,tsx,mts,cts}'],
+  files: sourceFiles,
   languageOptions: {
     ...(cfg.languageOptions ?? {}),
     parserOptions: {
@@ -3072,7 +3426,7 @@ const typedStrict = tseslint.configs.strictTypeChecked.map((cfg) => ({
 
 const typedStylistic = tseslint.configs.stylisticTypeChecked.map((cfg) => ({
   ...cfg,
-  files: ['**/*.{ts,tsx,mts,cts}'],
+  files: sourceFiles,
   languageOptions: {
     ...(cfg.languageOptions ?? {}),
     parserOptions: {
@@ -3101,10 +3455,10 @@ export default [
   // off every rule on its list, including curly. Do not move it to the end.
   prettier,
 
-  // TypeScript-specific rules (later flat-config entries win, so these
+  // Explicit project rules (later flat-config entries win, so these
   // override eslint-config-prettier where they overlap)
   {
-    files: ['**/*.{ts,tsx,mts,cts}'],
+    files: sourceFiles,
     rules: {
       // === Code Style ===
       // Enforce curly braces for all control statements (prevents bugs).
@@ -3270,19 +3624,28 @@ projects is `strictTypeChecked` plus `stylisticTypeChecked` (see
 
 **Common Gotcha with `noUncheckedIndexedAccess`**:
 
-When using `noUncheckedIndexedAccess: true` in tsconfig (recommended for safety),
-ESLint’s `no-unnecessary-type-assertion` may incorrectly flag necessary assertions:
+When `noUncheckedIndexedAccess: true` is enabled in tsconfig (part of the floor),
+`strictTypeChecked` enables `@typescript-eslint/no-non-null-assertion`, which flags
+postfix `!` assertions even after a bounds check:
 
 ```typescript
-// With noUncheckedIndexedAccess, array[0] returns T | undefined
-const first = array[0]!; // ESLint may wrongly flag this as unnecessary
+// With noUncheckedIndexedAccess, array[0] has type T | undefined
+if (array.length > 0) {
+  const first = array[0]!; // Flagged by @typescript-eslint/no-non-null-assertion
+}
 ```
 
-If you encounter false positives, consider disabling the rule:
+Prefer explicit narrowing (`const first = array[0]; if (first === undefined) ...`) where
+practical; where a project sanctions postfix `!` after bounds-checked indexing, either
+use file-scoped overrides or document a deliberate exception for
+`@typescript-eslint/no-non-null-assertion` (see
+[`typescript-lint-format-rules.md`](./typescript-lint-format-rules.md#profile-a-eslint-and-prettier)):
 
 ```javascript
 rules: {
-  "@typescript-eslint/no-unnecessary-type-assertion": "off",
+  // Deliberate exception (with noUncheckedIndexedAccess): postfix `!` after
+  // bounds-checked indexing is permitted; prefer explicit narrowing elsewhere.
+  '@typescript-eslint/no-non-null-assertion': 'off',
 }
 ```
 
@@ -3341,16 +3704,32 @@ For CLI packages, consider restricting console usage to centralized output funct
 **Project-Specific Restricted Imports**:
 
 Use `@typescript-eslint/no-restricted-imports` to enforce project-specific patterns.
-For example, requiring atomic file writes:
+For example, requiring atomic file writes across **all four** Node filesystem modules
+(`fs`, `node:fs`, `fs/promises`, `node:fs/promises`):
 
 ```javascript
 {
-  files: ['**/*.ts'],
+  files: ['**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}'],
   rules: {
     '@typescript-eslint/no-restricted-imports': [
       'error',
       {
         paths: [
+          {
+            name: 'fs',
+            importNames: ['writeFile', 'writeFileSync'],
+            message: 'Use writeFile from "atomically" instead for atomic writes.',
+          },
+          {
+            name: 'node:fs',
+            importNames: ['writeFile', 'writeFileSync'],
+            message: 'Use writeFile from "atomically" instead for atomic writes.',
+          },
+          {
+            name: 'fs/promises',
+            importNames: ['writeFile'],
+            message: 'Use writeFile from "atomically" instead for atomic writes.',
+          },
           {
             name: 'node:fs/promises',
             importNames: ['writeFile'],
@@ -3381,274 +3760,23 @@ Relax strict rules for these files:
 }
 ```
 
-### Appendix D: tsdown Config Examples
+### Canonical Locations for Other Configs
 
-#### Simple Library (Single Config)
+To prevent copy-paste drift across the document, each remaining configuration lives once
+in its canonical section or sibling guideline:
 
-```typescript
-// tsdown.config.ts
-import { defineConfig } from 'tsdown';
-
-export default defineConfig({
-  entry: {
-    index: 'src/index.ts',
-    cli: 'src/cli/index.ts',
-    bin: 'src/bin.ts',
-  },
-  format: ['esm', 'cjs'],
-  platform: 'node',
-  target: 'node24',
-  sourcemap: true,
-  dts: true,
-  clean: true,
-  banner: ({ fileName }) => (fileName.startsWith('bin.') ? '#!/usr/bin/env node\n' : ''),
-});
-```
-
-#### CLI/Library Hybrid (Multi-Config with Bundling)
-
-For packages that are both a library and a CLI tool, use an array of configs to optimize
-each output separately:
-
-```typescript
-// tsdown.config.ts
-import { defineConfig } from 'tsdown';
-import { getGitVersion } from './scripts/git-version.mjs';
-
-const version = getGitVersion();
-
-const commonOptions = {
-  format: ['esm'] as 'esm'[],
-  platform: 'node' as const,
-  target: 'node24' as const,
-  sourcemap: true,
-  dts: true,
-  define: {
-    __VERSION__: JSON.stringify(version),
-  },
-};
-
-export default defineConfig([
-  // Library entry points (unbundled, with type declarations)
-  {
-    ...commonOptions,
-    entry: {
-      index: 'src/index.ts',
-      cli: 'src/cli/cli.ts',
-    },
-    clean: true,
-  },
-  // CLI binary (bundled deps for fast startup, shebang banner)
-  {
-    ...commonOptions,
-    entry: { bin: 'src/cli/bin.ts' },
-    banner: '#!/usr/bin/env node',
-    clean: false,
-    noExternal: ['yaml', 'commander', 'picocolors', 'zod'],
-    inlineOnly: false,
-  },
-  // CJS bootstrap (enables compile cache before ESM loads)
-  {
-    format: ['cjs'] as 'cjs'[],
-    platform: 'node' as const,
-    target: 'node24' as const,
-    sourcemap: true,
-    dts: false,
-    entry: { 'bin-bootstrap': 'src/cli/bin-bootstrap.cjs' },
-    banner: '#!/usr/bin/env node',
-    clean: false,
-  },
-]);
-```
-
-### Appendix E: Complete lefthook.yml Example
-
-```yaml
-# lefthook.yml
-# Git hooks for code quality
-# Pre-commit: Fast checks with auto-fix (target: 2-5 seconds)
-# Pre-push: Full test validation with caching (target: 3-5s cached, <30s uncached)
-
-# PHASE 1: Fast pre-commit checks
-pre-commit:
-  parallel: true
-
-  commands:
-    # Auto-format with prettier (~500ms)
-    format:
-      glob: '*.{js,ts,tsx,json,yaml,yml}'
-      run: npx prettier --write --log-level warn {staged_files}
-      stage_fixed: true
-      priority: 1
-
-    # Lint with auto-fix and caching (~1s first, ~200ms cached)
-    lint:
-      glob: '*.{js,ts,tsx}'
-      run: >
-        npx eslint
-        --cache
-        --cache-location node_modules/.cache/eslint
-        --fix {staged_files}
-      stage_fixed: true
-      priority: 2
-
-    # Type check with incremental mode (~2s)
-    typecheck:
-      glob: '*.{ts,tsx}'
-      run: npx tsc --noEmit --incremental
-      priority: 3
-
-    # Test only changed files (optional, ~1-3s)
-    # test-changed:
-    #   glob: "*.{test,spec}.{ts,tsx}"
-    #   run: npx vitest --changed --run
-    #   priority: 4
-
-# PHASE 2: Pre-push validation with test caching
-pre-push:
-  commands:
-    verify-tests:
-      run: |
-        echo "🔍 Checking test status for push..."
-
-        # Get current commit hash
-        COMMIT_HASH=$(git rev-parse HEAD)
-        CACHE_DIR="node_modules/.test-cache"
-        CACHE_FILE="$CACHE_DIR/$COMMIT_HASH"
-
-        # Check for uncommitted changes
-        if ! git diff --quiet || ! git diff --cached --quiet; then
-          echo "⚠️  Uncommitted changes detected"
-          echo "📊 Running test suite..."
-          pnpm test
-          exit $?
-        fi
-
-        # Check cache
-        if [ -f "$CACHE_FILE" ]; then
-          SHORT_HASH=$(echo "$COMMIT_HASH" | cut -c1-8)
-          echo "✓ Tests already passed for commit $SHORT_HASH"
-          exit 0
-        fi
-
-        # No cache, run tests
-        echo "📊 Running test suite..."
-        pnpm test
-
-        # Cache on success
-        if [ $? -eq 0 ]; then
-          mkdir -p "$CACHE_DIR"
-          touch "$CACHE_FILE"
-          SHORT_HASH=$(echo "$COMMIT_HASH" | cut -c1-8)
-          echo "✅ Tests passed and cached for commit $SHORT_HASH"
-          exit 0
-        else
-          echo "❌ Tests failed - push blocked"
-          echo "Fix tests and try again, or bypass with: git push --no-verify"
-          exit 1
-        fi
-```
-
-**Monorepo variant** (scope commands to packages):
-
-```yaml
-pre-commit:
-  parallel: true
-
-  commands:
-    format-core:
-      root: 'packages/core/'
-      glob: '*.{ts,tsx}'
-      run: npx prettier --write --log-level warn {staged_files}
-      stage_fixed: true
-
-    lint-core:
-      root: 'packages/core/'
-      glob: '*.{ts,tsx}'
-      run: npx eslint --cache --fix {staged_files}
-      stage_fixed: true
-
-    typecheck-core:
-      root: 'packages/core/'
-      glob: '*.{ts,tsx}'
-      run: npx tsc -p tsconfig.json --noEmit --incremental
-```
-
-### Appendix F: Upgrade Scripts with Documentation
-
-For projects with many scripts, a `scripts-info` field provides inline documentation
-that can be queried programmatically:
-
-```json
-{
-  "scripts": {
-    "upgrade:check": "ncu --format group",
-    "upgrade": "ncu --target minor -u && pnpm install && pnpm test",
-    "upgrade:patch": "ncu --target patch -u && pnpm install && pnpm test",
-    "upgrade:major": "ncu --target latest --interactive --format group",
-    "help": "tsx scripts/help.ts"
-  },
-  "scripts-info": {
-    "upgrade:check": "Check for outdated packages grouped by type (no changes)",
-    "upgrade": "Safe upgrade: minor+patch versions, install, and test",
-    "upgrade:patch": "Conservative upgrade: patch versions only, install, and test",
-    "upgrade:major": "Interactive upgrade for major version changes"
-  }
-}
-```
-
-**Simple help script** (`scripts/help.ts`):
-
-```typescript
-import { readFileSync } from 'node:fs';
-
-const pkg = JSON.parse(readFileSync('package.json', 'utf-8'));
-const info = pkg['scripts-info'] ?? {};
-
-console.log('\nAvailable scripts:\n');
-for (const [name, desc] of Object.entries(info)) {
-  console.log(`  ${name.padEnd(20)} ${desc}`);
-}
-```
-
-**Additional ncu options for complex projects**:
-
-```json
-{
-  "scripts": {
-    "upgrade:check": "ncu --format group",
-    "upgrade:check:all": "ncu --format group -ws",
-    "upgrade": "ncu --target minor -u && pnpm install && pnpm test",
-    "upgrade:all": "ncu --target minor -u -ws && pnpm install && pnpm test",
-    "upgrade:major": "ncu --target latest --interactive --format group",
-    "upgrade:filter": "ncu --filter"
-  },
-  "scripts-info": {
-    "upgrade:check": "Check root package for updates (grouped by type)",
-    "upgrade:check:all": "Check all workspace packages for updates",
-    "upgrade": "Safe upgrade root: minor+patch, install, test",
-    "upgrade:all": "Safe upgrade all workspaces: minor+patch, install, test",
-    "upgrade:major": "Interactive major version upgrades",
-    "upgrade:filter": "Filter upgrades by pattern, e.g.: pnpm upgrade:filter '@radix-ui/*'"
-  }
-}
-```
-
-**Useful ncu filter patterns**:
-
-```bash
-# Upgrade only Radix UI packages
-ncu --filter "@radix-ui/*" --target minor -u
-
-# Upgrade everything except React (held for compatibility)
-ncu --reject "react,react-dom" --target minor -u
-
-# Check only dev dependencies
-ncu --dep dev --format group
-
-# Upgrade with peer dependency handling
-ncu --target minor -u && pnpm install --force
-```
+- **`tsdown.config.ts` (dual-format library & CLI/library multi-config)**: see
+  [Section 3 (tsdown)](#tsdown) and
+  [Section 13 (Multi-Config tsdown)](#multi-config-tsdown-array-pattern).
+- **`lefthook.yml` (sequential pre-commit & pre-push verify gates)**: see
+  [Section 11 (Git Hooks and Local Validation)](#11-git-hooks-and-local-validation),
+  [`typescript-lint-format-rules.md`](./typescript-lint-format-rules.md#hooks-and-gates-reference),
+  and
+  [`ci-and-gates-rules.md`](./ci-and-gates-rules.md#use-hooks-for-local-feedback-not-as-ci-authority).
+- **Dependency upgrade scripts (`ncu --cooldown 14`)**: see
+  [Section 12 (Dependency Upgrade Management)](#12-dependency-upgrade-management),
+  [Appendix B](#appendix-b-root-packagejson-example), and
+  [`supply-chain-hardening.md`](./supply-chain-hardening.md).
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

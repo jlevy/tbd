@@ -71,7 +71,9 @@ The brief is the only portable contract: it names the shortcut to run, the bound
 and the report format, and the same brief works on every platform whether or not a
 generated definition exists.
 A generated definition binds a model and a reasoning level; what else it does depends on
-the platform.
+the platform. `tbd setup` generates tier agent definitions **only** for **Claude Code**
+(`claude-agents`, `.claude/agents/tbd-*.md`) and **Codex** (`codex-agents`,
+`.codex/agents/tbd-*.toml`) — not for Antigravity, Gemini CLI, or other platforms.
 
 - **Claude Code** sets a sub-agent’s model per spawn but its reasoning level only
   through an agent definition or the session.
@@ -92,19 +94,19 @@ the platform.
   keeps the full Codex prompt and `AGENTS.md`, so the matching definitions `tbd setup`
   generates in `.codex/agents/` are a convenience, not a requirement.
   A definition’s `developer_instructions` replace the parent’s rather than add to them.
-- **Antigravity** selects models on `invoke_subagent` and `run_workflow` through
-  abstract tier selectors (`inherit`, `pro`, `flash`, `flash_lite`) without a per-spawn
-  reasoning-effort knob.
+- **Antigravity** (`tbd setup` generates no tier agent files for Antigravity) selects
+  models on `invoke_subagent` and `run_workflow` through abstract tier selectors
+  (`inherit`, `pro`, `flash`, `flash_lite`) without a per-spawn reasoning-effort knob.
   Use `inherit` (when the coordinator is already on the strongest model) or `pro` for
   strong-tier work, `pro` or `inherit` for moderate-tier work, and `flash` /
   `flash_lite` for fast-tier administrative work, and record both the requested selector
   and that per-spawn reasoning effort was not controllable in review headers.
   Inside a user-initiated `/swarm` or persistent `.agents/agents/*.md` definition,
   explicit catalog model pinning is supported.
-- **Gemini CLI** sets sub-agent models through `.gemini/agents/*.md` definitions and
-  `.gemini/settings.json` `agents.overrides` (`modelConfig.model`,
-  `runConfig.maxTurns`). Record the configured model and any reasoning settings the
-  runtime could not control.
+- **Gemini CLI** (`tbd setup` generates no tier agent files for Gemini CLI) sets
+  sub-agent models through `.gemini/agents/*.md` definitions and `.gemini/settings.json`
+  `agents.overrides` (`modelConfig.model`, `runConfig.maxTurns`). Record the configured
+  model and any reasoning settings the runtime could not control.
 - **Other platforms** get no generated files.
   Apply the tier definitions directly with the platform’s own controls, and record which
   settings it could not control.
@@ -142,18 +144,18 @@ The figures and sources are in the tbd repository’s
 `docs/project/research/current/research-2026-09-16-subagent-guidance-anthropic-openai.md`
 (github.com/jlevy/tbd), which is not packaged with the CLI.
 
-## Suggested Models as of 2026-12-06
+## Suggested Models as of 2026-12-25
 
-> **Suggestions as of 2026-12-06, not requirements.** Model names and reasoning levels
+> **Suggestions as of 2026-12-25, not requirements.** Model names and reasoning levels
 > change quickly and must be kept current: update these examples when a provider’s
 > lineup changes, and prefer a current equivalent over a retired name.
 > Other providers’ models map to the tiers the same way.
 
 | Tier | Anthropic example | OpenAI example | Google (Antigravity / Gemini CLI) example |
 | --- | --- | --- | --- |
-| strong | Opus 5.5 (`claude-opus-5-5`) at `max` or `xhigh` | GPT-6 Astra (`gpt-6-astra`) at `max` or `xhigh` | Gemini 4 Neon (High) / `inherit` or `pro` (highest reasoning available) |
-| moderate | Opus 5.5 (`claude-opus-5-5`) at `max` or `xhigh` | GPT-6.1 Sol (`gpt-6.1-sol`) at `max` or `xhigh` | Gemini 4 Neon or Gemini 4 Pro / `inherit` or `pro` |
-| fast | Opus 5.5 (`claude-opus-5-5`) at `high` or `medium` | GPT-6.1 Sol (`gpt-6.1-sol`) at `high` or `medium` | Gemini 4 Hydrogen or Gemini Flash / `flash` or `flash_lite` |
+| strong | Opus 5.5 (`claude-opus-5-5`) at `max` or `xhigh` | GPT-6.2 Astra (`gpt-6.2-astra`) at `max` or `xhigh` | Gemini 4 Carbon or Gemini 4 Neon (Extra/High) / `inherit` or `pro` (highest reasoning available) |
+| moderate | Opus 5.5 (`claude-opus-5-5`) at `max` or `xhigh` | GPT-6.2 Sol (`gpt-6.2-sol`) at `max` or `xhigh` | Gemini 4 Neon / `inherit` or `pro` |
+| fast | Opus 5.5 (`claude-opus-5-5`) at `high` or `medium` | GPT-6.2 Sol (`gpt-6.2-sol`) at `high` or `medium` | Gemini 4 Hydrogen / `flash` or `flash_lite` |
 
 The standard Claude model is pinned to Opus 5.5 for every tier; reasoning level
 separates the work. Fable 5.1 remains an optional escalation when requested, rather than
@@ -162,21 +164,23 @@ The exact pin avoids provider-specific `opus` aliases resolving to an older vers
 
 In Antigravity, `invoke_subagent` and `run_workflow` accept only the abstract tier
 selectors (`inherit`, `pro`, `flash`, `flash_lite`) and inherit the session’s active
-model (for example Gemini 4 Neon) under `inherit`, whereas user-initiated `/swarm`
-workers and `.agents/agents/*.md` definitions can pin specific catalog models (such as
-Gemini 4 Neon, Gemini 4 Carbon, or Gemini 4 Hydrogen) by role.
+model (for example Gemini 4 Carbon or Gemini 4 Neon) under `inherit`, whereas
+user-initiated `/swarm` workers and `.agents/agents/*.md` definitions can pin specific
+catalog models (such as Gemini 4 Carbon, Gemini 4 Neon, or Gemini 4 Hydrogen) by role.
 
 The current OpenAI examples follow the
 [Codex model documentation](https://learn.chatgpt.com/docs/models).
 Availability depends on account, client, and rollout.
-Check the runtime’s model catalog before spawning; if GPT-6.1 Sol is unavailable, select
-the available GPT-6 Sol (`gpt-6-sol`) and record that substitution.
+Check the runtime’s model catalog before spawning; if GPT-6.2 Astra or GPT-6.2 Sol is
+unavailable, select the available prior release (`gpt-6-astra`, `gpt-6.1-sol`, or
+`gpt-6-sol`) and record that substitution.
 Generated Codex definitions pin their model and override a per-spawn model selection.
 For this fallback, use a generic agent without a `tbd-*` custom agent type, explicitly
-select `gpt-6-sol`, and preserve the requested tier’s reasoning level.
-GPT-6 Luna (`gpt-6-luna`) and Claude Sonnet 5.5 (`claude-sonnet-5-5`) are lighter
-alternatives when the user explicitly prefers lower cost over the tier defaults; Haiku
-4.5 remains `claude-haiku-4-5`. Claude names and supported effort levels follow the
+select the fallback model, and preserve the requested tier’s reasoning level.
+GPT-6 Luna (`gpt-6-luna`), Claude Sonnet 5.5 (`claude-sonnet-5-5`), and Claude Haiku 5.5
+(`claude-haiku-5-5`, superseding legacy `claude-haiku-4-5`) are lighter alternatives
+when the user explicitly prefers lower cost over the tier defaults.
+Claude names and supported effort levels follow the
 [Claude Code model configuration](https://code.claude.com/docs/en/model-config).
 
 <!-- This document follows common-doc-guidelines.md.

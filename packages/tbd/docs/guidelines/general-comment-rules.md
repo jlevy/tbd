@@ -23,11 +23,11 @@ These are language-agnostic rules on comments:
   Do NOT DO things like this as the comment is superfluous:
 
   ```typescript
-    // Log LLM response details
-    await logger.info('llm-response', 'LLM response received', {
-      contentLength: content.length,
-      toolCalls: result.toolCalls?.length || 0,
-      ...
+  // Log LLM response details
+  await logger.info('llm-response', 'LLM response received', {
+    contentLength: content.length,
+    toolCalls: result.toolCalls?.length || 0,
+  });
   ```
 
 - DO NOT include comments that reflect what you did, such as “Added this function” as
@@ -35,14 +35,14 @@ These are language-agnostic rules on comments:
   (Instead, describe in your message to the user any other contextual information.)
 
 - DO NOT use fancy or needlessly decorated headings like “===== MIGRATION TOOLS =====”
-  in comments
+  in comments.
 
 - DO NOT number steps in comments.
   These are hard to maintain if the code changes.
   NEVER DO THIS: “// Step 3: Fetch the data from the cache”\
   This is fine: “// Now fetch the data from the cache”
 
-- DO NOT use emojis or special unicode characters like ① or • or – or—in comments.
+- DO NOT use emojis or special unicode characters like ①, •, –, or — in comments.
 
 - DO NOT leave comments about code changes that have been completed.
   DO NOT leave comments like:
